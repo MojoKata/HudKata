@@ -1,5 +1,11 @@
 # HudKata
 
+A global hotkey slides any app's window in from an edge of its display, as a heads-up display, and
+the same hotkey slides it back out of sight, on macOS, Windows and Linux. What HudKata does is in
+the [requirements](docs/requirements/README.md), why it is built so in the
+[architecture](docs/architecture/README.md), and where the build stands in
+[`DEVELOP.md`](DEVELOP.md).
+
 HudKata is free software under the GPL, version 3 or later ([`LICENSE`](LICENSE)).
 
 ## Shared configuration
