@@ -1,5 +1,7 @@
 # HudKata
 
+HudKata is free software under the GPL, version 3 or later ([`LICENSE`](LICENSE)).
+
 ## Shared configuration
 
 As in the other Kata projects, two submodules hold what the projects share; after cloning,
