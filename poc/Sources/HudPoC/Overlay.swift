@@ -98,15 +98,20 @@ final class Overlay {
     /// Shows the picture with its shadow or without, keeping the window where it is.
     func setShadow(_ on: Bool) {
         guard on != shadowShown else { return }
-        let windowOrigin = CGPoint(x: picture.position.x + windowInPicture.minX,
-                                   y: picture.position.y + picture.bounds.height - windowInPicture.maxY)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        swapShadow(on)
+        CATransaction.commit()
+        CATransaction.flush()
+    }
+
+    private func swapShadow(_ on: Bool) {
+        guard on != shadowShown else { return }
+        let windowOrigin = CGPoint(x: picture.position.x + windowInPicture.minX,
+                                   y: picture.position.y + picture.bounds.height - windowInPicture.maxY)
         apply(shadow: on)
         picture.position = CGPoint(x: windowOrigin.x - windowInPicture.minX,
                                    y: windowOrigin.y - (picture.bounds.height - windowInPicture.maxY))
-        CATransaction.commit()
-        CATransaction.flush()
     }
 
     private func apply(shadow: Bool) {
@@ -150,10 +155,13 @@ final class Overlay {
                      "hidden": picture.isHidden, "panelVisible": panel.isVisible, "hasContents": picture.contents != nil]
     }
 
-    /// Shows `image`, the display as it is over `axRect`, at once, under the picture.
+    /// Shows `image`, the display as it is over `axRect`, at once, under the picture; with the picture's
+    /// shadow on in the same frame, since the cover, taken without the HUD's window, holds none of the
+    /// shadow the window casts on the others (round 9: 1,535 pixels went and came back).
     func showCover(_ image: CGImage, at axRect: CGRect, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        swapShadow(true)
         cover.contents = image
         cover.contentsScale = scale
         cover.bounds = CGRect(origin: .zero, size: axRect.size)
