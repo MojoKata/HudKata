@@ -15,10 +15,11 @@ final class Overlay {
     init(display d: Display) {
         displayHeight = d.height
         panelHeight = d.height - d.menuBar
-        // Below the menu bar, so a picture slides out from under it (R4.2.2), and its top edge clips.
+        // Below the menu bar, so a picture slides out from under it (R4.2.2), and its top edge clips;
+        // and below the Dock, as the real windows are (round 3: a picture over the Dock's edge showed).
         let frame = NSRect(x: 0, y: 0, width: d.width, height: panelHeight)
         panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) - 1)
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -47,14 +48,14 @@ final class Overlay {
         CGPoint(x: axFrame.minX, y: panelHeight)
     }
 
-    /// Shows `image` at `axFrame`, at once.
-    func show(_ image: CGImage, at axFrame: CGRect, scale: CGFloat) {
+    /// Shows `image` at `axFrame`, at once, or, given `at`, at that point of the panel.
+    func show(_ image: CGImage, at axFrame: CGRect, scale: CGFloat, from point: CGPoint? = nil) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         picture.contents = image
         picture.contentsScale = scale
         picture.bounds = CGRect(origin: .zero, size: axFrame.size)
-        picture.position = position(of: axFrame)
+        picture.position = point ?? position(of: axFrame)
         picture.isHidden = false
         CATransaction.commit()
         panel.orderFrontRegardless()
