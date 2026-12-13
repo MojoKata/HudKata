@@ -2,7 +2,7 @@
 
 R1.1. HudKata runs on:
 
-- macOS 14 and newer, on Apple silicon.
+- macOS 14 and newer, as two apps: one for Apple silicon (arm64), one for Intel (x86_64).
 - Windows 10 22H2 and Windows 11, x64.
 - Linux x86_64, in an X11 session under any window manager that follows EWMH, and in the Wayland
   sessions of GNOME 48 and newer and KDE Plasma 6 and newer. Other Wayland compositors get what
@@ -19,8 +19,8 @@ keeps nothing else: no pictures (R8.4), no logs of what the user does.
 
 R1.5. **Distribution.**
 
-- macOS: a `.dmg` holding `HudKata.app`, signed with one identity from release to release, so the
-  permissions the user grants it (R8.1) last across updates (A2.7).
+- macOS: a `.dmg` for each of the two, holding `HudKata.app`, signed with one identity from
+  release to release, so the permissions the user grants it (R8.1) last across updates (A2.7).
 - Windows: an installer for the current user, without a UAC prompt.
 - Linux: an AppImage, with HudKata's GNOME Shell extension and KWin script for the Wayland sessions
   that need them (A4.2).

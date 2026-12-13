@@ -33,7 +33,7 @@ driver per platform (A2, A3, A4) does the rest, behind one interface:
 
 - hotkeys: register, unregister, and report a press;
 - windows: the front window, a window's app, title and frame; set its frame; raise and focus it;
-  put it out of sight and back (R5.2); report it gone;
+  put it out of sight and back (R5.2); keep it docked (R2.6); report it moved, resized or gone;
 - pictures: a still of a window, and a live picture to show in the overlay;
 - the overlay (A1.4);
 - displays: their frames, the edges they share, menu bars, and changes;

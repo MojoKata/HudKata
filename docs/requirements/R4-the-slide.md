@@ -17,13 +17,10 @@ R4.3. **Duration and easing.** A slide takes 200 ms by default, and the user can
 for each HUD; 0 shows and hides it at once. Sliding in eases out (fast, then settling); sliding out
 eases in.
 
-R4.4. **Where a HUD shows.** Each HUD shows either:
-
-- **where the user left it** (the default): the frame the window had when it last slid out, or
-  when it was bound; or
-- **docked**: flush with its edge, across the whole display along it, and as deep into the display
-  as the user set (half of it by default). The window is resized to that frame when it is bound and
-  when the setting changes.
+R4.4. **Docked.** A HUD always shows docked to its edge: flush with it, centered along it, at the
+window's own size. It has no other place to show: a slide from an edge only looks right for a
+window that comes to rest against that edge. The window keeps the size it had when bound, or that
+the user gave it since (R2.6).
 
 R4.5. **Smooth.** A slide draws a frame at each of the display's refreshes, and the window's place
 in each frame follows the easing curve from the slide's start time, so a late frame never slows the

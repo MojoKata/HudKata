@@ -27,3 +27,8 @@ outside. Cloaking a window (`DWMWA_CLOAK`) is refused for a window of another pr
 A3.6. **The overlay.** A layered, topmost window that takes no clicks or focus
 (`WS_EX_TRANSPARENT`, `WS_EX_NOACTIVATE`), with a DirectComposition visual holding the picture,
 animated by DirectComposition; `DwmFlush` says a frame was drawn (A1.5).
+
+A3.7. **Staying docked** (R2.6). Stopping another process's window from moving would mean injecting
+code into that process (a hook on its `WM_WINDOWPOSCHANGING`), which HudKata doesn't do. A WinEvent
+hook (`EVENT_SYSTEM_MOVESIZEEND`) tells HudKata when the user lets go of a move or resize, and HudKata
+puts the window back on its edge, keeping a new size.

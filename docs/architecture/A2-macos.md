@@ -62,3 +62,9 @@ A2.7. **Signing.** macOS ties a grant of Accessibility or Screen Recording to th
 An ad-hoc signature changes with each build, so each update would lose the grants; HudKata is signed
 with one identity, kept from release to release (R1.5), and the same holds for builds during
 development.
+
+A2.8. **Staying docked** (R2.6). macOS has no way for one app to stop another's window from being
+moved or resized. An Accessibility observer on the window (`kAXMovedNotification`,
+`kAXResizedNotification`) tells HudKata when it was, and HudKata puts it back on its edge, keeping
+a new size. How soon after a drag HudKata can do that without fighting the user's mouse is to be
+found.

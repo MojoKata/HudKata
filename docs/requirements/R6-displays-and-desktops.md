@@ -2,7 +2,7 @@
 
 R6.1. **Which display.** A HUD slides in on the display it was on when it slid out, by default, or,
 if the user chooses, on the display with the pointer. A window too big for that display is resized
-to fit it as it slides in.
+to fit it as it slides in; no other window is resized.
 
 R6.2. **Shared edges.** Where the HUD's edge is shared with another display (a display above another,
 say), the slide is clipped to the HUD's own display (R4.2.1), so the window seems to come out from
