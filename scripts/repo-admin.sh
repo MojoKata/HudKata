@@ -24,8 +24,9 @@ REPO=MojoKata/HudKata
 CHECKS=""                       # the status checks the branch ruleset requires ("": no CI yet):
                                 # GitHub offers a check only once it has passed, so it is added
                                 # after CI's first green run
-RELEASE=                        # the release's own settings, set and checked by that script ("": no
-                                # releases yet)
+RELEASE=scripts/release-settings.sh  # the release's own settings, set and checked by that script
+                                # ("": none): the release environment, the tags ruleset, immutable
+                                # releases, Pages and the labels
 # ------------------------------------------------------------------------------------------------
 set -eu
 HERE=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
