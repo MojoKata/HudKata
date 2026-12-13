@@ -1,8 +1,10 @@
-// HudPoC RESULTS_DIR: runs round 1's spikes and writes RESULTS_DIR/results.json, with pictures beside it.
+// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (3 by default; 1 for rounds 1 and 2's) and writes
+// RESULTS_DIR/results.json, with pictures beside it.
 import AppKit
 
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
+let round = args.count > 2 ? args[2] : "3"
 try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
 
 // A round that stalls ends here, with what it has logged, rather than at the job's time limit.
@@ -46,6 +48,24 @@ let apps: [(String, String, String)] = [
     ("Safari", "com.apple.Safari", "https://example.com"),
 ]
 var perApp: [String: Any] = [:]
+if round == "3" {
+    for (name, bundleID, argument) in apps {
+        log("== \(name), round 3")
+        guard let t = Apps.open(name: name, bundleID: bundleID, argument: argument) else {
+            perApp[name] = ["error": "no window"]
+            continue
+        }
+        var r: [String: Any] = ["title": AX.title(t.window), "frame": rect(AX.frame(t.window))]
+        r["axHide"] = await Round3.axHide(t, display: display, results: results)
+        r["slideAppHidden"] = await Round3.slide(t, display: display, away: .appHidden, results: results)
+        r["slideParkedBottom"] = await Round3.slide(t, display: display, away: .parkedBottom, results: results)
+        perApp[name] = r
+        report["apps"] = perApp
+        save()
+    }
+    log("done")
+    exit(0)
+}
 for (name, bundleID, argument) in apps {
     log("== \(name)")
     guard let t = Apps.open(name: name, bundleID: bundleID, argument: argument) else {
