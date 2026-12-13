@@ -488,8 +488,14 @@ final class PrefixTaps {
         lastTap = nil
     }
 
+    /// Every modifier change seen, for the round's log.
+    static var seen: [String] = []
+
     private func flagsChanged(_ e: NSEvent) {
         let f = e.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+        if PrefixTaps.seen.count < 200 {
+            PrefixTaps.seen.append("key \(e.keyCode) flags \(String(e.modifierFlags.rawValue, radix: 16)) -> \(String(f.rawValue, radix: 16))")
+        }
         if let alone = PrefixTaps.modifiers.first(where: { f == $0.1 }) {
             downAt = now()
             down = alone.0

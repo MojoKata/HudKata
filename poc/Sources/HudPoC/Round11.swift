@@ -124,7 +124,9 @@ enum Round11 {
         // The other prefixes: Ctrl, Ctrl and Option, Option open HUD mode too; Esc closes it.
         var prefixes: [String: Any] = [:]
         for m in ["Ctrl", "Option"] {
+            PrefixTaps.seen = []
             await cmdCmd(m)
+            log("prefix \(m): seen \(PrefixTaps.seen)")
             let opened = manager.modeOpen
             PrefixTaps.key(kVK_Escape)
             await pause(0.6)
