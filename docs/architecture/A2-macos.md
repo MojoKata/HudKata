@@ -114,6 +114,18 @@ An ad-hoc signature changes with each build, so each update would lose the grant
 with one identity, kept from release to release (R1.5), and the same holds for builds during
 development.
 
+- **A grant for an old signature stays listed, checked,** and the new build is asked again: turning
+  it off and on keeps the old signature. `tccutil reset Accessibility <bundle id>` and
+  `tccutil reset ScreenCapture <bundle id>` (or the list's **−**) clear it, and the app asks afresh.
+- **Development builds** (the `dev` draft) are signed with a self-signed certificate, "HudKata Dev
+  (CI)" (SHA-256 `145B30D7…44200BE1`, valid to Dec 12 2031), held in the repository's secrets
+  (`HUDPOC_SIGNING_P12`, `HUDPOC_SIGNING_PASSWORD`). It was made on a development machine and every
+  copy there destroyed, so it is for development only: a release is signed with an identity the
+  owner makes and holds (a Developer ID, which also spares the first start's **Open Anyway**), and
+  the first build signed with it asks for the grants once more. A self-signed certificate isn't a
+  trusted identity, so `codesign` finds it by its SHA-1 in a keychain made for the step.
+- **A fork's pull request** gets no secrets, so its build is signed ad hoc.
+
 A2.8. **Staying docked** (R2.6). macOS has no way for one app to stop another's window from being
 moved or resized. An Accessibility observer on the window (`kAXMovedNotification`,
 `kAXResizedNotification`, on the main run loop) tells HudKata when it was; once the mouse is up and

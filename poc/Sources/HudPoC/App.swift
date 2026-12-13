@@ -45,8 +45,8 @@ enum Permissions {
             In System Settings › Privacy & Security, turn on HudPoC under Accessibility and under \
             Screen & System Audio Recording, then open HudPoC again.
 
-            A new build of HudPoC needs them turned on again: it is signed ad hoc, and macOS ties \
-            the permissions to the signature.
+            If HudPoC is listed and turned on but still asks, an older build's permissions are \
+            in the way: remove HudPoC from both lists (the − button), then open it again.
             """
         alert.addButton(withTitle: "Open Accessibility")
         alert.addButton(withTitle: "Open Screen Recording")
