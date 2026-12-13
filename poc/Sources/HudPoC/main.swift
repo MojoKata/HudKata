@@ -121,8 +121,19 @@ func runMain() async {
             activeHud = hud
             hud.bind(window: target, pid: first.app.processIdentifier)
             pump(0.5)
-            perApp["TextEdit"] = ["toggles": await Round6.toggles(hud, name: "TextEdit", toggles: 10, keep: 2, display: display, results: results),
-                                  "events": hud.events] as [String: Any]
+            let toggles = await Round6.toggles(hud, name: "TextEdit", toggles: 10, keep: 2, display: display, results: results)
+            // The tab: out by the hotkey, then a click on the tab brings it back.
+            HotKey.press()
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            var tab: [String: Any] = ["parkedAt": rect(hud.parkedAt), "tab": rect(hud.tabRect), "shownAfterHotkey": hud.shown]
+            if let r = hud.tabRect {
+                // On its icon, above the Dock.
+                await Mouse.click(at: CGPoint(x: r.midX, y: r.minY + 24))
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            tab["shownAfterClick"] = hud.shown
+            log("tab: \(tab)")
+            perApp["TextEdit"] = ["toggles": toggles, "tab": tab, "events": hud.events] as [String: Any]
             hud.restore()
         } else {
             perApp["TextEdit"] = ["error": "no windows"]

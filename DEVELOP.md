@@ -55,7 +55,7 @@ from source (`poc/README.md`).
 | Hotkey | `RegisterEventHotKey` toggles reliably; the double-tap chord (Cmd, Cmd+1) toggles and swallows its key, and every near miss passes through | A2.1 | CI |
 | Accessibility | A position set takes 0.1–2.6 ms; one a frame keeps up | A2.2 | CI |
 | The walls | No edge lets a window go: the menu bar, 40 points left and right, 87 at the bottom | A2.2 | CI; two displays at the final look |
-| Out of sight | An app's only window: its app hidden, through Accessibility, no animation. One of several: minimized while its app is hidden, its other windows blinking 50–117 ms. Parking and minimizing in view both show | A2.3 | CI |
+| Out of sight | An app's only window: its app hidden, through Accessibility, no animation. One of several: parked in the right-most display's bottom-right corner (40 × 87 points stay on screen) under the HUD tab, its app and other windows untouched; minimizing plays the genie on a real Mac | A2.3 | CI; the genie and the tab on the owner's Mac |
 | Pictures | 10–15 ms, 1:1 with the window's shadow from a display filter of the one window; only windows in view; not while the same process streams | A2.4 | CI |
 | The slide | A picture in an overlay below the Dock, out of and into all four edges at 60 frames a second | A2.5 | CI; 120 Hz ProMotion at the final look |
 | The handover | 0–8 pixels with one shadow at a time; Electron's shadow swap about 1,300 | A2.5 | CI, frame by frame; the final look |
@@ -63,11 +63,11 @@ from source (`poc/README.md`).
 | Spaces | Not run: Spaces and full screen can't be set up in CI | A2.6 | The final look |
 | Signing | Not run: a runner is new each time | A2.7 | The final look |
 
-**The final look,** on the owner's Mac with `HudPoC hud`: the slide at 120 Hz on ProMotion; a HUD on
+**The final look,** on the owner's Mac with HudPoC.app: the slide at 120 Hz on ProMotion; a HUD on
 a second display, and on an edge two displays share; a HUD over a full-screen app, and with its
-window on another Space; real drags, and tiling; a chord while secure input is on; whether the
-blink of an app's other windows, and Electron's shadow swap, can be seen; and whether the grants
-last across rebuilds signed with one development identity.
+window on another Space; real drags, and tiling; a chord while secure input is on; the HUD tab,
+and a parked window, on displays of other sizes and arrangements; whether Electron's shadow swap
+can be seen; and whether the grants last across rebuilds signed with one development identity.
 
 **Done** when the hotkey slides a bound window of each of the three test apps out of the top edge
 and back, ten times in a row, the recordings show no jump, flash or double, and at the final look

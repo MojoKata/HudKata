@@ -92,3 +92,14 @@ enum Mouse {
         post(.leftMouseUp, p)
     }
 }
+
+extension Mouse {
+    /// A left click at `p`, as a person would.
+    static func click(at p: CGPoint) async {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 60_000_000)
+        }
+    }
+}

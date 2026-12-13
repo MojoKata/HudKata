@@ -43,20 +43,18 @@ A2.3. **Out of sight** (R5.2).
   exactly where it was. `NSRunningApplication.hide()` is refused for another app (it returns false).
   The app's hidden attribute turns true before its window has left the screen (an Electron window
   stayed a few frames), so HudKata waits for the window itself to leave the window list.
-- **One window of several: minimized while its app is hidden.** The app is hidden, the window
-  minimized, and the app shown again, so the Dock's animation plays where nothing shows it; it comes
-  back the same way, and its own grow-in plays within its frame, under the picture. The app's other
-  windows are gone for 50–117 ms each time, a blink, so a **cover** hides it: before the app is
-  hidden, a still of the display over the other windows and their shadows, less the HUD's window
-  (`SCContentFilter(display:excludingWindows:)`, so whatever overlaps them is in it too), shows in
-  the overlay under the HUD's picture, and goes once the other windows are back in the window list.
-  The cover holds none of the shadow the HUD's window casts on the others, so the picture takes its
-  shadow on in the same frame. Over ten toggles of TextEdit with a second window, the other window's
-  4,271-pixel blinks were gone, and going out changed 7–35 pixels before the slide; coming in, the
-  changes left are both windows' title bars as TextEdit turns active.
-- **Not parked.** A window moved as far beyond an edge as allowed leaves its 40–87 points on the
-  display, a visible band.
-- **Not minimized in view,** which plays the Dock's animation, 540–570 ms out and 530 ms back.
+- **One window of several: parked in a corner,** under the HUD tab (R5.6). Its top-left goes to the
+  bottom-right corner of the right-most display (where no display joins), and macOS holds it short
+  on both axes at once: on the runners' 1024 × 768 display at (984, 681), 40 × 87 points of it on
+  screen. The app isn't hidden, so its other windows stay as they are. The tab, a small panel at the
+  overlay's level, covers that corner and its shadow, reaching up to clear the Dock (which lies over
+  it, above the tab as above windows), and takes the clicks there; it accepts the first click, since
+  HudKata is never the active app. Coming back, the window is put at its frame under the picture,
+  and the window server's bounds say when it is there.
+- **Not minimized.** Minimized while its app is hidden, a window plays no animation in the virtual
+  runners, but on a real Mac the Dock's genie plays as the app is shown again, worst coming back;
+  macOS holds the animation until then, and no public setting turns it off. Minimized in view, it
+  plays the genie outright, 540–570 ms out and 530 ms back.
 - The system's private calls that set another app's window's alpha or Space need the Dock's own
   connection, which a normal app can't get with System Integrity Protection on, so HudKata doesn't
   use them.
