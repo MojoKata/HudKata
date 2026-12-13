@@ -42,10 +42,12 @@ final class Tab {
 
     @objc private func click(_ sender: Any) { clicked?() }
 
-    /// Shows the tab over `axRect` (Accessibility's coordinates) of the display `screen`, for `app`,
-    /// whose HUD slides from `edge`.
-    func show(over axRect: CGRect, mainHeight: CGFloat, app: NSRunningApplication?, edge: Edge, hint: String) {
+    /// Shows the tab over `axRect` (Accessibility's coordinates), for `app`, whose HUD slides from
+    /// `edge`, with its icon and chevron above `contentBottom`, the Dock's top where the Dock lies over
+    /// the corner (it is above the tab, as it is above windows).
+    func show(over axRect: CGRect, contentBottom: CGFloat, mainHeight: CGFloat, app: NSRunningApplication?, edge: Edge, hint: String) {
         let frame = NSRect(x: axRect.minX, y: mainHeight - axRect.maxY, width: axRect.width, height: axRect.height)
+        let below = max(0, axRect.maxY - contentBottom)  // the tab's points under the Dock
         panel.setFrame(frame, display: false)
         icon.image = app?.icon
         let symbol: String
@@ -58,8 +60,8 @@ final class Tab {
         chevron.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "slides from the \(edge.rawValue)")
         let side = min(28, frame.width - 12)
         icon.frame = NSRect(x: (frame.width - side) / 2, y: frame.height - side - 10, width: side, height: side)
-        chevron.frame = NSRect(x: (frame.width - 18) / 2, y: max(6, frame.height - side - 34), width: 18, height: 14)
-        chevron.isHidden = frame.height < side + 40
+        chevron.frame = NSRect(x: (frame.width - 18) / 2, y: frame.height - side - 30, width: 18, height: 14)
+        chevron.isHidden = chevron.frame.minY < below + 4
         effect.toolTip = hint
         panel.orderFrontRegardless()
     }

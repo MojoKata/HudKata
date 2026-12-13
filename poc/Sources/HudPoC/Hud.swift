@@ -234,17 +234,22 @@ final class Hud {
             // on a real Mac, held until its app was shown again.)
             away = "parked"
             let corner = Hud.parkingCorner()
-            tab.show(over: CGRect(x: corner.x - 56, y: corner.y - 100, width: 56, height: 100),
-                     mainHeight: Hud.mainHeight, app: NSRunningApplication(processIdentifier: pid), edge: edge, hint: hint)
+            let app = NSRunningApplication(processIdentifier: pid)
+            // Over what macOS leaves on screen (40 by 87 points, round 10) and its shadow, from the
+            // display's corner, and up far enough that its icon and chevron clear the Dock.
+            func tabRect(_ parked: CGPoint) -> CGRect {
+                let top = min(parked.y - 16, Hud.dockTop(atCorner: corner) - 64)
+                return CGRect(x: parked.x - 16, y: top, width: corner.x - parked.x + 16, height: corner.y - top)
+            }
+            tab.show(over: tabRect(CGPoint(x: corner.x - 40, y: corner.y - 87)), contentBottom: Hud.dockTop(atCorner: corner),
+                     mainHeight: Hud.mainHeight, app: app, edge: edge, hint: hint)
             AX.setPosition(w, corner)
             goneMs = waitMoved(from: frame.origin)
             parkedAt = AX.frame(w)
             if let parkedAt {
-                // Over what macOS left on screen and its shadow, the display's corner at its own corner.
-                let visible = CGRect(x: parkedAt.minX - 16, y: parkedAt.minY - 16,
-                                     width: corner.x - parkedAt.minX + 16, height: corner.y - parkedAt.minY + 16)
-                tab.show(over: visible, mainHeight: Hud.mainHeight, app: NSRunningApplication(processIdentifier: pid),
-                         edge: edge, hint: hint)
+                tabRect = tabRect(parkedAt.origin)
+                tab.show(over: tabRect, contentBottom: Hud.dockTop(atCorner: corner), mainHeight: Hud.mainHeight,
+                         app: app, edge: edge, hint: hint)
             }
         } else {
             away = "appHidden"
@@ -275,6 +280,7 @@ final class Hud {
             _ = waitMoved(to: frame.origin)
             tab.hide()
             parkedAt = nil
+            tabRect = nil
         } else {
             setHidden(false)
             _ = waitOnScreen(true)
@@ -297,10 +303,21 @@ final class Hud {
         return t
     }()
     private(set) var parkedAt: CGRect?
+    /// Where the tab is, in Accessibility's coordinates.
+    private(set) var tabRect: CGRect?
     /// What the tab's tooltip says.
     var hint = "Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1"
 
     static var mainHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
+
+    /// The top of the Dock where it may lie over the parking corner, in Accessibility's coordinates: the
+    /// bottom of that display's visible frame (the corner itself, without a Dock at the bottom).
+    static func dockTop(atCorner corner: CGPoint) -> CGFloat {
+        guard let s = NSScreen.screens.first(where: { abs($0.frame.maxX - corner.x) < 1 && abs(mainHeight - $0.frame.minY - corner.y) < 1 }) else {
+            return corner.y
+        }
+        return mainHeight - s.visibleFrame.minY
+    }
 
     /// The bottom-right corner of the right-most display (of those as far right, the lowest), in
     /// Accessibility's coordinates: no display joins it there.

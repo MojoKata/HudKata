@@ -125,9 +125,11 @@ func runMain() async {
             // The tab: out by the hotkey, then a click on the tab brings it back.
             HotKey.press()
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            var tab: [String: Any] = ["parkedAt": rect(hud.parkedAt), "shownAfterHotkey": hud.shown]
-            let corner = Hud.parkingCorner()
-            await Mouse.click(at: CGPoint(x: corner.x - 20, y: corner.y - 30))
+            var tab: [String: Any] = ["parkedAt": rect(hud.parkedAt), "tab": rect(hud.tabRect), "shownAfterHotkey": hud.shown]
+            if let r = hud.tabRect {
+                // On its icon, above the Dock.
+                await Mouse.click(at: CGPoint(x: r.midX, y: r.minY + 24))
+            }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             tab["shownAfterClick"] = hud.shown
             log("tab: \(tab)")
