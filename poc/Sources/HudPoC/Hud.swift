@@ -6,6 +6,7 @@
 import AppKit
 import Carbon
 import QuartzCore
+import ScreenCaptureKit
 
 /// A global hotkey through Carbon's `RegisterEventHotKey` (A2.1), which needs no permission.
 @MainActor
@@ -333,7 +334,7 @@ final class Hud {
                 .integral
             let hud = mine.filter { $0.windowID == hudWindow }
             let image = try await Capture.region(area, excluding: hud, scale: display.scale)
-            return (image, area, others.map(\.windowID))
+            return (image, area, others.map { $0.windowID })
         } catch {
             log("hud: no cover: \(error)")
             return nil
