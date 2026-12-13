@@ -373,7 +373,9 @@ final class Decoration {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
             p.isOpaque = false
-            p.backgroundColor = .clear
+            // Not quite clear: macOS passes a click on a window's fully clear pixels through to the
+            // window under it, and a clear strip let the HUD's window be resized by its own edge.
+            p.backgroundColor = NSColor(white: 0, alpha: 0.01)
             p.hasShadow = false
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             let v = StripView()
