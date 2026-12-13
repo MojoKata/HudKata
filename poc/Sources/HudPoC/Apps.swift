@@ -35,12 +35,23 @@ enum Apps {
     }
 }
 
+/// The processes `launch` started, ended by `endLaunched`.
+nonisolated(unsafe) var launched: [Process] = []
+
 extension Apps {
+    static func endLaunched() {
+        for task in launched where task.isRunning { task.terminate() }
+    }
+
     /// Starts `executable` with `arguments` and waits for the first window of the process.
     static func launch(name: String, executable: String, arguments: [String], timeout: Double = 60) -> TestApp? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: executable)
         task.arguments = arguments
+        // Not this process's output: round 6's Electron held it open, so the step's `tee` never ended.
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        launched.append(task)
         do { try task.run() } catch {
             log("\(name): launch failed: \(error)")
             return nil

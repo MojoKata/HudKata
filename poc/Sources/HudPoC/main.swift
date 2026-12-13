@@ -1,12 +1,12 @@
 // HudPoC hud: the HUD, for a person to try: Ctrl+Option+Cmd+H docks the focused window to the top
 //   edge, then slides it out and in; Ctrl+C quits, bringing it back.
-// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (6 by default; 4, with round 5's; 3; 1 for rounds 1 and 2's) and
+// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (7 by default; 6; 4, with round 5's; 3; 1 for rounds 1 and 2's) and
 //   writes RESULTS_DIR/results.json, with pictures beside it.
 import AppKit
 
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
-let round = args.count > 2 ? args[2] : "6"
+let round = args.count > 2 ? args[2] : "7"
 let interactive = args.count > 1 && args[1] == "hud"
 if !interactive { try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true) }
 
@@ -81,6 +81,75 @@ func runMain() async {
         ("Safari", "com.apple.Safari", "https://example.com"),
     ]
     var perApp: [String: Any] = [:]
+    if round == "7" {
+        guard let hotKey = HotKey() else {
+            report["error"] = "no hotkey"
+            save()
+            exit(0)
+        }
+        keep.append(hotKey)
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+
+        // TextEdit's note, with another window beside it: ten toggles, now that a capture takes only
+        // a window on screen, and the picture carries the window's own shadow.
+        log("== TextEdit, round 7")
+        let note2 = results.appendingPathComponent("note2.txt")
+        try? "The other window.\n".write(to: note2, atomically: true, encoding: .utf8)
+        if let first = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note.path),
+           Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note2.path) != nil {
+            pump(1.0)
+            let target = AX.windows(pid: first.app.processIdentifier).first { AX.title($0).hasPrefix("note.txt") } ?? first.window
+            first.app.activate()
+            AX.raise(target)
+            _ = Round6.waitFocused(first.app.processIdentifier)
+            pump(0.5)
+            let hud = Hud(display: display)
+            activeHud = hud
+            hud.bind(window: target, pid: first.app.processIdentifier)
+            pump(0.5)
+            perApp["TextEdit"] = ["toggles": await Round6.toggles(hud, name: "TextEdit", toggles: 10, keep: 2, display: display, results: results),
+                                  "events": hud.events] as [String: Any]
+            hud.restore()
+        } else {
+            perApp["TextEdit"] = ["error": "no windows"]
+        }
+        report["apps"] = perApp
+        save()
+
+        // The Electron app's only window, bound directly (launched by this process, it doesn't take the
+        // focus): kept docked when dragged, then out and in at each of the four edges.
+        log("== Electron, round 7")
+        if let electron = ProcessInfo.processInfo.environment["HUDPOC_ELECTRON"],
+           let electronApp = ProcessInfo.processInfo.environment["HUDPOC_ELECTRON_APP"],
+           let t = Apps.launch(name: "Electron", executable: electron, arguments: [electronApp]) {
+            pump(3.0)
+            let hud = Hud(display: display)
+            activeHud = hud
+            hud.bind(window: t.window, pid: t.app.processIdentifier)
+            pump(0.5)
+            var r: [String: Any] = ["stayDocked": await Round6.stayDocked(hud, display: display, results: results)]
+            var edges: [String: Any] = [:]
+            for edge in Edge.allCases {
+                hud.edge = edge
+                hud.dock()
+                pump(0.6)
+                edges[edge.rawValue] = ["docked": rect(hud.window.flatMap(AX.frame)),
+                                        "toggles": await Round6.toggles(hud, name: "Electron-\(edge.rawValue)", toggles: 1, keep: 2,
+                                                                        display: display, results: results)] as [String: Any]
+            }
+            r["edges"] = edges
+            r["events"] = hud.events
+            perApp["Electron"] = r
+            hud.restore()
+        } else {
+            perApp["Electron"] = ["error": "no window"]
+        }
+        report["apps"] = perApp
+        save()
+        Apps.endLaunched()
+        log("done")
+        exit(0)
+    }
     if round == "6" {
         guard let hotKey = HotKey() else {
             report["error"] = "no hotkey"
@@ -153,6 +222,7 @@ func runMain() async {
             report["apps"] = perApp
             save()
         }
+        Apps.endLaunched()
         log("done")
         exit(0)
     }

@@ -17,7 +17,9 @@ enum Capture {
         let content = try await withTimeout(5) {
             try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         }
-        let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+        // On screen only: after a window is minimized and restored, a stale entry for it stays listed
+        // off screen, and capturing that never answers (round 6).
+        let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.isOnScreen }
         guard let frame else { return mine.first }
         return mine.min(by: { distance($0.frame, frame) < distance($1.frame, frame) })
     }
@@ -37,6 +39,49 @@ enum Capture {
         return try await withTimeout(5) {
             try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         }
+    }
+
+    /// A still of `window` with its own shadow, at its size (not squeezed into the window's frame, as
+    /// round 1's was), and where the window is in it, in points from the picture's top left: the
+    /// bounding box of its fully opaque pixels.
+    static func stillWithShadow(_ window: SCWindow, scale: CGFloat) async throws -> (image: CGImage, window: CGRect) {
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let info = SCShareableContent.info(for: filter)
+        let config = SCStreamConfiguration()
+        config.width = Int((info.contentRect.width * CGFloat(info.pointPixelScale)).rounded())
+        config.height = Int((info.contentRect.height * CGFloat(info.pointPixelScale)).rounded())
+        config.ignoreShadowsSingleWindow = false
+        config.showsCursor = false
+        let image = try await withTimeout(5) {
+            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+        let s = CGFloat(info.pointPixelScale)
+        let opaque = opaqueBox(image)
+        return (image, CGRect(x: opaque.minX / s, y: opaque.minY / s, width: opaque.width / s, height: opaque.height / s))
+    }
+
+    /// The bounding box, in pixels from the top left, of the pixels whose alpha is 255.
+    static func opaqueBox(_ image: CGImage) -> CGRect {
+        let w = image.width, h = image.height
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        var minX = w, minY = h, maxX = -1, maxY = -1
+        for y in 0..<h {
+            let row = y * w * 4
+            for x in 0..<w where pixels[row + x * 4 + 3] == 255 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return CGRect(x: 0, y: 0, width: w, height: h) }
+        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
     /// The share of pixels that aren't fully transparent or black: near 0 is a blank picture.

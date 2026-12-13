@@ -3,16 +3,23 @@
 import AppKit
 import QuartzCore
 
+enum Edge: String, CaseIterable { case top, bottom, left, right }
+
 @MainActor
 final class Overlay {
     let panel: NSPanel
     let picture = CALayer()
-    /// The display's height and the menu bar's, to turn Accessibility's frames (top-left origin)
+    /// The display's size and the menu bar's height, to turn Accessibility's frames (top-left origin)
     /// into the panel's (bottom-left origin).
+    let displayWidth: CGFloat
     let displayHeight: CGFloat
     let panelHeight: CGFloat
+    /// Where the window is in the picture, in points from the picture's top left: the picture may
+    /// hold the window's shadow around it.
+    private var windowInPicture = CGRect.zero
 
     init(display d: Display) {
+        displayWidth = d.width
         displayHeight = d.height
         panelHeight = d.height - d.menuBar
         // Below the menu bar, so a picture slides out from under it (R4.2.2), and its top edge clips;
@@ -31,36 +38,46 @@ final class Overlay {
         panel.contentView = view
         picture.anchorPoint = .zero
         picture.contentsGravity = .resize
-        picture.shadowColor = CGColor(gray: 0, alpha: 1)
-        picture.shadowOpacity = 0.35
-        picture.shadowRadius = 18
-        picture.shadowOffset = CGSize(width: 0, height: -8)
         view.layer?.addSublayer(picture)
     }
 
-    /// The panel's position for a window at `axFrame` (Accessibility's coordinates).
+    /// The picture's origin in the panel when the window it holds is at `axFrame`.
     func position(of axFrame: CGRect) -> CGPoint {
-        CGPoint(x: axFrame.minX, y: displayHeight - axFrame.maxY)
+        let size = picture.bounds.size
+        return CGPoint(x: axFrame.minX - windowInPicture.minX,
+                       y: displayHeight - axFrame.maxY - (size.height - windowInPicture.maxY))
     }
 
-    /// Where the picture rests fully beyond the top edge: its bottom at the panel's top.
-    func aboveTop(of axFrame: CGRect) -> CGPoint {
-        CGPoint(x: axFrame.minX, y: panelHeight)
+    /// Where the picture rests fully beyond `edge`, shadow and all, moving straight from `axFrame`.
+    func beyond(_ edge: Edge, of axFrame: CGRect) -> CGPoint {
+        let at = position(of: axFrame), size = picture.bounds.size
+        switch edge {
+        case .top: return CGPoint(x: at.x, y: panelHeight)
+        case .bottom: return CGPoint(x: at.x, y: -size.height)
+        case .left: return CGPoint(x: -size.width, y: at.y)
+        case .right: return CGPoint(x: displayWidth, y: at.y)
+        }
     }
 
-    /// Shows `image` at `axFrame`, at once, or, given `at`, at that point of the panel.
-    func show(_ image: CGImage, at axFrame: CGRect, scale: CGFloat, from point: CGPoint? = nil) {
+    /// Shows `image` with the window at `axFrame`, at once, or, given `beyond`, with the picture fully
+    /// past that edge. `window` is where the window is in the picture (all of it, if not given).
+    func show(_ image: CGImage, window: CGRect? = nil, at axFrame: CGRect, scale: CGFloat, beyond edge: Edge? = nil) {
+        let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        windowInPicture = window ?? CGRect(origin: .zero, size: size)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         picture.contents = image
         picture.contentsScale = scale
-        picture.bounds = CGRect(origin: .zero, size: axFrame.size)
-        picture.position = point ?? position(of: axFrame)
+        picture.bounds = CGRect(origin: .zero, size: size)
+        picture.position = edge.map { beyond($0, of: axFrame) } ?? position(of: axFrame)
         picture.isHidden = false
         CATransaction.commit()
         panel.orderFrontRegardless()
         CATransaction.flush()
     }
+
+    /// Where the picture slides out of the top edge (round 3's spikes).
+    func aboveTop(of axFrame: CGRect) -> CGPoint { beyond(.top, of: axFrame) }
 
     /// Slides the picture to `to` over `seconds`, easing as given, and pumps the run loop until it ends.
     func slide(to: CGPoint, seconds: Double, timing: CAMediaTimingFunctionName) {

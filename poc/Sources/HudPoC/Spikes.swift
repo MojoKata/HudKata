@@ -14,11 +14,19 @@ struct Display {
     let height: CGFloat
     let menuBar: CGFloat
     let scale: CGFloat
+    /// The display less the menu bar and the Dock, in Accessibility's coordinates: its top is `menuBar`.
+    var visibleLeft: CGFloat = 0
+    var visibleRight: CGFloat = 0
+    var visibleBottom: CGFloat = 0
 
     static var main: Display {
         let s = NSScreen.screens[0]
-        return Display(width: s.frame.width, height: s.frame.height,
-                       menuBar: s.frame.maxY - s.visibleFrame.maxY, scale: s.backingScaleFactor)
+        var d = Display(width: s.frame.width, height: s.frame.height,
+                        menuBar: s.frame.maxY - s.visibleFrame.maxY, scale: s.backingScaleFactor)
+        d.visibleLeft = s.visibleFrame.minX
+        d.visibleRight = s.visibleFrame.maxX
+        d.visibleBottom = s.frame.height - s.visibleFrame.minY
+        return d
     }
 }
 
