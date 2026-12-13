@@ -133,6 +133,9 @@ final class Hud {
     private var observer: AXObserver?
     private var redockPending = false
     private var lastChange: UInt64 = 0
+    /// What a drag started with, and the window's size before it.
+    private var changeStartedWith = ""
+    private var sizeBefore = CGSize.zero
 
     /// Hears the window being moved or resized, through Accessibility.
     private func observe(_ w: AXUIElement) {
@@ -166,16 +169,26 @@ final class Hud {
         lastChange = now()
         guard !busy, shown, !redockPending, window != nil else { return }
         redockPending = true
+        changeStartedWith = notification
+        sizeBefore = frame.size
         Task { @MainActor in
             while Hud.mouseDown() || ms(since: lastChange) < 150 { try? await Task.sleep(nanoseconds: 8_000_000) }
             let settled = now()
             defer { redockPending = false }
             guard !busy, shown, let w = window, let current = AX.frame(w) else { return }
-            let target = dockedOrigin(for: current.size)
-            guard abs(current.minX - target.x) > 0.5 || abs(current.minY - target.y) > 0.5 else { return }
+            // A drag that began as a move and changed the size is macOS tiling the window (round 7: a
+            // drag from near the top edge snapped it to half the display): the size from before stays.
+            var size = current.size
+            let tiled = changeStartedWith == (kAXMovedNotification as String) && size != sizeBefore && sizeBefore != .zero
+            if tiled {
+                size = sizeBefore
+                AX.setSize(w, size)
+            }
+            let target = dockedOrigin(for: size)
+            guard tiled || abs(current.minX - target.x) > 0.5 || abs(current.minY - target.y) > 0.5 else { return }
             AX.setPosition(w, target)
             frame = AX.frame(w) ?? frame
-            let event: [String: Any] = ["did": "redock after \(notification)", "from": rect(current), "to": rect(frame),
+            let event: [String: Any] = ["did": "redock after \(changeStartedWith)\(tiled ? ", untiled" : "")", "from": rect(current), "to": rect(frame),
                                         "msAfterSettled": round2(ms(since: settled))]
             events.append(event)
             log("hud: \(event)")
@@ -191,8 +204,13 @@ final class Hud {
         guard let w = window, let current = AX.frame(w) else { return "out: no window" }
         frame = current
         do {
+            let t0 = now()
             guard let sc = try await Capture.scWindow(pid: pid, near: frame) else { return "out: no picture" }
-            let still = try await Capture.stillWithShadow(sc, scale: display.scale)
+            let listed = ms(since: t0)
+            let still: (image: CGImage, window: CGRect)
+            do { still = try await Capture.stillWithShadow(sc, frame: frame, scale: display.scale) } catch {
+                return "out: listed in \(round2(listed)) ms, then the still: \(error)"
+            }
             picture = still.image
             pictureWindow = still.window
         } catch {
@@ -215,11 +233,14 @@ final class Hud {
             away = "appHidden"
             setHidden(true)
         }
-        pump(0.05)
+        // The app says it's hidden before its window has gone from the screen (round 7: Electron's
+        // stayed for a few frames), so wait for the window itself.
+        let goneMs = waitOffScreen()
+        pump(0.02)
         overlay.slide(to: overlay.beyond(edge, of: frame), seconds: 0.2, timing: .easeIn)
         overlay.hide()
         shown = false
-        return "out of the \(edge.rawValue) (\(away), \(others) other windows; window at \(rect(pictureWindow)) in its picture)"
+        return "out of the \(edge.rawValue) (\(away), \(others) other windows; off the screen after \(goneMs) ms)"
     }
 
     /// The picture in from past the edge, the window back under it, then the picture gone.
@@ -248,6 +269,24 @@ final class Hud {
         overlay.hide()
         shown = true
         return "in from the \(edge.rawValue) (\(away))"
+    }
+
+    /// Waits up to 1 s for the app's windows at the HUD's frame to leave the screen, and says how long.
+    private func waitOffScreen() -> Double {
+        let t0 = now()
+        while ms(since: t0) < 1000 {
+            let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+            let mine = list.contains { info in
+                guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid),
+                      (info[kCGWindowLayer as String] as? Int) == 0,
+                      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                      let r = CGRect(dictionaryRepresentation: bounds) else { return false }
+                return r.intersects(frame)
+            }
+            if !mine { break }
+            pump(0.005)
+        }
+        return round2(ms(since: t0))
     }
 
     private func setHidden(_ on: Bool) {

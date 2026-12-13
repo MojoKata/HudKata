@@ -41,23 +41,30 @@ enum Capture {
         }
     }
 
-    /// A still of `window` with its own shadow, at its size (not squeezed into the window's frame, as
-    /// round 1's was), and where the window is in it, in points from the picture's top left: the
-    /// bounding box of its fully opaque pixels.
-    static func stillWithShadow(_ window: SCWindow, scale: CGFloat) async throws -> (image: CGImage, window: CGRect) {
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let info = SCShareableContent.info(for: filter)
+    /// A still of `window` with its own shadow, 1:1, and where the window is in it, in points from the
+    /// picture's top left. The display, with only this window drawn, around the window's frame and a
+    /// margin for its shadow: a capture of the window alone with its shadow is squeezed into the
+    /// window's size (rounds 1 and 7: to 70–79%).
+    static func stillWithShadow(_ window: SCWindow, frame: CGRect, scale: CGFloat, margin: CGFloat = 60) async throws -> (image: CGImage, window: CGRect) {
+        let content = try await withTimeout(5) {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }
+        guard let display = content.displays.first(where: { $0.frame.intersects(frame) }) ?? content.displays.first else {
+            throw TimedOut(seconds: 0)
+        }
+        let filter = SCContentFilter(display: display, including: [window])
+        let area = frame.insetBy(dx: -margin, dy: -margin)
+        let source = CGRect(x: area.minX - display.frame.minX, y: area.minY - display.frame.minY, width: area.width, height: area.height)
         let config = SCStreamConfiguration()
-        config.width = Int((info.contentRect.width * CGFloat(info.pointPixelScale)).rounded())
-        config.height = Int((info.contentRect.height * CGFloat(info.pointPixelScale)).rounded())
-        config.ignoreShadowsSingleWindow = false
+        config.sourceRect = source
+        config.width = Int((area.width * scale).rounded())
+        config.height = Int((area.height * scale).rounded())
+        config.backgroundColor = CGColor(gray: 0, alpha: 0)
         config.showsCursor = false
         let image = try await withTimeout(5) {
             try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         }
-        let s = CGFloat(info.pointPixelScale)
-        let opaque = opaqueBox(image)
-        return (image, CGRect(x: opaque.minX / s, y: opaque.minY / s, width: opaque.width / s, height: opaque.height / s))
+        return (image, CGRect(x: margin, y: margin, width: frame.width, height: frame.height))
     }
 
     /// The bounding box, in pixels from the top left, of the pixels whose alpha is 255.
