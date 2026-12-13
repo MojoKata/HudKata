@@ -118,15 +118,29 @@ final class Overlay {
     /// Where the picture slides out of the top edge (round 3's spikes).
     func aboveTop(of axFrame: CGRect) -> CGPoint { beyond(.top, of: axFrame) }
 
-    /// Slides the picture to `to` over `seconds`, easing as given, and pumps the run loop until it ends.
+    /// Where the picture was on screen, sampled through the last slide, and whether it was shown.
+    private(set) var lastSlide: [String: Any] = [:]
+
+    /// Slides the picture to `to` over `seconds`, easing as given, and pumps the run loop until it ends,
+    /// sampling where the picture is on screen (its presentation layer) as it goes.
     func slide(to: CGPoint, seconds: Double, timing: CAMediaTimingFunctionName) {
+        let from = picture.position
         CATransaction.begin()
         CATransaction.setAnimationDuration(seconds)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: timing))
         picture.position = to
         CATransaction.commit()
         CATransaction.flush()
-        pump(seconds + 0.05)
+        var samples: [[Double]] = []
+        let t0 = now()
+        while ms(since: t0) < (seconds + 0.05) * 1000 {
+            pump(0.016)
+            let p = picture.presentation()?.position ?? picture.position
+            samples.append([round2(ms(since: t0)), round2(p.x), round2(p.y)])
+        }
+        lastSlide = ["from": point(from), "to": point(to), "samples": samples.count,
+                     "distinctPositions": Set(samples.map { "\($0[1]),\($0[2])" }).count,
+                     "hidden": picture.isHidden, "panelVisible": panel.isVisible, "hasContents": picture.contents != nil]
     }
 
     func hide() {

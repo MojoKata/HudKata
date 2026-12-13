@@ -85,6 +85,7 @@ enum Round6 {
             let frames = await recorder.stop()
             hud.beforeSlide = nil
             let start = started ?? press
+            log("\(name) press \(i): stream statuses \(recorder.statuses)")
             if i < keep {
                 Round4.save(frames, start: start, name: "\(name)-\(i)", results: results)
                 if let sheet = Sheet.make(frames.map(\.image), columns: 6, cellWidth: 256) {

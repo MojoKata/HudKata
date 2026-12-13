@@ -10,6 +10,8 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
     private var stream: SCStream?
     private let context = CIContext()
     private let queue = DispatchQueue(label: "recorder")
+    /// Every frame the stream delivered, by its status, for the round's log.
+    private(set) var statuses: [String: Int] = [:]
 
     /// Starts recording the main display at `width` pixels wide, 60 frames a second at most.
     func start(width: Int) async throws {
@@ -44,8 +46,9 @@ final class Recorder: NSObject, SCStreamOutput, @unchecked Sendable {
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, buffer.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-              let pixels = buffer.imageBuffer else { return }
+              let raw = attachments.first?[.status] as? Int else { return }
+        lock.lock(); statuses["\(raw)", default: 0] += 1; lock.unlock()
+        guard SCFrameStatus(rawValue: raw) == .complete, let pixels = buffer.imageBuffer else { return }
         let image = CIImage(cvPixelBuffer: pixels)
         guard let cg = context.createCGImage(image, from: image.extent) else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(buffer).seconds

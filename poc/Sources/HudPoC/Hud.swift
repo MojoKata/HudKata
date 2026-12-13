@@ -230,6 +230,10 @@ final class Hud {
             // seen; the app's other windows are gone for a moment (round 4: 50–70 ms).
             away = "minimizedWhileHidden"
             setHidden(true)
+            // The window went with its app: the picture's shadow now, not after the minimize (round 7:
+            // 170 ms with no shadow at all).
+            _ = waitOnScreen(false)
+            overlay.setShadow(true)
             AX.setMinimized(w, true)
             wait { AX.minimized(w) == true }
             setHidden(false)
@@ -245,6 +249,7 @@ final class Hud {
         overlay.slide(to: overlay.beyond(edge, of: frame), seconds: 0.2, timing: .easeIn)
         overlay.hide()
         shown = false
+        log("hud slide out: \(overlay.lastSlide)")
         return "out of the \(edge.rawValue) (\(away), \(others) other windows; off the screen after \(goneMs) ms)"
     }
 
@@ -255,6 +260,7 @@ final class Hud {
         overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, beyond: edge)
         pump(0.02)
         overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
+        log("hud slide in: \(overlay.lastSlide)")
         if away == "minimizedWhileHidden" {
             // Restored while its app is hidden; it plays its grow-in within its own frame once the app
             // shows (round 4: about 440 ms later), under the picture, which waits for it.
