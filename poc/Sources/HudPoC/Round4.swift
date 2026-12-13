@@ -48,7 +48,13 @@ enum Round4 {
         mark("show2")
         AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
         out["show2Ms"] = wait { !hidden() }
-        pump(1.0)
+        pump(0.3)
+        out["targetMinimizedAfterRestore"] = AX.minimized(target) ?? NSNull()
+        out["appHiddenAfterRestore"] = hidden()
+        // Round 4: the target didn't come back into view; raised, to see whether that's what it lacks.
+        AX.raise(target)
+        pump(0.7)
+        out["targetMinimizedAfterRaise"] = AX.minimized(target) ?? NSNull()
         mark("end")
         let frames = await recorder.stop()
         out["targetFrameAfter"] = rect(AX.frame(target))
