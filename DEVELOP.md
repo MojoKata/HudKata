@@ -9,8 +9,9 @@ later ([`LICENSE`](LICENSE)).
 
 | Area | State |
 |---|---|
-| Requirements R1 to R9, architecture A1 to A4 | First draft |
-| The stack (A1.1) | Open until the macOS proof of concept reports |
+| Requirements R1 to R9, architecture A1 to A4 | Written; A2 holds what the macOS proof of concept measured |
+| The macOS proof of concept | Run in CI (below); the final look on the owner's Mac next |
+| The stack (A1.1) | Open: chosen after the final look |
 | Code | The macOS proof of concept, in `poc/` |
 
 ## The plan of attack
@@ -42,28 +43,35 @@ measured written down.
 **Where it runs.** On GitHub's Apple silicon runners, in a workflow that builds the app, starts it
 straight from a step (so it runs with the Accessibility and Screen Recording that the runner's
 image grants its agent and `/bin/bash`), opens the test apps (TextEdit, Safari and an Electron app),
-presses the hotkey with synthetic key events, and keeps what each spike measured, with a screen
-recording of each slide, as the run's artifacts. The first job only checks that the two permissions
-reach the app; if they don't, the spikes run on the owner's Mac instead. A runner is a virtual
+presses the hotkeys with synthetic key events, and keeps what each spike measured, with recordings
+of each slide and every frame's change counted, as the run's artifacts. A runner is a virtual
 machine with one display at 60 Hz, so what needs real hardware waits for **the final look**: one
-session on the owner's Mac, at the end.
+session on the owner's Mac, with HudPoC.app from the `dev` draft release, or `HudPoC hud` built
+from source (`poc/README.md`).
 
-| Spike | The question | Architecture | Where |
+| Spike | What it found | Architecture | Where |
 |---|---|---|---|
-| Permissions | Do Accessibility and Screen Recording reach the app, started from a step? | A2.2, A2.4 | CI, first |
-| Hotkey | Does `RegisterEventHotKey` toggle reliably, with which modifiers? | A2.1 | CI |
-| Accessibility | Bind the front window: list, match and read its frame. How long does one position set take, across apps (a native app, Safari, an Electron app, a busy one)? Moved once a refresh, is it smooth? | A2.2 | CI |
-| The walls | How far beyond each edge (top, bottom, left, right) will the system let a window go, read back after the set? | A2.2 | CI; two displays at the final look |
-| Out of sight | Moved beyond an edge, its app hidden, minimized: what does each look like, and does the window come back exactly (frame, focus, order, Space)? | A2.3 | CI |
-| Pictures | `SCScreenshotManager` of one window: how long, with its shadow and corners? Can a window be captured once out of sight? Does an `SCStream` of it stay live? | A2.4 | CI |
-| The slide | An `NSPanel` overlay with a `CALayer` sliding from under the menu bar, clipped to the display | A2.5 | CI, recorded; 120 Hz ProMotion at the final look |
-| The handover | Window to picture and back with no step, flash or double: how long to wait, and how to know the window was drawn | A1.5 | CI, recorded and checked frame by frame |
-| Staying docked | A docked window dragged or resized on its docked side: how soon can it be put back, without fighting the mouse? | A2.8 | CI, with synthetic drags |
-| Spaces | A HUD whose window is on another Space, and over a full-screen app: what can be done? | A2.6 | CI where it can be scripted; the final look |
-| Signing | Do the grants last across rebuilds signed with one development identity? | A2.7 | The final look |
+| Permissions | Both reach an app started from a step | A2.2, A2.4 | CI |
+| Hotkey | `RegisterEventHotKey` toggles reliably; the double-tap chord (Cmd, Cmd+1) toggles and swallows its key, and every near miss passes through | A2.1 | CI |
+| Accessibility | A position set takes 0.1–2.6 ms; one a frame keeps up | A2.2 | CI |
+| The walls | No edge lets a window go: the menu bar, 40 points left and right, 87 at the bottom | A2.2 | CI; two displays at the final look |
+| Out of sight | An app's only window: its app hidden, through Accessibility, no animation. One of several: minimized while its app is hidden, its other windows blinking 50–117 ms. Parking and minimizing in view both show | A2.3 | CI |
+| Pictures | 10–15 ms, 1:1 with the window's shadow from a display filter of the one window; only windows in view; not while the same process streams | A2.4 | CI |
+| The slide | A picture in an overlay below the Dock, out of and into all four edges at 60 frames a second | A2.5 | CI; 120 Hz ProMotion at the final look |
+| The handover | 0–8 pixels with one shadow at a time; Electron's shadow swap about 1,300 | A2.5 | CI, frame by frame; the final look |
+| Staying docked | Every drag ends docked; macOS 15's tiling undone | A2.8 | CI, synthetic drags; real ones at the final look |
+| Spaces | Not run: Spaces and full screen can't be set up in CI | A2.6 | The final look |
+| Signing | Not run: a runner is new each time | A2.7 | The final look |
+
+**The final look,** on the owner's Mac with `HudPoC hud`: the slide at 120 Hz on ProMotion; a HUD on
+a second display, and on an edge two displays share; a HUD over a full-screen app, and with its
+window on another Space; real drags, and tiling; a chord while secure input is on; whether the
+blink of an app's other windows, and Electron's shadow swap, can be seen; and whether the grants
+last across rebuilds signed with one development identity.
 
 **Done** when the hotkey slides a bound window of each of the three test apps out of the top edge
 and back, ten times in a row, the recordings show no jump, flash or double, and at the final look
-the owner can't tell that a picture moved instead of the window. What it finds goes into A2 and
-these requirements. Its code lives in `poc/` while it runs, and is removed once what it found is
-written down.
+the owner can't tell that a picture moved instead of the window. In CI, TextEdit (with a second
+window) and Safari each made ten toggles, and the Electron window went out of and into every edge;
+the final look is the rest. What it finds goes into A2 and these requirements. Its code lives in
+`poc/` while it runs, and is removed once the final look's findings are written down.

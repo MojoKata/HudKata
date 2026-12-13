@@ -57,7 +57,7 @@ These hold everywhere, and a section that seems to break one is wrong.
 |---|---|---|
 | **R1** | [Platform and architecture](R1-platform-and-architecture.md) | Platforms, one app and no service, one HudKata at a time, local data, distribution |
 | **R2** | [HUDs](R2-huds.md) | What a HUD is, binding a window, knowing it again, a window that has gone, unbinding, staying docked |
-| **R3** | [Hotkeys](R3-hotkeys.md) | Global hotkeys, the toggle, focus, the bind and hide-all hotkeys, hotkeys the system refuses |
+| **R3** | [Hotkeys](R3-hotkeys.md) | Global hotkeys, held or double-tap chords, the toggle, focus, the bind and hide-all hotkeys, hotkeys the system refuses |
 | **R4** | [The slide](R4-the-slide.md) | Edges, the path and its clip, duration and easing, docking, reversing, hiding on focus loss |
 | **R5** | [Moving the window or a picture of it](R5-window-or-picture.md) | The three ways to slide, out of sight, the handover, a picture's freshness |
 | **R6** | [Displays and desktops](R6-displays-and-desktops.md) | Which display, shared edges, Spaces and virtual desktops, full-screen apps, displays that go away |

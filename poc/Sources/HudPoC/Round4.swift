@@ -79,29 +79,57 @@ enum Round4 {
         }
     }
 
-    /// Presses the hotkey `presses` times, 1.5 s apart, recording around each press: the first binds
-    /// and docks the focused window, then out, in, out, in. Ends the process when done.
-    static func driveHud(_ hud: Hud, presses: Int, results: URL, finish: @escaping @MainActor ([String: Any]) -> Void) async {
-        var out: [String: Any] = [:]
-        var pressMarks: [Double] = []
+    /// Presses the hotkey `presses` times, 3 s apart: the first binds and docks the focused window,
+    /// then out, in, out, in. Each slide is recorded from just after the HUD's picture is taken. Saves
+    /// the frames as `name-i` and returns what each press did.
+    static func driveHud(_ hud: Hud, name: String, presses: Int, results: URL) async -> [String: Any] {
+        var marks: [Double] = []
         for i in 0..<presses {
             let recorder = Recorder()
-            try? await recorder.start(width: 512)
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            let start = CACurrentMediaTime()
-            pressMarks.append(start)
-            HotKey.press()
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            let frames = await recorder.stop()
-            save(frames, start: start, name: "hud-\(i)", results: results)
-            if let sheet = Sheet.make(frames.map(\.image), columns: 6, cellWidth: 256) {
-                Capture.savePNG(sheet, to: results.appendingPathComponent("hud-\(i).png"))
+            var started: Double?
+            hud.beforeSlide = {
+                do { try await recorder.start(width: 512) } catch { log("hud recorder: \(error)") }
+                pump(0.2)
+                started = CACurrentMediaTime()
             }
-            log("hud press \(i): \(frames.count) frames")
+            let press = CACurrentMediaTime()
+            marks.append(press)
+            HotKey.press()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let frames = await recorder.stop()
+            hud.beforeSlide = nil
+            let start = started ?? press
+            save(frames, start: start, name: "\(name)-\(i)", results: results)
+            if let sheet = Sheet.make(frames.map(\.image), columns: 6, cellWidth: 256) {
+                Capture.savePNG(sheet, to: results.appendingPathComponent("\(name)-\(i).png"))
+            }
+            log("\(name) press \(i): \(frames.count) frames, slide began \(round2((start - press) * 1000)) ms after the press")
         }
-        out["events"] = hud.events
-        out["presses"] = presses
+        let out: [String: Any] = ["events": hud.events, "presses": presses]
         hud.restore()
-        finish(out)
+        return out
+    }
+
+    /// Round 4's question: does a still capture hang while this process's own recording stream runs?
+    static func captureDuringStream(pid: pid_t, frame: CGRect?, display d: Display) async -> [String: Any] {
+        let recorder = Recorder()
+        do { try await recorder.start(width: 512) } catch { return ["recorder": "\(error)"] }
+        pump(0.3)
+        var out: [String: Any] = [:]
+        let t0 = now()
+        do {
+            if let sc = try await Capture.scWindow(pid: pid, near: frame) {
+                out["listedMs"] = round2(ms(since: t0))
+                let image = try await Capture.still(sc, scale: d.scale, shadow: false)
+                out["still"] = ["w": image.width, "h": image.height, "ms": round2(ms(since: t0))] as [String: Any]
+            } else {
+                out["still"] = "not listed"
+            }
+        } catch {
+            out["still"] = "\(error) after \(round2(ms(since: t0))) ms"
+        }
+        _ = await recorder.stop()
+        log("captureDuringStream: \(out)")
+        return out
     }
 }

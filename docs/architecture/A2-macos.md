@@ -1,62 +1,115 @@
 # A2. macOS
 
-A2.1. **Hotkeys.** Carbon's `RegisterEventHotKey` registers a global hotkey with no permission, and
-the app in front never sees the key. macOS 15 refuses a hotkey whose only modifiers are Option, or
-Option and Shift, to stop key loggers
-([Apple's forums](https://developer.apple.com/forums/thread/763878)), so R3.5 asks for Command or
-Control. A `CGEventTap` would allow any key, but needs Input Monitoring, a permission HudKata
-otherwise has no use for.
+The measures below come from the macOS proof of concept (`DEVELOP.md`), run on GitHub's Apple
+silicon runners: macOS 15, one virtual display of 1024 × 768 points at 60 Hz, with TextEdit, Safari
+and an Electron app.
+
+A2.1. **Hotkeys** (R3).
+
+- **Held hotkeys:** Carbon's `RegisterEventHotKey` registers a global hotkey with no permission, and
+  the app in front never sees the key. macOS 15 refuses a hotkey whose only modifiers are Option, or
+  Option and Shift, to stop key loggers
+  ([Apple's forums](https://developer.apple.com/forums/thread/763878)), so R3.5 asks for Command or
+  Control.
+- **Double-tap chords** (R3.6): an event tap (`CGEvent.tapCreate`) at the session level, ahead of
+  every app, sees each key and each modifier change. It arms on a second press of the modifier
+  within 300 ms of a tap, and returns no event for the chord's key and its key-up, so the app in
+  front never sees them. A tap that can drop events needs Accessibility, which HudKata holds
+  (A2.2); only a tap that just listens needs Input Monitoring. macOS turns a tap off when its
+  callback stalls (`tapDisabledByTimeout`), and HudKata turns it back on. While secure input is on,
+  the tap sees no keys, so chords stop and held hotkeys go on working.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size
-(`kAXPositionAttribute`, `kAXSizeAttribute`), raises one (`kAXRaiseAction`) and minimizes it
-(`kAXMinimizedAttribute`); `NSRunningApplication` activates and hides an app. Its limits shape
-HudKata:
+(`kAXPositionAttribute`, `kAXSizeAttribute`), raises one (`kAXRaiseAction`), minimizes it
+(`kAXMinimizedAttribute`) and hides its app (`kAXHiddenAttribute`, A2.3).
 
-- **A move is a request.** Each set is a round trip to the window's app, which moves its own window,
-  so a busy or slow app lags or skips moves. Moving a window once a refresh (A1.3, 1) is to be
-  measured, and isn't counted on.
-- **The menu bar is a wall.** The system keeps a window's top below the menu bar
+- **A move is cheap, but a request.** A position set took 0.06–0.1 ms for TextEdit and 2.6 ms for
+  Safari (median; 4.3 ms p95), and one set a frame kept 16–17 ms frames. Each set is a round trip
+  to the window's app, which moves its own window, so a busy app can still lag.
+- **No edge lets a window go.** The system keeps a window's top below the menu bar
   ([Electron's report](https://github.com/electron/electron/issues/42104),
-  [Mozilla's](https://bugzilla.mozilla.org/show_bug.cgi?id=1303299)), so a window can't slide out of
-  the top edge itself: a top-edge HUD slides as a picture. How far a window may go beyond the other
-  edges is to be measured.
-- **Matching a window.** An Accessibility window and the window id that ScreenCaptureKit and the
-  window list use are matched by app, frame and title; the private `_AXUIElementGetWindow`, which
-  window managers use for it, isn't relied on.
+  [Mozilla's](https://bugzilla.mozilla.org/show_bug.cgi?id=1303299)); on the left and right it
+  stops with 40 points still on the display, and at the bottom with 87 (above the Dock). So on macOS
+  no slide moves the window itself: every slide is a picture (R5.1, 3), and the window is put out
+  of sight by other means (A2.3).
+- **Matching a window.** An Accessibility window and ScreenCaptureKit's window are matched by app
+  and frame, among the windows on screen; the private `_AXUIElementGetWindow` isn't relied on.
 
-A2.3. **Out of sight** (R5.2). The means, each to be tried in the proof of concept:
+A2.3. **Out of sight** (R5.2).
 
-- **Moved beyond the display,** on an edge the system allows (A2.2), when the slide moves the
-  window itself;
-- **its app hidden** (`NSRunningApplication.hide`), instant and public, but it hides all the app's
-  windows, so only for a HUD whose window is its app's only one;
-- **minimized**, which plays the Dock's animation to the Dock, and so only when the user has
-  turned that animation down, or it can be hidden behind the overlay;
-- the system's private calls that set another app's window's alpha or Space need the Dock's own
+- **An app's only window: its app hidden,** through Accessibility (`kAXHiddenAttribute` on the
+  app): hidden in 14–90 ms and shown in 20–100 ms, with no animation, and the window comes back
+  exactly where it was. `NSRunningApplication.hide()` is refused for another app (it returns false).
+  The app's hidden attribute turns true before its window has left the screen (an Electron window
+  stayed a few frames), so HudKata waits for the window itself to leave the window list.
+- **One window of several: minimized while its app is hidden.** The app is hidden, the window
+  minimized, and the app shown again, so the Dock's animation plays where nothing shows it; it comes
+  back the same way, and its own grow-in plays within its frame, under the picture. The app's other
+  windows are gone for 50–117 ms each time, a blink, so a **cover** hides it: before the app is
+  hidden, a still of the display over the other windows and their shadows, less the HUD's window
+  (`SCContentFilter(display:excludingWindows:)`, so whatever overlaps them is in it too), shows in
+  the overlay under the HUD's picture, and goes once the other windows are back in the window list.
+  The cover holds none of the shadow the HUD's window casts on the others, so the picture takes its
+  shadow on in the same frame. Over ten toggles of TextEdit with a second window, the other window's
+  4,271-pixel blinks were gone, and going out changed 7–35 pixels before the slide; coming in, the
+  changes left are both windows' title bars as TextEdit turns active.
+- **Not parked.** A window moved as far beyond an edge as allowed leaves its 40–87 points on the
+  display, a visible band.
+- **Not minimized in view,** which plays the Dock's animation, 540–570 ms out and 530 ms back.
+- The system's private calls that set another app's window's alpha or Space need the Dock's own
   connection, which a normal app can't get with System Integrity Protection on, so HudKata doesn't
   use them.
 
-A2.4. **Pictures.** ScreenCaptureKit: `SCScreenshotManager` takes a still of one window (macOS 14),
-and an `SCStream` filtered to one window gives a live picture. `CGWindowListCreateImage`, the older
-way, is deprecated in macOS 14 and gone in 15. Both need Screen Recording, and macOS 15 asks the user
-again each month to keep allowing it
+A2.4. **Pictures.** ScreenCaptureKit, with Screen Recording; macOS 15 asks the user again each month
+to keep allowing it
 ([TidBITS](https://tidbits.com/2024/08/19/apple-reduces-excessive-sequoia-permission-requests-shifts-to-monthly)),
-which R8.1 tells the user. Whether a window can be captured once it is out of sight (moved beyond
-the display, its app hidden) is to be found; a still is taken while it is still in view, just before
-it goes (A1.5).
+which R8.1 tells the user. `CGWindowListCreateImage` is gone in macOS 15.
+
+- **The still,** with the window's own shadow, 1:1: `SCScreenshotManager` with a display filter that
+  includes only the window (`SCContentFilter(display:including:)`), over the window's frame and a
+  60-point margin for its shadow (`sourceRect`), on a clear background. A still of the window alone
+  with its shadow (`desktopIndependentWindow`) comes back squeezed into the window's size (to
+  70–79%). A still takes 10–15 ms (median; 31 ms p95).
+- **The background color must be the system's constant** (`CGColor.clear`): a `CGColor` made for the
+  configuration was freed before ScreenCaptureKit read it, and crashed it.
+- **Only windows in view can be captured.** A capture of a hidden or minimized window never answers;
+  nor, after a window is minimized and restored, does one of the stale entry left for it off screen.
+  So the still is taken while the window is in view, from windows on screen, and every capture has a
+  time limit.
+- **A capture waits behind a stream.** While the same process runs an `SCStream`, a still never
+  answers, and one that hung holds up the next ones for a while. HudKata runs no stream of its own;
+  the proof of concept records its slides only after the picture is taken.
+- **No live picture.** A hidden or minimized window can't be captured at all, so there's nothing live
+  to show while it is out; the still taken as it goes is the picture (R5.1, 3; R5.4).
 
 A2.5. **The overlay.** An `NSPanel` per display: borderless, non-activating, ignoring the mouse, on
-every Space and over full-screen apps (`canJoinAllSpaces`, `fullScreenAuxiliary`), at a level above
-normal windows and below the menu bar. Its content is a `CALayer` holding the picture, in a layer
-that clips to the display, and the slide is a Core Animation animation of its position, which the
-window server runs at the display's refresh rate. A `CATransaction` completion says the last frame
-was committed (A1.5).
+every Space and over full-screen apps (`canJoinAllSpaces`, `fullScreenAuxiliary`), covering the
+display below the menu bar, at the level just below the Dock's: above other windows, below the menu
+bar and the Dock, as a real window is. (Above the Dock, a picture covered the Dock's edge where the
+real window lies under it.) Its content view's layer clips to the panel, so a picture slides out
+from under the menu bar (R4.2.2) and under the Dock. The picture is a `CALayer`, and the slide a Core
+Animation animation of its position, run by the window server: about 60 frames a second on the
+runners' 60 Hz display.
+
+- **The handover can't be seen.** The picture without its shadow over the window changed 0–8
+  pixels (frames compared at 256 wide, below the menu bar) for TextEdit, Safari and Electron; over
+  ten toggles, Safari's handovers changed none at all, both ways.
+- **One shadow at a time.** The picture with its shadow over the window doubles the shadow (330–1,450
+  pixels at each handover). So over the window the picture shows without its shadow, cut from the
+  still; it takes the shadow on the moment the window leaves the screen, and drops it the moment
+  the window is back, both seen in the window list by the window's number
+  (`CGWindowListCopyWindowInfo`). TextEdit's swap changed 20 pixels; Electron's changed about 1,300
+  within the window, a difference between its picture and the window that the final look is to
+  find.
+- **What the system changes:** the menu bar, as the hidden app's name gives way to the next app's,
+  and the title bars of the windows that turn active or inactive with it. That is the system's, and
+  not the HUD's to hide.
 
 A2.6. **Spaces and full screen.** There is no public way to move another app's window to the Space
 the user is on, and the private one no longer works for apps other than the Dock. What a HUD does
 when its window is on another Space (R6.3), or when the user is in a full-screen app (R6.4), is for
-the proof of concept to find: the overlay can show there, but the real window might not.
+the final look on a Mac to find: the overlay can show there, but the real window might not.
 
 A2.7. **Signing.** macOS ties a grant of Accessibility or Screen Recording to the app's signature.
 An ad-hoc signature changes with each build, so each update would lose the grants; HudKata is signed
@@ -65,6 +118,20 @@ development.
 
 A2.8. **Staying docked** (R2.6). macOS has no way for one app to stop another's window from being
 moved or resized. An Accessibility observer on the window (`kAXMovedNotification`,
-`kAXResizedNotification`) tells HudKata when it was, and HudKata puts it back on its edge, keeping
-a new size. How soon after a drag HudKata can do that without fighting the user's mouse is to be
-found.
+`kAXResizedNotification`, on the main run loop) tells HudKata when it was; once the mouse is up and
+the window has been still for 400 ms, HudKata puts it back on its edge.
+
+- A drag by the title bar, by the docked side and by another side each ended docked: a resize from
+  the docked top edge (the window's top moved 60 points down) went back up at its new height; a
+  resize from the right went back to center at its new width.
+- **Tiling.** macOS 15 tiles a window dragged near a display's edge, and a docked window starts
+  there: a title-bar drag of a top-docked window was tiled to the display's right half. Its size is
+  set after the drag ends, so HudKata waits 400 ms of stillness (150 ms was too soon), and a drag
+  that began as a move and changed the size gets the size from before (R2.6).
+- A synthetic drag doesn't show as a pressed button (`NSEvent.pressedMouseButtons`), so the wait is
+  for stillness as well as for the mouse.
+
+A2.9. **The event loop.** Hotkeys and observers arrive through AppKit's event loop, so `NSApp.run()`
+is called from plain top-level code, and the work runs as tasks on the main actor inside it. Called
+from inside Swift's async `main`, which holds the main queue, nothing queued on the main queue ever
+runs.

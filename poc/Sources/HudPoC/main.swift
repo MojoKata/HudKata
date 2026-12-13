@@ -1,13 +1,15 @@
 // HudPoC hud: the HUD, for a person to try: Ctrl+Option+Cmd+H docks the focused window to the top
 //   edge, then slides it out and in; Ctrl+C quits, bringing it back.
-// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (4 by default; 3; 1 for rounds 1 and 2's) and
+// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (7 by default; 6; 4, with round 5's; 3; 1 for rounds 1 and 2's) and
 //   writes RESULTS_DIR/results.json, with pictures beside it.
 import AppKit
 
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
-let round = args.count > 2 ? args[2] : "4"
-let interactive = args.count > 1 && args[1] == "hud"
+let round = args.count > 2 ? args[2] : "7"
+/// The HUD for a person: `HudPoC hud` in a terminal, or HudPoC.app opened (no arguments in a bundle).
+let bundled = Bundle.main.bundlePath.hasSuffix(".app")
+let interactive = (args.count > 1 && args[1] == "hud") || (bundled && args.count == 1)
 if !interactive { try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true) }
 
 // A round that stalls ends here, with what it has logged, rather than at the job's time limit.
@@ -19,6 +21,8 @@ if !interactive { DispatchQueue.global().asyncAfter(deadline: .now() + 600) {
 var report: [String: Any] = [:]
 /// What must live as long as the process: the hotkey, the Ctrl+C handler.
 var keep: [Any] = []
+/// The HUD the hotkey drives.
+@MainActor var activeHud: Hud?
 
 func save() {
     do {
@@ -43,12 +47,22 @@ func runMain() async {
 
     if interactive {
         guard permissions["accessibility"] as? Bool == true, permissions["screenCaptureKit"] as? Bool == true else {
-            log("HudPoC needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
+            if bundled {
+                Permissions.ask(accessibility: permissions["accessibility"] as? Bool == true)
+            } else {
+                log("HudPoC needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
+            }
             exit(1)
         }
         let hud = Hud(display: Display.main)
         guard let hotKey = HotKey() else { exit(1) }
-        HotKey.pressed = { Task { @MainActor in await hud.toggle() } }
+        activeHud = hud
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+        // The double-tap chord too: Cmd, then Cmd+1.
+        if let chord = DoubleTap() {
+            keep.append(chord)
+            DoubleTap.fired = { digit in if digit == 1 { Task { @MainActor in await activeHud?.toggle() } } }
+        }
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         quit.setEventHandler {
@@ -57,8 +71,11 @@ func runMain() async {
             exit(0)
         }
         quit.resume()
-        log("Ctrl+Option+Cmd+H: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
-        keep += [hotKey, quit]
+        log("Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
+        keep += [hotKey, quit, StatusMenu(quit: {
+            hud.restore()
+            exit(0)
+        })]
         return
     }
 
@@ -78,6 +95,156 @@ func runMain() async {
         ("Safari", "com.apple.Safari", "https://example.com"),
     ]
     var perApp: [String: Any] = [:]
+    if round == "7" {
+        guard let hotKey = HotKey() else {
+            report["error"] = "no hotkey"
+            save()
+            exit(0)
+        }
+        keep.append(hotKey)
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+
+        // TextEdit's note, with another window beside it: ten toggles, now that a capture takes only
+        // a window on screen, and the picture carries the window's own shadow.
+        log("== TextEdit, round 7")
+        let note2 = results.appendingPathComponent("note2.txt")
+        try? "The other window.\n".write(to: note2, atomically: true, encoding: .utf8)
+        if let first = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note.path),
+           Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note2.path) != nil {
+            pump(1.0)
+            let target = AX.windows(pid: first.app.processIdentifier).first { AX.title($0).hasPrefix("note.txt") } ?? first.window
+            first.app.activate()
+            AX.raise(target)
+            _ = Round6.waitFocused(first.app.processIdentifier)
+            pump(0.5)
+            let hud = Hud(display: display)
+            activeHud = hud
+            hud.bind(window: target, pid: first.app.processIdentifier)
+            pump(0.5)
+            perApp["TextEdit"] = ["toggles": await Round6.toggles(hud, name: "TextEdit", toggles: 10, keep: 2, display: display, results: results),
+                                  "events": hud.events] as [String: Any]
+            hud.restore()
+        } else {
+            perApp["TextEdit"] = ["error": "no windows"]
+        }
+        report["apps"] = perApp
+        save()
+
+        // The Electron app's only window, bound directly (launched by this process, it doesn't take the
+        // focus): kept docked when dragged, then out and in at each of the four edges.
+        log("== Electron, round 7")
+        if let electron = ProcessInfo.processInfo.environment["HUDPOC_ELECTRON"],
+           let electronApp = ProcessInfo.processInfo.environment["HUDPOC_ELECTRON_APP"],
+           let t = Apps.launch(name: "Electron", executable: electron, arguments: [electronApp]) {
+            pump(3.0)
+            let hud = Hud(display: display)
+            activeHud = hud
+            hud.bind(window: t.window, pid: t.app.processIdentifier)
+            pump(0.5)
+            var r: [String: Any] = ["stayDocked": await Round6.stayDocked(hud, display: display, results: results)]
+            var edges: [String: Any] = [:]
+            for edge in Edge.allCases {
+                hud.edge = edge
+                hud.dock()
+                pump(0.6)
+                edges[edge.rawValue] = ["docked": rect(hud.window.flatMap(AX.frame)),
+                                        "toggles": await Round6.toggles(hud, name: "Electron-\(edge.rawValue)", toggles: 1, keep: 2,
+                                                                        display: display, results: results)] as [String: Any]
+            }
+            r["edges"] = edges
+            // Round 8: the double-tap chord, on the window docked to the top again.
+            hud.edge = .top
+            hud.dock()
+            pump(0.6)
+            r["doubleTap"] = await Round8.doubleTap(hud)
+            r["events"] = hud.events
+            perApp["Electron"] = r
+            hud.restore()
+        } else {
+            perApp["Electron"] = ["error": "no window"]
+        }
+        report["apps"] = perApp
+        save()
+        Apps.endLaunched()
+        log("done")
+        exit(0)
+    }
+    if round == "6" {
+        guard let hotKey = HotKey() else {
+            report["error"] = "no hotkey"
+            save()
+            exit(0)
+        }
+        keep.append(hotKey)
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+
+        // TextEdit: the note, with another window beside it. Bound, kept docked, then ten toggles.
+        log("== TextEdit, round 6")
+        let note2 = results.appendingPathComponent("note2.txt")
+        try? "The other window.\n".write(to: note2, atomically: true, encoding: .utf8)
+        if let first = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note.path),
+           Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note2.path) != nil {
+            pump(1.0)
+            let target = AX.windows(pid: first.app.processIdentifier).first { AX.title($0).hasPrefix("note.txt") } ?? first.window
+            first.app.activate()
+            AX.raise(target)
+            AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = Round6.waitFocused(first.app.processIdentifier)
+            pump(0.5)
+            activeHud = Hud(display: display)
+            if await Round6.bind(activeHud!) {
+                perApp["TextEdit"] = [
+                    "stayDocked": await Round6.stayDocked(activeHud!, display: display, results: results),
+                    "toggles": await Round6.toggles(activeHud!, name: "TextEdit", toggles: 10, keep: 2, display: display, results: results),
+                    "events": activeHud!.events,
+                ] as [String: Any]
+                activeHud!.restore()
+            } else {
+                perApp["TextEdit"] = ["error": "didn't bind"]
+            }
+        } else {
+            perApp["TextEdit"] = ["error": "no windows"]
+        }
+        report["apps"] = perApp
+        save()
+
+        // Safari's only window, then an Electron app's: ten toggles each.
+        var others: [(String, () -> TestApp?)] = [
+            ("Safari", { Apps.open(name: "Safari", bundleID: "com.apple.Safari", argument: "https://example.com") }),
+        ]
+        if let electron = ProcessInfo.processInfo.environment["HUDPOC_ELECTRON"],
+           let electronApp = ProcessInfo.processInfo.environment["HUDPOC_ELECTRON_APP"] {
+            others.append(("Electron", { Apps.launch(name: "Electron", executable: electron, arguments: [electronApp]) }))
+        }
+        for (name, open) in others {
+            log("== \(name), round 6")
+            guard let t = open() else {
+                perApp[name] = ["error": "no window"]
+                continue
+            }
+            pump(3.0)
+            t.app.activate()
+            AX.raise(t.window)
+            let focused = Round6.waitFocused(t.app.processIdentifier)
+            pump(0.5)
+            activeHud = Hud(display: display)
+            if await Round6.bind(activeHud!) {
+                perApp[name] = [
+                    "focused": focused,
+                    "toggles": await Round6.toggles(activeHud!, name: name, toggles: 10, keep: 2, display: display, results: results),
+                    "events": activeHud!.events,
+                ] as [String: Any]
+                activeHud!.restore()
+            } else {
+                perApp[name] = ["error": "didn't bind", "focused": focused]
+            }
+            report["apps"] = perApp
+            save()
+        }
+        Apps.endLaunched()
+        log("done")
+        exit(0)
+    }
     if round == "4" {
         // The overlay now below the Dock: Safari's handover again, where round 3's picture covered the Dock.
         log("== Safari, round 4")
@@ -106,25 +273,37 @@ func runMain() async {
         report["oneWindow"] = await Round4.oneWindow(app: first.app, target: target, other: other, display: display, results: results)
         save()
 
-        // The HUD, by its hotkey: the note window focused, then five presses.
-        first.app.activate()
-        AX.raise(target)
-        AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
-        pump(0.5)
-        let hud = Hud(display: display)
+        report["captureDuringStream"] = await Round4.captureDuringStream(pid: first.app.processIdentifier,
+                                                                        frame: AX.frame(target), display: display)
+        save()
+
+        // The HUD, by its hotkey: first TextEdit's note window, with another window beside it, then
+        // Safari's only window.
         guard let hotKey = HotKey() else {
             report["hud"] = ["error": "no hotkey"]
             save()
             exit(0)
         }
-        HotKey.pressed = { Task { @MainActor in await hud.toggle() } }
         keep.append(hotKey)
-        await Round4.driveHud(hud, presses: 5, results: results) { out in
-            report["hud"] = out
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+
+        first.app.activate()
+        AX.raise(target)
+        AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
+        pump(0.5)
+        activeHud = Hud(display: display)
+        report["hudTextEdit"] = await Round4.driveHud(activeHud!, name: "hud-TextEdit", presses: 5, results: results)
+        save()
+
+        if let safari = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first {
+            safari.activate()
+            pump(0.8)
+            activeHud = Hud(display: display)
+            report["hudSafari"] = await Round4.driveHud(activeHud!, name: "hud-Safari", presses: 3, results: results)
             save()
-            log("done")
-            exit(0)
         }
+        log("done")
+        exit(0)
     }
     if round == "3" {
         for (name, bundleID, argument) in apps {

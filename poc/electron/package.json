@@ -1,0 +1,5 @@
+{
+  "name": "hudpoc-electron",
+  "private": true,
+  "main": "main.js"
+}
