@@ -1,17 +1,20 @@
-// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (3 by default; 1 for rounds 1 and 2's) and writes
-// RESULTS_DIR/results.json, with pictures beside it.
+// HudPoC hud: the HUD, for a person to try: Ctrl+Option+Cmd+H docks the focused window to the top
+//   edge, then slides it out and in; Ctrl+C quits, bringing it back.
+// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (4 by default; 3; 1 for rounds 1 and 2's) and
+//   writes RESULTS_DIR/results.json, with pictures beside it.
 import AppKit
 
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
-let round = args.count > 2 ? args[2] : "3"
-try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
+let round = args.count > 2 ? args[2] : "4"
+let interactive = args.count > 1 && args[1] == "hud"
+if !interactive { try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true) }
 
 // A round that stalls ends here, with what it has logged, rather than at the job's time limit.
-DispatchQueue.global().asyncAfter(deadline: .now() + 600) {
+if !interactive { DispatchQueue.global().asyncAfter(deadline: .now() + 600) {
     log("watchdog: the round took more than 10 minutes; stopping")
     exit(2)
-}
+} }
 
 _ = NSApplication.shared
 NSApp.setActivationPolicy(.accessory)
@@ -23,6 +26,27 @@ log("environment: \(report["environment"]!)")
 let permissions = await Spikes.permissions()
 report["permissions"] = permissions
 log("permissions: \(permissions)")
+
+if interactive {
+    guard permissions["accessibility"] as? Bool == true, permissions["screenCaptureKit"] as? Bool == true else {
+        log("HudPoC needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
+        exit(1)
+    }
+    let hud = Hud(display: Display.main)
+    guard let hotKey = HotKey() else { exit(1) }
+    HotKey.pressed = { Task { @MainActor in await hud.toggle() } }
+    signal(SIGINT, SIG_IGN)
+    let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    quit.setEventHandler {
+        MainActor.assumeIsolated { hud.restore() }
+        log("brought the window back; bye")
+        exit(0)
+    }
+    quit.resume()
+    log("Ctrl+Option+Cmd+H: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
+    withExtendedLifetime((hotKey, quit)) { NSApp.run() }
+    exit(0)
+}
 
 func save() {
     do {
@@ -48,6 +72,55 @@ let apps: [(String, String, String)] = [
     ("Safari", "com.apple.Safari", "https://example.com"),
 ]
 var perApp: [String: Any] = [:]
+if round == "4" {
+    // The overlay now below the Dock: Safari's handover again, where round 3's picture covered the Dock.
+    log("== Safari, round 4")
+    if let safari = Apps.open(name: "Safari", bundleID: "com.apple.Safari", argument: "https://example.com") {
+        perApp["Safari"] = ["slideAppHidden": await Round3.slide(safari, display: display, away: .appHidden, results: results)]
+    } else {
+        perApp["Safari"] = ["error": "no window"]
+    }
+    report["apps"] = perApp
+    save()
+
+    // TextEdit with two windows: one out of sight and back while the other stays.
+    log("== TextEdit, round 4")
+    let note2 = results.appendingPathComponent("note2.txt")
+    try? "The other window.\n".write(to: note2, atomically: true, encoding: .utf8)
+    guard let first = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note.path),
+          let second = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note2.path) else {
+        log("TextEdit: no windows")
+        exit(0)
+    }
+    pump(1.0)
+    let windows = AX.windows(pid: first.app.processIdentifier)
+    let target = windows.first { AX.title($0).hasPrefix("note.txt") } ?? first.window
+    let other = windows.first { AX.title($0).hasPrefix("note2") } ?? second.window
+    report["oneWindow"] = await Round4.oneWindow(app: first.app, target: target, other: other, display: display, results: results)
+    save()
+
+    // The HUD, by its hotkey: the note window focused, then five presses.
+    first.app.activate()
+    AX.raise(target)
+    AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
+    pump(0.5)
+    let hud = Hud(display: display)
+    guard let hotKey = HotKey() else {
+        report["hud"] = ["error": "no hotkey"]
+        save()
+        exit(0)
+    }
+    HotKey.pressed = { Task { @MainActor in await hud.toggle() } }
+    Task { @MainActor in
+        await Round4.driveHud(hud, presses: 5, results: results) { out in
+            report["hud"] = out
+            save()
+            log("done")
+            exit(0)
+        }
+    }
+    withExtendedLifetime(hotKey) { NSApp.run() }
+}
 if round == "3" {
     for (name, bundleID, argument) in apps {
         log("== \(name), round 3")

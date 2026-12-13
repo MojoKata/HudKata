@@ -1,16 +1,34 @@
 # The macOS proof of concept
 
 A throwaway (`DEVELOP.md`, "The macOS proof of concept"): spikes that answer what macOS lets
-HudKata do to another app's window. `.github/workflows/poc.yml` builds it and runs it on an Apple
-silicon runner; the run's `poc-results` artifact holds `results.json`, the pictures, and a
-screenshot and recording of the run.
+HudKata do to another app's window. `.github/workflows/poc.yml` builds it and runs a round on an
+Apple silicon runner; the run's `poc-results` artifact holds `results.json`, the pictures, each
+slide's frames and contact sheets, and a screenshot and recording of the run.
 
-On a Mac (macOS 14 or newer, Xcode's command line tools), from the repository's top folder:
+## On a Mac
+
+macOS 14 or newer, with Xcode's command line tools (`xcode-select --install`). In System Settings ›
+Privacy & Security, turn on **Terminal** under **Accessibility** and under **Screen & System Audio
+Recording**, then quit and reopen Terminal: a tool started from it has the terminal's permissions.
+From the repository's top folder:
 
 ```sh
 swift build -c release --package-path poc
-poc/.build/release/HudPoC results
 ```
 
-Run it from a terminal that has Accessibility and Screen Recording (System Settings › Privacy &
-Security), since a tool started from it gets the terminal's permissions.
+**Try the HUD:**
+
+```sh
+poc/.build/release/HudPoC hud
+```
+
+Focus any window and press **Ctrl+Option+Cmd+H**: the window docks to the top edge, centered.
+Each press after slides it up under the menu bar, out of sight, or back down. While it is out, its
+app is hidden, so the app's other windows go too. Ctrl+C in the terminal quits and brings the
+window back.
+
+**Run a round's spikes** (they open TextEdit and Safari, and hide and show them):
+
+```sh
+poc/.build/release/HudPoC ~/Desktop/hudpoc
+```
