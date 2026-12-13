@@ -237,17 +237,17 @@ final class Hud {
             let app = NSRunningApplication(processIdentifier: pid)
             // Over what macOS leaves on screen (40 by 87 points, round 10) and its shadow, from the
             // display's corner, and up far enough that its icon and chevron clear the Dock.
-            func tabRect(_ parked: CGPoint) -> CGRect {
+            func tabOver(_ parked: CGPoint) -> CGRect {
                 let top = min(parked.y - 16, Hud.dockTop(atCorner: corner) - 64)
                 return CGRect(x: parked.x - 16, y: top, width: corner.x - parked.x + 16, height: corner.y - top)
             }
-            tab.show(over: tabRect(CGPoint(x: corner.x - 40, y: corner.y - 87)), contentBottom: Hud.dockTop(atCorner: corner),
+            tab.show(over: tabOver(CGPoint(x: corner.x - 40, y: corner.y - 87)), contentBottom: Hud.dockTop(atCorner: corner),
                      mainHeight: Hud.mainHeight, app: app, edge: edge, hint: hint)
             AX.setPosition(w, corner)
             goneMs = waitMoved(from: frame.origin)
             parkedAt = AX.frame(w)
             if let parkedAt {
-                tabRect = tabRect(parkedAt.origin)
+                tabRect = tabOver(parkedAt.origin)
                 tab.show(over: tabRect, contentBottom: Hud.dockTop(atCorner: corner), mainHeight: Hud.mainHeight,
                          app: app, edge: edge, hint: hint)
             }
