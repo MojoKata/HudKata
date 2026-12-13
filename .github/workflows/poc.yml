@@ -48,6 +48,9 @@ jobs:
 
       - name: Package the app
         if: always()
+        env:
+          HUDPOC_SIGNING_P12: ${{ secrets.HUDPOC_SIGNING_P12 }}
+          HUDPOC_SIGNING_PASSWORD: ${{ secrets.HUDPOC_SIGNING_PASSWORD }}
         run: sh poc/packaging/package.sh "$GITHUB_SHA" dist
 
       - name: Keep the app

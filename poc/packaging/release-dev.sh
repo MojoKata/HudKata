@@ -27,11 +27,11 @@ trap 'rm -f "$NOTES"' EXIT INT TERM
 cat > "$NOTES" <<NOTES
 The macOS proof of concept at [\`$SHORT\`](https://github.com/$REPO/commit/$COMMIT), for the final look on a Mac with Apple silicon and macOS 14 or newer (\`DEVELOP.md\`).
 
-**Unsigned, and never published.** Each merge to master replaces this draft; only people with write access to the repository see it, and it makes no tag.
+**Signed for development only, and never published.** Each merge to master replaces this draft; only people with write access to the repository see it, and it makes no tag.
 
 1. Open \`$DMG\` and drag **HudPoC** to **Applications**.
 2. Open HudPoC. macOS stops it the first time: System Settings › Privacy & Security › **Open Anyway**.
-3. HudPoC asks for **Accessibility** and **Screen & System Audio Recording**: turn HudPoC on under both, then open it again. Each new build asks again (it is signed ad hoc, and macOS ties the permissions to the signature).
+3. HudPoC asks for **Accessibility** and **Screen & System Audio Recording**: turn HudPoC on under both, then open it again. It is signed with the development certificate "HudKata Dev (CI)", so the permissions last from build to build. If an older HudPoC's entries are there already, checked, and HudPoC still asks, clear them once: \`tccutil reset Accessibility com.mojokata.hudkata.poc\` and \`tccutil reset ScreenCapture com.mojokata.hudkata.poc\`.
 4. **HUD** in the menu bar says how: focus a window and press **Ctrl+Option+Cmd+H**, or tap **Cmd** then **Cmd+1**. The first press docks the window to the top edge; each press after slides it out or back in. **Quit HudPoC** brings the window back first.
 
 \`shasum -a 256 -c $DMG.sha256\` checks the download.
@@ -45,5 +45,5 @@ for id in $(printf '%s\n' "$found" | cut -d' ' -f1); do
     say "deleted the old $TAG draft ($id)"
 done
 gh release create "$TAG" --repo "$REPO" --draft --prerelease --target "$COMMIT" \
-    --title "HudPoC $SHORT (unsigned)" --notes-file "$NOTES" "$DIR/$DMG" "$DIR/$DMG.sha256"
+    --title "HudPoC $SHORT (development signature)" --notes-file "$NOTES" "$DIR/$DMG" "$DIR/$DMG.sha256"
 say "the $TAG draft on $REPO holds HudPoC at $SHORT"

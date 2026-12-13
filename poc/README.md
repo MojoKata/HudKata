@@ -11,8 +11,11 @@ Each merge to master packages HudPoC.app and puts it in the repository's Release
 pre-release `dev` (only people with write access see it), with steps for opening it: drag it to
 Applications, **Open Anyway** once in System Settings › Privacy & Security, then turn HudPoC on under
 **Accessibility** and **Screen & System Audio Recording** and open it again. Its menu bar item says how
-to use it, and **Quit HudPoC** brings the window back first. Each new build asks for the permissions
-again: it is signed ad hoc, and macOS ties them to the signature (A2.7).
+to use it, and **Quit HudPoC** brings the window back first. It is signed with the development
+certificate "HudKata Dev (CI)", so the permissions last from build to build. If HudPoC is listed and
+checked in both but still asks, an older build's grants are in the way: clear them once with
+`tccutil reset Accessibility com.mojokata.hudkata.poc` and
+`tccutil reset ScreenCapture com.mojokata.hudkata.poc` (A2.7).
 
 ## On a Mac, from source
 
