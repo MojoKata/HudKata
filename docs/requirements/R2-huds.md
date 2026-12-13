@@ -1,0 +1,44 @@
+# R2. HUDs
+
+R2.1. A **HUD** is one window bound to a hotkey (R3), an edge (R4.1) and a display (R6.1). The user
+has as many HUDs as they like, each with its own hotkey. A window is in one HUD at most.
+
+R2.2. **Binding.** The user binds the window in front:
+
+- by pressing the bind hotkey (R3.4), then the hotkey the new HUD is to have; or
+- from the menu (R7.1): **Make the front window a HUD**, which opens its settings with the hotkey
+  to set.
+
+The window then slides to its docked place on the HUD's edge (R4.4), and stays shown.
+
+R2.3. **Knowing the window again.** While the window lives, HudKata follows it by the system's own
+id for it. Once it has gone (its app quit, or HudKata restarted), the HUD finds it again by its app
+and its title: the app's bundle id on macOS, its executable path on Windows, its app id or
+`WM_CLASS` on Linux; and a title pattern, by default any title.
+
+R2.4. **A window that has gone.** When the HUD's hotkey finds no window:
+
+- if its app runs and has a window that matches (R2.3), the HUD binds that one and slides it in;
+- else, if the user turned on **Start the app when it isn't running** for this HUD, HudKata starts
+  the app and binds its first window that matches, sliding it in once it shows;
+- else HudKata shows a short notice saying the window has gone, near the edge it would have come
+  from.
+
+R2.5. **Unbinding.** From the menu or the HUD's settings. The window comes back into view, at its
+shown frame (R4.4), and stays a normal window.
+
+R2.6. **A shown HUD stays on its edge.** The user uses it as any other window, but it stays docked
+(R4.4):
+
+- **It isn't moved.** HudKata keeps the window from being dragged away from its place; where the
+  platform can't stop a drag, HudKata puts the window back on its edge when the user lets go.
+- **It is resized on its other sides.** The user can resize the window on every side but the one
+  against the edge, and HudKata keeps the size; where the platform can't stop a resize on that
+  side, HudKata keeps the window against its edge, at its new size.
+
+How close each platform comes to this is in A2.8, A3.7 and A4.
+
+R2.7. **Out of sight is remembered.** HudKata writes down each window it puts out of sight, and how
+to bring it back, before it does so, and crosses it off once the window is back. A HudKata that
+starts and finds the list not empty (it crashed, or the computer lost power) brings each window
+still there back into view first.
