@@ -6,7 +6,7 @@ import AppKit
 
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
-let round = args.count > 2 ? args[2] : "7"
+let round = args.count > 2 ? args[2] : "11"
 /// The HUD for a person: `HudPoC hud` in a terminal, or HudPoC.app opened (no arguments in a bundle).
 let bundled = Bundle.main.bundlePath.hasSuffix(".app")
 let interactive = (args.count > 1 && args[1] == "hud") || (bundled && args.count == 1)
@@ -54,26 +54,18 @@ func runMain() async {
             }
             exit(1)
         }
-        let hud = Hud(display: Display.main)
-        guard let hotKey = HotKey() else { exit(1) }
-        activeHud = hud
-        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
-        // The double-tap chord too: Cmd, then Cmd+1.
-        if let chord = DoubleTap() {
-            keep.append(chord)
-            DoubleTap.fired = { digit in if digit == 1 { Task { @MainActor in await activeHud?.toggle() } } }
-        }
+        let manager = HudManager(display: Display.main)
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         quit.setEventHandler {
-            MainActor.assumeIsolated { hud.restore() }
-            log("brought the window back; bye")
+            MainActor.assumeIsolated { manager.restoreAll() }
+            log("brought the windows back; bye")
             exit(0)
         }
         quit.resume()
-        log("Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
-        keep += [hotKey, quit, StatusMenu(quit: {
-            hud.restore()
+        log("Cmd, Cmd opens HUD mode: H makes the focused window a HUD (or gives it back), 1-9 slide one in or out, Esc closes. Held: Ctrl+Option+Cmd+H, Ctrl+Option+Cmd+1-9. Ctrl+C quits, bringing the windows back.")
+        keep += [manager, quit, StatusMenu(quit: {
+            manager.restoreAll()
             exit(0)
         })]
         return
@@ -95,6 +87,13 @@ func runMain() async {
         ("Safari", "com.apple.Safari", "https://example.com"),
     ]
     var perApp: [String: Any] = [:]
+    if round == "11" {
+        report["hudMode"] = await Round11.run(display: display, results: results)
+        save()
+        Apps.endLaunched()
+        log("done")
+        exit(0)
+    }
     if round == "7" {
         guard let hotKey = HotKey() else {
             report["error"] = "no hotkey"
