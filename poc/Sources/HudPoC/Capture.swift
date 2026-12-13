@@ -69,6 +69,27 @@ enum Capture {
         return (image, CGRect(x: margin, y: margin, width: frame.width, height: frame.height))
     }
 
+    /// The display as it is over `rect` (Accessibility's coordinates), less the windows `excluding`:
+    /// what the user sees there, for a cover that freezes it (R5.2).
+    static func region(_ rect: CGRect, excluding: [SCWindow], scale: CGFloat) async throws -> CGImage {
+        let content = try await withTimeout(5) {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }
+        guard let display = content.displays.first(where: { $0.frame.intersects(rect) }) ?? content.displays.first else {
+            throw TimedOut(seconds: 0)
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: excluding)
+        let config = SCStreamConfiguration()
+        config.sourceRect = CGRect(x: rect.minX - display.frame.minX, y: rect.minY - display.frame.minY,
+                                   width: rect.width, height: rect.height)
+        config.width = Int((rect.width * scale).rounded())
+        config.height = Int((rect.height * scale).rounded())
+        config.showsCursor = false
+        return try await withTimeout(5) {
+            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+    }
+
     /// The bounding box, in pixels from the top left, of the pixels whose alpha is 255.
     static func opaqueBox(_ image: CGImage) -> CGRect {
         let w = image.width, h = image.height

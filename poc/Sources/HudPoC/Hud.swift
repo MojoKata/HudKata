@@ -221,14 +221,19 @@ final class Hud {
             return "out: \(error)"
         }
         guard let picture else { return "out: no picture" }
+        let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
+        // The app's other windows blink while it is hidden: a frozen picture of the display over them
+        // covers it, taken now, before the round's recording starts (a capture waits behind a stream).
+        let cover = others > 0 ? await coverOthers(excluding: windowNumber) : nil
         await beforeSlide?()
         overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false)
         pump(0.03)
-        let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
         if others > 0 {
             // Only this window goes: minimized while its app is hidden, so the Dock's animation can't be
-            // seen; the app's other windows are gone for a moment (round 4: 50–70 ms).
+            // seen; the app's other windows are gone for a moment (round 4: 50–70 ms), under the cover.
             away = "minimizedWhileHidden"
+            if let cover { overlay.showCover(cover.image, at: cover.rect, scale: display.scale) }
+            pump(0.02)
             setHidden(true)
             // The window went with its app: the picture's shadow now, not after the minimize (round 7:
             // 170 ms with no shadow at all).
@@ -237,6 +242,10 @@ final class Hud {
             AX.setMinimized(w, true)
             wait { AX.minimized(w) == true }
             setHidden(false)
+            if let cover {
+                _ = waitOthers(cover.numbers)
+                overlay.hideCover()
+            }
         } else {
             away = "appHidden"
             setHidden(true)
@@ -256,6 +265,7 @@ final class Hud {
     /// The picture in from past the edge, the window back under it, then the picture gone.
     private func slideIn() async -> String {
         guard let w = window, let picture else { return "in: no window" }
+        let cover = away == "minimizedWhileHidden" ? await coverOthers(excluding: nil) : nil
         await beforeSlide?()
         overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, beyond: edge)
         pump(0.02)
@@ -263,11 +273,18 @@ final class Hud {
         log("hud slide in: \(overlay.lastSlide)")
         if away == "minimizedWhileHidden" {
             // Restored while its app is hidden; it plays its grow-in within its own frame once the app
-            // shows (round 4: about 440 ms later), under the picture, which waits for it.
+            // shows (round 4: about 440 ms later), under the picture, which waits for it; the app's other
+            // windows blink under the cover.
+            if let cover { overlay.showCover(cover.image, at: cover.rect, scale: display.scale) }
+            pump(0.02)
             setHidden(true)
             AX.setMinimized(w, false)
             wait { AX.minimized(w) == false }
             setHidden(false)
+            if let cover {
+                _ = waitOthers(cover.numbers)
+                overlay.hideCover()
+            }
             AX.raise(w)
             NSRunningApplication(processIdentifier: pid)?.activate()
             _ = waitOnScreen(true)
@@ -295,6 +312,41 @@ final class Hud {
             let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
             let shown = list.contains { ($0[kCGWindowNumber as String] as? Int) == Int(windowNumber) }
             if shown == on { break }
+            pump(0.004)
+        }
+        return round2(ms(since: t0))
+    }
+
+    /// The display as it is over the app's other windows on screen (and their shadows), less the
+    /// HUD's window, and those windows' numbers.
+    private func coverOthers(excluding hudWindow: CGWindowID?) async -> (image: CGImage, rect: CGRect, numbers: [CGWindowID])? {
+        do {
+            let content = try await withTimeout(5) {
+                try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            }
+            let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.isOnScreen }
+            let others = mine.filter { $0.windowID != hudWindow && $0.windowID != windowNumber }
+            guard var area = others.first?.frame else { return nil }
+            for o in others.dropFirst() { area = area.union(o.frame) }
+            area = area.insetBy(dx: -60, dy: -60)
+                .intersection(CGRect(x: 0, y: display.menuBar, width: display.width, height: display.height - display.menuBar))
+                .integral
+            let hud = mine.filter { $0.windowID == hudWindow }
+            let image = try await Capture.region(area, excluding: hud, scale: display.scale)
+            return (image, area, others.map(\.windowID))
+        } catch {
+            log("hud: no cover: \(error)")
+            return nil
+        }
+    }
+
+    /// Waits up to 1 s for all of `numbers` to be back on the screen.
+    private func waitOthers(_ numbers: [CGWindowID]) -> Double {
+        let t0 = now()
+        while ms(since: t0) < 1000 {
+            let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+            let shown = Set(list.compactMap { ($0[kCGWindowNumber as String] as? Int).map { CGWindowID($0) } })
+            if numbers.allSatisfy(shown.contains) { break }
             pump(0.004)
         }
         return round2(ms(since: t0))

@@ -9,6 +9,9 @@ enum Edge: String, CaseIterable { case top, bottom, left, right }
 final class Overlay {
     let panel: NSPanel
     let picture = CALayer()
+    /// A frozen picture of the display over the app's other windows, under `picture`, while they blink
+    /// with their hidden app (R5.2).
+    let cover = CALayer()
     /// The display's size and the menu bar's height, to turn Accessibility's frames (top-left origin)
     /// into the panel's (bottom-left origin).
     let displayWidth: CGFloat
@@ -44,6 +47,10 @@ final class Overlay {
         view.wantsLayer = true
         view.layer?.masksToBounds = true
         panel.contentView = view
+        cover.anchorPoint = .zero
+        cover.contentsGravity = .resize
+        cover.isHidden = true
+        view.layer?.addSublayer(cover)
         picture.anchorPoint = .zero
         picture.contentsGravity = .resize
         view.layer?.addSublayer(picture)
@@ -143,9 +150,33 @@ final class Overlay {
                      "hidden": picture.isHidden, "panelVisible": panel.isVisible, "hasContents": picture.contents != nil]
     }
 
+    /// Shows `image`, the display as it is over `axRect`, at once, under the picture.
+    func showCover(_ image: CGImage, at axRect: CGRect, scale: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cover.contents = image
+        cover.contentsScale = scale
+        cover.bounds = CGRect(origin: .zero, size: axRect.size)
+        cover.position = CGPoint(x: axRect.minX, y: displayHeight - axRect.maxY)
+        cover.isHidden = false
+        CATransaction.commit()
+        panel.orderFrontRegardless()
+        CATransaction.flush()
+    }
+
+    func hideCover() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cover.isHidden = true
+        cover.contents = nil
+        CATransaction.commit()
+        CATransaction.flush()
+    }
+
     func hide() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        cover.isHidden = true
         picture.isHidden = true
         CATransaction.commit()
         panel.orderOut(nil)
