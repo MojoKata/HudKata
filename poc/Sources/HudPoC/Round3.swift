@@ -4,6 +4,7 @@
 import AppKit
 import QuartzCore
 
+@MainActor
 enum Round3 {
     /// Hides and shows the app through Accessibility's `kAXHiddenAttribute`, which `NSRunningApplication`
     /// refused in round 2.

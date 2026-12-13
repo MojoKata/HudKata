@@ -3,6 +3,7 @@
 import AppKit
 import QuartzCore
 
+@MainActor
 final class Overlay {
     let panel: NSPanel
     let picture = CALayer()

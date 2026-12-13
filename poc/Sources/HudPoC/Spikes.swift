@@ -22,6 +22,7 @@ struct Display {
     }
 }
 
+@MainActor
 enum Spikes {
     static func environment() -> [String: Any] {
         let v = ProcessInfo.processInfo.operatingSystemVersion
