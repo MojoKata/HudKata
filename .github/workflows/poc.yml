@@ -1,0 +1,42 @@
+# The macOS proof of concept (DEVELOP.md): builds poc/ and runs its spikes on an Apple silicon
+# runner, whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent,
+# so the app is started straight from a step, never with `open`. What the spikes measured, their
+# pictures, and a screenshot and recording of the run are the run's artifact.
+name: poc
+
+on:
+  pull_request:
+    paths: ["poc/**", ".github/workflows/poc.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: swift build -c release --package-path poc
+
+      - name: Run the spikes
+        run: |
+          mkdir -p results
+          screencapture -x results/desktop-start.png || echo "no screenshot"
+          screencapture -v -V 120 -x results/run.mov > results/recording.log 2>&1 &
+          recorder=$!
+          poc/.build/release/HudPoC results 2>&1 | tee results/log.txt
+          screencapture -x results/desktop-end.png || echo "no screenshot"
+          sleep 2
+          kill -INT "$recorder" 2>/dev/null || true
+          wait "$recorder" || true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: poc-results
+          path: results

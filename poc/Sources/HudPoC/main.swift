@@ -1,0 +1,65 @@
+// HudPoC RESULTS_DIR: runs round 1's spikes and writes RESULTS_DIR/results.json, with pictures beside it.
+import AppKit
+
+let args = CommandLine.arguments
+let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
+try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
+
+_ = NSApplication.shared
+NSApp.setActivationPolicy(.accessory)
+
+var report: [String: Any] = [:]
+report["environment"] = Spikes.environment()
+log("environment: \(report["environment"]!)")
+
+let permissions = await Spikes.permissions()
+report["permissions"] = permissions
+log("permissions: \(permissions)")
+
+func save() {
+    do {
+        let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: results.appendingPathComponent("results.json"))
+    } catch {
+        log("couldn't write results.json: \(error)")
+    }
+}
+save()
+
+guard permissions["accessibility"] as? Bool == true else {
+    log("no Accessibility: the spikes that need it are skipped")
+    exit(0)
+}
+
+let display = Display.main
+let note = results.appendingPathComponent("note.txt")
+try? "A HudKata proof-of-concept window.\n".write(to: note, atomically: true, encoding: .utf8)
+
+let apps: [(String, String, String)] = [
+    ("TextEdit", "com.apple.TextEdit", note.path),
+    ("Safari", "com.apple.Safari", "https://example.com"),
+]
+var perApp: [String: Any] = [:]
+for (name, bundleID, argument) in apps {
+    log("== \(name)")
+    guard let t = Apps.open(name: name, bundleID: bundleID, argument: argument) else {
+        perApp[name] = ["error": "no window"]
+        continue
+    }
+    var r: [String: Any] = ["title": AX.title(t.window), "frame": rect(AX.frame(t.window))]
+    r["axTiming"] = Spikes.axTiming(t)
+    log("axTiming: \(r["axTiming"]!)")
+    r["walls"] = Spikes.walls(t, display: display)
+    log("walls: \(r["walls"]!)")
+    r["pictures"] = await Spikes.pictures(t, display: display, results: results)
+    log("pictures: \(r["pictures"]!)")
+    r["outOfSight"] = await Spikes.outOfSight(t, display: display, results: results)
+    log("outOfSight: \(r["outOfSight"]!)")
+    perApp[name] = r
+    report["apps"] = perApp
+    save()
+}
+report["apps"] = perApp
+save()
+log("done")
+exit(0)
