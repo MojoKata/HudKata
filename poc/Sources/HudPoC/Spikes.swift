@@ -137,61 +137,73 @@ enum Spikes {
     }
 
     /// Each way of putting the window out of sight: what it costs, whether a picture can still be
-    /// taken, and whether the window comes back exactly.
+    /// taken, and whether the window comes back exactly. Each step is logged as it ends.
     static func outOfSight(_ t: TestApp, display d: Display, results: URL) async -> [String: Any] {
         let w = t.window
-        let pid = t.app.processIdentifier
         guard let original = AX.frame(w) else { return ["error": "no frame"] }
         var out: [String: Any] = ["original": rect(original)]
+        // The window's own id, taken while it is in view, so each capture below is of this window.
+        let id: CGWindowID?
+        do { id = try await Capture.scWindow(pid: t.app.processIdentifier, near: original)?.windowID } catch { id = nil }
+        out["windowID"] = id.map { Int($0) } ?? -1
 
         func capture(_ label: String) async -> Any {
+            guard let id else { return "no window id" }
             do {
-                guard let sc = try await Capture.scWindow(pid: pid, near: original) else { return "no window listed" }
+                guard let sc = try await Capture.scWindow(id: id) else { return "not listed" }
                 let image = try await Capture.still(sc, scale: d.scale)
                 Capture.savePNG(image, to: results.appendingPathComponent("\(t.name)-\(label).png"))
-                return ["ink": Capture.inkShare(image), "onScreen": sc.isOnScreen, "frame": rect(sc.frame)] as [String: Any]
+                return ["ink": Capture.inkShare(image), "onScreen": sc.isOnScreen, "frame": rect(sc.frame),
+                        "size": ["w": image.width, "h": image.height]] as [String: Any]
             } catch {
                 return "error: \(error)"
             }
         }
+        func step(_ name: String, _ value: [String: Any]) {
+            out[name] = value
+            log("outOfSight.\(name): \(value)")
+        }
 
-        // Moved beyond the bottom edge.
+        // Moved beyond the bottom edge, as far as the system lets it go.
         AX.setPosition(w, CGPoint(x: original.minX, y: d.height + 50))
-        Thread.sleep(forTimeInterval: 0.3)
+        pump(0.3)
         let parked = AX.position(w)
         let parkedCapture = await capture("parked-bottom")
-        out["parkedBottom"] = ["got": point(parked), "capture": parkedCapture] as [String: Any]
+        step("parkedBottom", ["got": point(parked), "capture": parkedCapture])
         AX.setPosition(w, original.origin)
-        Thread.sleep(forTimeInterval: 0.3)
+        pump(0.3)
 
         // Its app hidden.
         var t0 = now()
         let hid = t.app.hide()
-        while !t.app.isHidden && ms(since: t0) < 2000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while !t.app.isHidden && ms(since: t0) < 2000 { pump(0.01) }
         let hideMs = ms(since: t0)
+        let wasHidden = t.app.isHidden
+        log("outOfSight: app hidden: \(wasHidden) after \(round2(hideMs)) ms")
         let hiddenCapture = await capture("app-hidden")
         t0 = now()
         t.app.unhide()
-        while t.app.isHidden && ms(since: t0) < 2000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while t.app.isHidden && ms(since: t0) < 2000 { pump(0.01) }
         let unhideMs = ms(since: t0)
-        Thread.sleep(forTimeInterval: 0.3)
-        out["appHidden"] = ["accepted": hid, "hideMs": round2(hideMs), "unhideMs": round2(unhideMs),
-                            "capture": hiddenCapture, "frameAfter": rect(AX.frame(w))] as [String: Any]
+        pump(0.3)
+        step("appHidden", ["accepted": hid, "hidden": wasHidden, "hideMs": round2(hideMs), "unhideMs": round2(unhideMs),
+                           "capture": hiddenCapture, "frameAfter": rect(AX.frame(w))])
 
         // Minimized.
         t0 = now()
         let minErr = AX.setMinimized(w, true)
-        while AX.minimized(w) != true && ms(since: t0) < 3000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while AX.minimized(w) != true && ms(since: t0) < 3000 { pump(0.01) }
         let minMs = ms(since: t0)
-        Thread.sleep(forTimeInterval: 0.6)
+        pump(0.6)
+        log("outOfSight: minimized: \(AX.minimized(w) ?? false) after \(round2(minMs)) ms")
         let minCapture = await capture("minimized")
         t0 = now()
         AX.setMinimized(w, false)
-        while AX.minimized(w) != false && ms(since: t0) < 3000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while AX.minimized(w) != false && ms(since: t0) < 3000 { pump(0.01) }
         let unminMs = ms(since: t0)
-        Thread.sleep(forTimeInterval: 0.6)
-        out["minimized"] = ["error": minErr.rawValue, "minimizeMs": round2(minMs), "restoreMs": round2(unminMs),
-                            "capture": minCapture, "frameAfter": rect(AX.frame(w))] as [String: Any]
+        pump(0.6)
+        step("minimized", ["error": minErr.rawValue, "minimizeMs": round2(minMs), "restoreMs": round2(unminMs),
+                           "capture": minCapture, "frameAfter": rect(AX.frame(w))])
         return out
     }
 }

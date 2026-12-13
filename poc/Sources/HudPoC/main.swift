@@ -5,6 +5,12 @@ let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
 try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true)
 
+// A round that stalls ends here, with what it has logged, rather than at the job's time limit.
+DispatchQueue.global().asyncAfter(deadline: .now() + 600) {
+    log("watchdog: the round took more than 10 minutes; stopping")
+    exit(2)
+}
+
 _ = NSApplication.shared
 NSApp.setActivationPolicy(.accessory)
 
