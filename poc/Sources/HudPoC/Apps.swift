@@ -34,3 +34,50 @@ enum Apps {
         return nil
     }
 }
+
+extension Apps {
+    /// Starts `executable` with `arguments` and waits for the first window of the process.
+    static func launch(name: String, executable: String, arguments: [String], timeout: Double = 60) -> TestApp? {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: executable)
+        task.arguments = arguments
+        do { try task.run() } catch {
+            log("\(name): launch failed: \(error)")
+            return nil
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let app = NSRunningApplication(processIdentifier: task.processIdentifier),
+               let window = AX.windows(pid: app.processIdentifier).first(where: { AX.frame($0) != nil }) {
+                app.activate()
+                Thread.sleep(forTimeInterval: 0.5)
+                return TestApp(name: name, app: app, window: window)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        log("\(name): no window within \(Int(timeout)) s")
+        return nil
+    }
+}
+
+enum Mouse {
+    /// A left-button drag from `from` by `by`, in `steps` moves a frame apart, as a person would.
+    static func drag(from: CGPoint, by: CGVector, steps: Int = 20) async {
+        let source = CGEventSource(stateID: .hidSystemState)
+        func post(_ type: CGEventType, _ p: CGPoint) {
+            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+        post(.mouseMoved, from)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        post(.leftMouseDown, from)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        var p = from
+        for i in 1...steps {
+            p = CGPoint(x: from.x + by.dx * CGFloat(i) / CGFloat(steps), y: from.y + by.dy * CGFloat(i) / CGFloat(steps))
+            post(.leftMouseDragged, p)
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+        post(.leftMouseUp, p)
+    }
+}

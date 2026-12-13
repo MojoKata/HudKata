@@ -25,7 +25,13 @@ jobs:
       - name: Build
         run: swift build -c release --package-path poc
 
+      - name: The Electron test app
+        run: npm install --prefix poc/electron --no-audit --no-fund --no-save electron@33.0.0
+
       - name: Run the spikes
+        env:
+          HUDPOC_ELECTRON: ${{ github.workspace }}/poc/electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+          HUDPOC_ELECTRON_APP: ${{ github.workspace }}/poc/electron
         run: |
           mkdir -p results
           screencapture -x results/desktop-start.png || echo "no screenshot"

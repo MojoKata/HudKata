@@ -94,7 +94,59 @@ final class Hud {
         pid = p
         frame = AX.frame(w) ?? .zero
         shown = true
+        observe(w)
         return "bind \(AX.title(w)) of pid \(p)"
+    }
+
+    // MARK: Staying docked (R2.6, A2.8)
+
+    private var observer: AXObserver?
+    private var redockPending = false
+
+    /// Hears the window being moved or resized, through Accessibility.
+    private func observe(_ w: AXUIElement) {
+        var created: AXObserver?
+        let callback: AXObserverCallback = { _, _, notification, refcon in
+            guard let refcon else { return }
+            let hud = Unmanaged<Hud>.fromOpaque(refcon).takeUnretainedValue()
+            let name = notification as String
+            MainActor.assumeIsolated { hud.changed(name) }
+        }
+        guard AXObserverCreate(pid, callback, &created) == .success, let created else {
+            log("hud: no observer")
+            return
+        }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        AXObserverAddNotification(created, w, kAXMovedNotification as CFString, refcon)
+        AXObserverAddNotification(created, w, kAXResizedNotification as CFString, refcon)
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
+        observer = created
+    }
+
+    /// Where the window belongs: flush with the top edge, centered along it, at its own size.
+    private func dockedOrigin(for size: CGSize) -> CGPoint {
+        CGPoint(x: ((display.width - size.width) / 2).rounded(), y: display.menuBar)
+    }
+
+    /// A move or resize the HUD didn't make: once the mouse is let go, the window goes back to its
+    /// edge, keeping a new size. macOS can't stop another app's window from moving (A2.8).
+    private func changed(_ notification: String) {
+        guard !busy, shown, !redockPending, window != nil else { return }
+        redockPending = true
+        Task { @MainActor in
+            while NSEvent.pressedMouseButtons != 0 { try? await Task.sleep(nanoseconds: 8_000_000) }
+            let released = now()
+            defer { redockPending = false }
+            guard let w = window, let current = AX.frame(w) else { return }
+            let target = dockedOrigin(for: current.size)
+            guard abs(current.minX - target.x) > 0.5 || abs(current.minY - target.y) > 0.5 else { return }
+            AX.setPosition(w, target)
+            frame = AX.frame(w) ?? frame
+            let event: [String: Any] = ["did": "redock after \(notification)", "from": rect(current), "to": rect(frame),
+                                        "msAfterRelease": round2(ms(since: released))]
+            events.append(event)
+            log("hud: \(event)")
+        }
     }
 
     private var axApp: AXUIElement { AXUIElementCreateApplication(pid) }

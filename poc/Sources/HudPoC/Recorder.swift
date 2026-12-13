@@ -76,3 +76,47 @@ enum Sheet {
         return ctx.makeImage()
     }
 }
+
+enum Changes {
+    /// Each frame's pixels at 256 wide, RGBA.
+    static func pixels(_ image: CGImage) -> (bytes: [UInt8], width: Int, height: Int) {
+        let w = 256, h = max(1, Int(Double(w) * Double(image.height) / Double(image.width)))
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return (bytes, w, h)
+    }
+
+    /// For each frame after the first: its time in ms from `start`, and how many pixels (at 256 wide)
+    /// differ from the frame before by more than 24 in a channel, leaving out the top `skipTop` share
+    /// of the height (the menu bar, whose app name changes when an app hides).
+    static func between(_ frames: [(time: Double, image: CGImage)], start: Double, skipTop: Double) -> [[Double]] {
+        var out: [[Double]] = []
+        var previous: (bytes: [UInt8], width: Int, height: Int)?
+        for f in frames {
+            let current = pixels(f.image)
+            if let previous, previous.width == current.width, previous.height == current.height {
+                let firstRow = Int(Double(current.height) * skipTop)
+                var changed = 0
+                // A bitmap context's memory starts at the image's top row, so the menu bar's rows come first.
+                for row in firstRow..<current.height {
+                    let base = row * current.width * 4
+                    for x in 0..<current.width {
+                        let i = base + x * 4
+                        let d = max(abs(Int(current.bytes[i]) - Int(previous.bytes[i])),
+                                    abs(Int(current.bytes[i + 1]) - Int(previous.bytes[i + 1])),
+                                    abs(Int(current.bytes[i + 2]) - Int(previous.bytes[i + 2])))
+                        if d > 24 { changed += 1 }
+                    }
+                }
+                out.append([round2((f.time - start) * 1000), Double(changed)])
+            }
+            previous = current
+        }
+        return out
+    }
+}
