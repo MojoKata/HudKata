@@ -4,6 +4,16 @@
 // so the parked window can't be clicked, and a click on it slides the HUD back in.
 import AppKit
 
+/// The tab's content: every click inside it is the tab's (its image views would take them), and the
+/// first one counts, though HudPoC is never the active app (by default a first click only activates).
+final class TabView: NSView {
+    var onClick: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { onClick?() }
+}
+
 @MainActor
 final class Tab {
     private let panel: NSPanel
@@ -35,12 +45,13 @@ final class Tab {
         chevron.imageScaling = .scaleProportionallyUpOrDown
         effect.addSubview(icon)
         effect.addSubview(chevron)
-        let click = NSClickGestureRecognizer(target: self, action: #selector(click(_:)))
-        effect.addGestureRecognizer(click)
-        panel.contentView = effect
+        let content = TabView()
+        content.onClick = { [weak self] in self?.clicked?() }
+        effect.autoresizingMask = [.width, .height]
+        content.addSubview(effect)
+        panel.contentView = content
+        panel.becomesKeyOnlyIfNeeded = true
     }
-
-    @objc private func click(_ sender: Any) { clicked?() }
 
     /// Shows the tab over `axRect` (Accessibility's coordinates), for `app`, whose HUD slides from
     /// `edge`, with its icon and chevron above `contentBottom`, the Dock's top where the Dock lies over
@@ -49,6 +60,7 @@ final class Tab {
         let frame = NSRect(x: axRect.minX, y: mainHeight - axRect.maxY, width: axRect.width, height: axRect.height)
         let below = max(0, axRect.maxY - contentBottom)  // the tab's points under the Dock
         panel.setFrame(frame, display: false)
+        effect.frame = NSRect(origin: .zero, size: frame.size)
         icon.image = app?.icon
         let symbol: String
         switch edge {
