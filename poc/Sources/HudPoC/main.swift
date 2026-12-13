@@ -52,6 +52,11 @@ func runMain() async {
         guard let hotKey = HotKey() else { exit(1) }
         activeHud = hud
         HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+        // The double-tap chord too: Cmd, then Cmd+1.
+        if let chord = DoubleTap() {
+            keep.append(chord)
+            DoubleTap.fired = { digit in if digit == 1 { Task { @MainActor in await activeHud?.toggle() } } }
+        }
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         quit.setEventHandler {
@@ -60,7 +65,7 @@ func runMain() async {
             exit(0)
         }
         quit.resume()
-        log("Ctrl+Option+Cmd+H: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
+        log("Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
         keep += [hotKey, quit]
         return
     }
@@ -138,6 +143,11 @@ func runMain() async {
                                                                         display: display, results: results)] as [String: Any]
             }
             r["edges"] = edges
+            // Round 8: the double-tap chord, on the window docked to the top again.
+            hud.edge = .top
+            hud.dock()
+            pump(0.6)
+            r["doubleTap"] = await Round8.doubleTap(hud)
             r["events"] = hud.events
             perApp["Electron"] = r
             hud.restore()
