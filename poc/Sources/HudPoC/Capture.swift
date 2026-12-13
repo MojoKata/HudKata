@@ -5,8 +5,18 @@ import ScreenCaptureKit
 enum Capture {
     /// The ScreenCaptureKit window of `pid` whose frame is nearest `frame` (Accessibility's, top-left
     /// origin, which ScreenCaptureKit's frames also use).
+    /// The ScreenCaptureKit window with this id, wherever it is now.
+    static func scWindow(id: CGWindowID) async throws -> SCWindow? {
+        let content = try await withTimeout(5) {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
+        return content.windows.first { $0.windowID == id }
+    }
+
     static func scWindow(pid: pid_t, near frame: CGRect?) async throws -> SCWindow? {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let content = try await withTimeout(5) {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
         let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
         guard let frame else { return mine.first }
         return mine.min(by: { distance($0.frame, frame) < distance($1.frame, frame) })
@@ -24,7 +34,9 @@ enum Capture {
         config.height = Int(filter.contentRect.height * scale)
         config.ignoreShadowsSingleWindow = !shadow
         config.showsCursor = false
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return try await withTimeout(5) {
+            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
     }
 
     /// The share of pixels that aren't fully transparent or black: near 0 is a blank picture.
@@ -50,5 +62,34 @@ enum Capture {
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, image, nil)
         CGImageDestinationFinalize(dest)
+    }
+}
+
+struct TimedOut: Error, CustomStringConvertible {
+    let seconds: Double
+    var description: String { "timed out after \(seconds) s" }
+}
+
+/// `op`, or `TimedOut` after `seconds` if it hasn't finished: an API that never answers (a capture of
+/// a hidden window) can't stall a round.
+func withTimeout<T>(_ seconds: Double, _ op: @escaping () async throws -> T) async throws -> T {
+    final class Once: @unchecked Sendable {
+        let lock = NSLock()
+        var done = false
+        func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+    let once = Once()
+    return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+        Task {
+            do {
+                let value = try await op()
+                if once.claim() { cont.resume(returning: value) }
+            } catch {
+                if once.claim() { cont.resume(throwing: error) }
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+            if once.claim() { cont.resume(throwing: TimedOut(seconds: seconds)) }
+        }
     }
 }
