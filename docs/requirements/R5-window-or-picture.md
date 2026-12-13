@@ -16,8 +16,9 @@ R5.2. **Out of sight.** While a HUD is out, its real window is where the user ca
 by the least disruptive means the platform has for that window and edge: moved beyond every display,
 hidden, or (on macOS) its app hidden. On macOS, a window that isn't its app's only one is minimized
 while its app is hidden for a moment, so the system's minimize animation can't be seen; the app's
-other windows blink while it is (A2.3). A window is never left partly on a display, and never
-minimized where the animation shows. A2.3, A3.5 and A4 say which means each platform uses.
+other windows, gone for that moment, are covered by a frozen picture of the display over them, so
+they don't blink (A2.3). A window is never left partly on a display, and never minimized where the
+animation shows. A2.3, A3.5 and A4 say which means each platform uses.
 
 R5.3. **The handover.** A picture slide hands over to the real window without a visible step:
 
