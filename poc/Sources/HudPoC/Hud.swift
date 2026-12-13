@@ -247,8 +247,9 @@ final class Hud {
             goneMs = waitMoved(from: frame.origin)
             parkedAt = AX.frame(w)
             if let parkedAt {
-                tabRect = tabOver(parkedAt.origin)
-                tab.show(over: tabRect, contentBottom: Hud.dockTop(atCorner: corner), mainHeight: Hud.mainHeight,
+                let over = tabOver(parkedAt.origin)
+                tabRect = over
+                tab.show(over: over, contentBottom: Hud.dockTop(atCorner: corner), mainHeight: Hud.mainHeight,
                          app: app, edge: edge, hint: hint)
             }
         } else {
