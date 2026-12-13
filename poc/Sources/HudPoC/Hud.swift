@@ -52,6 +52,8 @@ final class Hud {
     private var picture: CGImage?
     /// Where the window is in its picture, which holds its shadow around it.
     private var pictureWindow = CGRect.zero
+    /// The window's number in the window server, to see it leave the screen and come back.
+    private var windowNumber: CGWindowID = 0
     private lazy var overlay = Overlay(display: display)
     /// How the window went out of sight: its app hidden, or (an app with other windows) minimized
     /// while its app was hidden.
@@ -163,8 +165,9 @@ final class Hud {
     }
 
     /// A move or resize the HUD didn't make: once the mouse is up and the window has been still for
-    /// 150 ms (round 6: a synthetic drag doesn't always show as a pressed button), the window goes back
-    /// to its edge, keeping a new size. macOS can't stop another app's window from moving (A2.8).
+    /// 400 ms (round 6: a synthetic drag doesn't always show as a pressed button; round 7: macOS's
+    /// tiling sets its size after 150 ms), the window goes back to its edge, keeping a new size. macOS
+    /// can't stop another app's window from moving (A2.8).
     private func changed(_ notification: String) {
         lastChange = now()
         guard !busy, shown, !redockPending, window != nil else { return }
@@ -172,7 +175,7 @@ final class Hud {
         changeStartedWith = notification
         sizeBefore = frame.size
         Task { @MainActor in
-            while Hud.mouseDown() || ms(since: lastChange) < 150 { try? await Task.sleep(nanoseconds: 8_000_000) }
+            while Hud.mouseDown() || ms(since: lastChange) < 400 { try? await Task.sleep(nanoseconds: 8_000_000) }
             let settled = now()
             defer { redockPending = false }
             guard !busy, shown, let w = window, let current = AX.frame(w) else { return }
@@ -206,6 +209,7 @@ final class Hud {
         do {
             let t0 = now()
             guard let sc = try await Capture.scWindow(pid: pid, near: frame) else { return "out: no picture" }
+            windowNumber = sc.windowID
             let listed = ms(since: t0)
             let still: (image: CGImage, window: CGRect)
             do { still = try await Capture.stillWithShadow(sc, frame: frame, scale: display.scale) } catch {
@@ -218,7 +222,7 @@ final class Hud {
         }
         guard let picture else { return "out: no picture" }
         await beforeSlide?()
-        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale)
+        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false)
         pump(0.03)
         let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
         if others > 0 {
@@ -235,7 +239,8 @@ final class Hud {
         }
         // The app says it's hidden before its window has gone from the screen (round 7: Electron's
         // stayed for a few frames), so wait for the window itself.
-        let goneMs = waitOffScreen()
+        let goneMs = waitOnScreen(false)
+        overlay.setShadow(true)
         pump(0.02)
         overlay.slide(to: overlay.beyond(edge, of: frame), seconds: 0.2, timing: .easeIn)
         overlay.hide()
@@ -259,32 +264,32 @@ final class Hud {
             setHidden(false)
             AX.raise(w)
             NSRunningApplication(processIdentifier: pid)?.activate()
-            pump(0.8)
+            _ = waitOnScreen(true)
+            pump(0.6)
         } else {
             setHidden(false)
             AX.raise(w)
             NSRunningApplication(processIdentifier: pid)?.activate()
-            pump(0.1)
+            _ = waitOnScreen(true)
         }
+        // The window's own shadow is back: the picture's goes, then the picture.
+        overlay.setShadow(false)
+        pump(0.1)
         overlay.hide()
         shown = true
         return "in from the \(edge.rawValue) (\(away))"
     }
 
-    /// Waits up to 1 s for the app's windows at the HUD's frame to leave the screen, and says how long.
-    private func waitOffScreen() -> Double {
+    /// Waits up to 1 s for the HUD's window to be on the screen (`on`) or off it, by its number in the
+    /// window server, and says how long. (Round 7 looked for any of the app's windows over the HUD's
+    /// frame, and TextEdit's other window, overlapping it, kept every wait at its full second.)
+    private func waitOnScreen(_ on: Bool) -> Double {
         let t0 = now()
         while ms(since: t0) < 1000 {
             let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
-            let mine = list.contains { info in
-                guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid),
-                      (info[kCGWindowLayer as String] as? Int) == 0,
-                      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                      let r = CGRect(dictionaryRepresentation: bounds) else { return false }
-                return r.intersects(frame)
-            }
-            if !mine { break }
-            pump(0.005)
+            let shown = list.contains { ($0[kCGWindowNumber as String] as? Int) == Int(windowNumber) }
+            if shown == on { break }
+            pump(0.004)
         }
         return round2(ms(since: t0))
     }

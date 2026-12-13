@@ -17,6 +17,14 @@ final class Overlay {
     /// Where the window is in the picture, in points from the picture's top left: the picture may
     /// hold the window's shadow around it.
     private var windowInPicture = CGRect.zero
+    /// The picture with its shadow, and the window alone, cut from it; and which one shows. Over the
+    /// real window, the picture shows without its shadow, or the two shadows darken each other
+    /// (round 7: 330–1,450 pixels changed at each handover).
+    private var withShadow: CGImage?
+    private var windowAlone: CGImage?
+    private var full = CGRect.zero
+    private var scale: CGFloat = 1
+    private(set) var shadowShown = true
 
     init(display d: Display) {
         displayWidth = d.width
@@ -61,19 +69,50 @@ final class Overlay {
 
     /// Shows `image` with the window at `axFrame`, at once, or, given `beyond`, with the picture fully
     /// past that edge. `window` is where the window is in the picture (all of it, if not given).
-    func show(_ image: CGImage, window: CGRect? = nil, at axFrame: CGRect, scale: CGFloat, beyond edge: Edge? = nil) {
+    func show(_ image: CGImage, window: CGRect? = nil, at axFrame: CGRect, scale: CGFloat, beyond edge: Edge? = nil,
+              shadow: Bool = true) {
+        self.scale = scale
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        windowInPicture = window ?? CGRect(origin: .zero, size: size)
+        full = window ?? CGRect(origin: .zero, size: size)
+        withShadow = image
+        let cut = CGRect(x: full.minX * scale, y: full.minY * scale, width: full.width * scale, height: full.height * scale)
+        windowAlone = window == nil ? image : image.cropping(to: cut.integral)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        picture.contents = image
         picture.contentsScale = scale
-        picture.bounds = CGRect(origin: .zero, size: size)
+        apply(shadow: shadow)
         picture.position = edge.map { beyond($0, of: axFrame) } ?? position(of: axFrame)
         picture.isHidden = false
         CATransaction.commit()
         panel.orderFrontRegardless()
         CATransaction.flush()
+    }
+
+    /// Shows the picture with its shadow or without, keeping the window where it is.
+    func setShadow(_ on: Bool) {
+        guard on != shadowShown else { return }
+        let windowOrigin = CGPoint(x: picture.position.x + windowInPicture.minX,
+                                   y: picture.position.y + picture.bounds.height - windowInPicture.maxY)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        apply(shadow: on)
+        picture.position = CGPoint(x: windowOrigin.x - windowInPicture.minX,
+                                   y: windowOrigin.y - (picture.bounds.height - windowInPicture.maxY))
+        CATransaction.commit()
+        CATransaction.flush()
+    }
+
+    private func apply(shadow: Bool) {
+        shadowShown = shadow
+        if shadow, let withShadow {
+            picture.contents = withShadow
+            picture.bounds = CGRect(x: 0, y: 0, width: CGFloat(withShadow.width) / scale, height: CGFloat(withShadow.height) / scale)
+            windowInPicture = full
+        } else if let windowAlone {
+            picture.contents = windowAlone
+            picture.bounds = CGRect(origin: .zero, size: full.size)
+            windowInPicture = CGRect(origin: .zero, size: full.size)
+        }
     }
 
     /// Where the picture slides out of the top edge (round 3's spikes).
