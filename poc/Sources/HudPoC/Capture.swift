@@ -59,7 +59,9 @@ enum Capture {
         config.sourceRect = source
         config.width = Int((area.width * scale).rounded())
         config.height = Int((area.height * scale).rounded())
-        config.backgroundColor = CGColor(gray: 0, alpha: 0)
+        // The system's constant: a CGColor made here crashed ScreenCaptureKit, freed before it read it
+        // (round 7's crash report: CGColorSpaceGetModel in -[SCStream serializeStreamProperties]).
+        config.backgroundColor = CGColor.clear
         config.showsCursor = false
         let image = try await withTimeout(5) {
             try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
