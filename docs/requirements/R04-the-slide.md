@@ -29,8 +29,15 @@ slide down. A way of sliding (R5.1) that can't keep up for a window is not used 
 R4.6. **Reversing.** The hotkey pressed during a slide reverses it from where the window is, taking
 the time that is left in proportion to the distance.
 
-R4.7. **Hiding when the focus leaves.** With **Slide out when I click elsewhere** turned on for a
-HUD (off by default), the HUD slides out when another window takes the focus.
+R4.7. **Sliding out when the focus leaves.** A shown HUD slides out when the focus leaves its window,
+for another of its app's windows or another app, once the focus has settled (a quarter second); HUD
+mode taking the keyboard doesn't count. **Slide out when the focus leaves** turns it off for a HUD.
 
 R4.8. **A picture looks like the window.** When a picture slides (R5.1), it has the window's size,
 corners and shadow, so the user can't tell it from the window.
+
+R4.9. **The frame.** A shown HUD has a frame in its color on its three sides away from the display's
+edge, and, hanging from its bottom right, a half-height tab with its number. The tab is the only way
+to resize the window: dragging it moves the window's free sides, the window staying docked; the
+window's own edges don't resize it (A2.11). The frame goes as the HUD slides out
+(`docs/mockups/hud-mode`, 4).

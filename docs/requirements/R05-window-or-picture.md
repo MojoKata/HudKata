@@ -16,7 +16,7 @@ R5.2. **Out of sight.** While a HUD is out, its real window is where the user ca
 by the least disruptive means the platform has for that window and edge: moved beyond every display,
 hidden, or (on macOS) its app hidden. On macOS, a window that isn't its app's only one is parked: as
 far beyond the bottom-right corner of the right-most display as the system lets it go, with its app
-and other windows left as they are; what the system keeps of it on the display is under the HUD tab
+and other windows left as they are; what the system keeps of it on the display is under the HUD window
 (R5.6). A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
 platform uses.
 
@@ -36,10 +36,7 @@ real window takes over at the end of the slide.
 R5.5. **The user can choose.** A HUD's settings show the way it slides on this platform, and let the
 user pick one further down the list of R5.1 instead (a still picture instead of the window, say).
 
-R5.6. **The HUD tab.** Where a parked window's corner stays on the display (R5.2), a small tab covers
-it, and its shadow: flush with the display's edges and rounded on its other side, on the system's
-HUD material, it shows the HUD's app's icon and a chevron to the edge the HUD slides from, clear of
-the Dock where the Dock lies over the corner. It takes the clicks there, so the parked window can't
-be clicked; a click on it slides the HUD in, as its hotkey does; hovering it names the HUD and its
-hotkey. With several HUDs parked, one tab shows them all: the latest one's icon and how many, opening
-into a column of their icons on hover.
+R5.6. **Under the HUD window.** Where a parked window's corner stays on the display (R5.2), the HUD
+window (R10.1) covers it and its shadow, and takes the clicks there, so the parked window can't be
+clicked. A parked window comes back at its frame, size and all: an app may shrink its window to fit
+a display while it is parked half off it.
