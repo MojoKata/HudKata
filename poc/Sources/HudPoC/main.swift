@@ -1,6 +1,6 @@
 // HudPoC hud: the HUD, for a person to try: Ctrl+Option+Cmd+H docks the focused window to the top
 //   edge, then slides it out and in; Ctrl+C quits, bringing it back.
-// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (4 by default; 3; 1 for rounds 1 and 2's) and
+// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (4 by default, round 5's too; 3; 1 for rounds 1 and 2's) and
 //   writes RESULTS_DIR/results.json, with pictures beside it.
 import AppKit
 
@@ -19,6 +19,8 @@ if !interactive { DispatchQueue.global().asyncAfter(deadline: .now() + 600) {
 var report: [String: Any] = [:]
 /// What must live as long as the process: the hotkey, the Ctrl+C handler.
 var keep: [Any] = []
+/// The HUD the hotkey drives.
+@MainActor var activeHud: Hud?
 
 func save() {
     do {
@@ -48,7 +50,8 @@ func runMain() async {
         }
         let hud = Hud(display: Display.main)
         guard let hotKey = HotKey() else { exit(1) }
-        HotKey.pressed = { Task { @MainActor in await hud.toggle() } }
+        activeHud = hud
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         quit.setEventHandler {
@@ -106,25 +109,37 @@ func runMain() async {
         report["oneWindow"] = await Round4.oneWindow(app: first.app, target: target, other: other, display: display, results: results)
         save()
 
-        // The HUD, by its hotkey: the note window focused, then five presses.
-        first.app.activate()
-        AX.raise(target)
-        AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
-        pump(0.5)
-        let hud = Hud(display: display)
+        report["captureDuringStream"] = await Round4.captureDuringStream(pid: first.app.processIdentifier,
+                                                                        frame: AX.frame(target), display: display)
+        save()
+
+        // The HUD, by its hotkey: first TextEdit's note window, with another window beside it, then
+        // Safari's only window.
         guard let hotKey = HotKey() else {
             report["hud"] = ["error": "no hotkey"]
             save()
             exit(0)
         }
-        HotKey.pressed = { Task { @MainActor in await hud.toggle() } }
         keep.append(hotKey)
-        await Round4.driveHud(hud, presses: 5, results: results) { out in
-            report["hud"] = out
+        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
+
+        first.app.activate()
+        AX.raise(target)
+        AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue)
+        pump(0.5)
+        activeHud = Hud(display: display)
+        report["hudTextEdit"] = await Round4.driveHud(activeHud!, name: "hud-TextEdit", presses: 5, results: results)
+        save()
+
+        if let safari = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first {
+            safari.activate()
+            pump(0.8)
+            activeHud = Hud(display: display)
+            report["hudSafari"] = await Round4.driveHud(activeHud!, name: "hud-Safari", presses: 3, results: results)
             save()
-            log("done")
-            exit(0)
         }
+        log("done")
+        exit(0)
     }
     if round == "3" {
         for (name, bundleID, argument) in apps {

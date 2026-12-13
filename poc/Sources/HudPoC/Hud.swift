@@ -48,8 +48,14 @@ final class Hud {
     private var busy = false
     private var picture: CGImage?
     private lazy var overlay = Overlay(display: display)
+    /// How the window went out of sight: its app hidden, or (an app with other windows) minimized
+    /// while its app was hidden.
+    private var away = "appHidden"
     /// What each press did, for the round's log.
     var events: [[String: Any]] = []
+    /// Awaited after the picture is taken and before it shows (the round starts its recording here:
+    /// a capture while its own recording runs never answers, round 4).
+    var beforeSlide: (() async -> Void)?
 
     init(display: Display) { self.display = display }
 
@@ -104,34 +110,71 @@ final class Hud {
             return "out: \(error)"
         }
         guard let picture else { return "out: no picture" }
+        await beforeSlide?()
         overlay.show(picture, at: frame, scale: display.scale)
         pump(0.03)
-        AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanTrue)
+        let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
+        if others > 0 {
+            // Only this window goes: minimized while its app is hidden, so the Dock's animation can't be
+            // seen; the app's other windows are gone for a moment (round 4: 50–70 ms).
+            away = "minimizedWhileHidden"
+            setHidden(true)
+            AX.setMinimized(w, true)
+            wait { AX.minimized(w) == true }
+            setHidden(false)
+        } else {
+            away = "appHidden"
+            setHidden(true)
+        }
         pump(0.05)
         overlay.slide(to: overlay.aboveTop(of: frame), seconds: 0.2, timing: .easeIn)
         overlay.hide()
         shown = false
-        return "out"
+        return "out (\(away), \(others) other windows)"
     }
 
     /// The picture down from above the edge, the app shown under it, then the picture gone.
     private func slideIn() async -> String {
         guard let w = window, let picture else { return "in: no window" }
+        await beforeSlide?()
         overlay.show(picture, at: frame, scale: display.scale, from: overlay.aboveTop(of: frame))
         pump(0.02)
         overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
-        AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
-        AX.raise(w)
-        NSRunningApplication(processIdentifier: pid)?.activate()
-        pump(0.1)
+        if away == "minimizedWhileHidden" {
+            // Restored while its app is hidden; it plays its grow-in within its own frame once the app
+            // shows (round 4: about 440 ms later), under the picture, which waits for it.
+            setHidden(true)
+            AX.setMinimized(w, false)
+            wait { AX.minimized(w) == false }
+            setHidden(false)
+            AX.raise(w)
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            pump(0.8)
+        } else {
+            setHidden(false)
+            AX.raise(w)
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            pump(0.1)
+        }
         overlay.hide()
         shown = true
-        return "in"
+        return "in (\(away))"
+    }
+
+    private func setHidden(_ on: Bool) {
+        AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, on ? kCFBooleanTrue : kCFBooleanFalse)
+        wait { (AX.attribute(axApp, kAXHiddenAttribute) as? Bool) == on }
+    }
+
+    private func wait(_ done: () -> Bool) {
+        let t0 = now()
+        while !done() && ms(since: t0) < 2000 { pump(0.005) }
     }
 
     /// Brings the window back into view, as quitting must (R7.3).
     func restore() {
-        guard window != nil, !shown else { return }
+        guard let w = window, !shown else { return }
+        if away == "minimizedWhileHidden" { AX.setMinimized(w, false) }
         AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
         shown = true
     }
