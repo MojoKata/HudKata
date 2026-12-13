@@ -5,6 +5,9 @@
 name: poc
 
 on:
+  push:
+    branches: [master]
+    paths: ["poc/**", ".github/workflows/poc.yml"]
   pull_request:
     paths: ["poc/**", ".github/workflows/poc.yml"]
   workflow_dispatch:

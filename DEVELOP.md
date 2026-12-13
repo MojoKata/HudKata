@@ -11,7 +11,7 @@ later ([`LICENSE`](LICENSE)).
 |---|---|
 | Requirements R1 to R9, architecture A1 to A4 | First draft |
 | The stack (A1.1) | Open until the macOS proof of concept reports |
-| Code | None yet |
+| Code | The macOS proof of concept, in `poc/` |
 
 ## The plan of attack
 
@@ -65,4 +65,5 @@ session on the owner's Mac, at the end.
 **Done** when the hotkey slides a bound window of each of the three test apps out of the top edge
 and back, ten times in a row, the recordings show no jump, flash or double, and at the final look
 the owner can't tell that a picture moved instead of the window. What it finds goes into A2 and
-these requirements, and the proof of concept's code is not kept.
+these requirements. Its code lives in `poc/` while it runs, and is removed once what it found is
+written down.
