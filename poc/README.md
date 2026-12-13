@@ -34,9 +34,10 @@ poc/.build/release/HudPoC hud
 Focus any window and press **Ctrl+Option+Cmd+H**, or the double-tap chord: tap **Cmd**, then hold
 **Cmd** and press **1**. The window docks to the top edge, centered.
 Each press after slides it up under the menu bar, out of sight, or back down. While it is out, an
-app's only window goes with its app hidden; one window of several is minimized while its app is
-hidden for a moment, so the app's other windows blink. Drag the window and it goes back to its edge. Ctrl+C in the terminal quits and brings the
-window back.
+app's only window goes with its app hidden; one window of several is parked in the bottom-right
+corner of the right-most display, under the HUD tab, which shows the app's icon and slides the HUD
+back in when clicked. Drag the window and it goes back to its edge. Ctrl+C in the terminal quits
+and brings the window back.
 
 **Run a round's spikes** (they open TextEdit and Safari, and hide and show them):
 

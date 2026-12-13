@@ -59,7 +59,7 @@ These hold everywhere, and a section that seems to break one is wrong.
 | **R2** | [HUDs](R2-huds.md) | What a HUD is, binding a window, knowing it again, a window that has gone, unbinding, staying docked |
 | **R3** | [Hotkeys](R3-hotkeys.md) | Global hotkeys, held or double-tap chords, the toggle, focus, the bind and hide-all hotkeys, hotkeys the system refuses |
 | **R4** | [The slide](R4-the-slide.md) | Edges, the path and its clip, duration and easing, docking, reversing, hiding on focus loss |
-| **R5** | [Moving the window or a picture of it](R5-window-or-picture.md) | The three ways to slide, out of sight, the handover, a picture's freshness |
+| **R5** | [Moving the window or a picture of it](R5-window-or-picture.md) | The three ways to slide, out of sight, the handover, a picture's freshness, the HUD tab |
 | **R6** | [Displays and desktops](R6-displays-and-desktops.md) | Which display, shared edges, Spaces and virtual desktops, full-screen apps, displays that go away |
 | **R7** | [Menu, settings and quitting](R7-menu-settings-quitting.md) | The menu bar or tray item, the Settings window, quitting |
 | **R8** | [Permissions and privacy](R8-permissions-and-privacy.md) | What each platform asks the user for, and where pictures go |
