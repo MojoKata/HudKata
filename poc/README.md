@@ -38,9 +38,9 @@ The HUD window, HudKata's mark, sits in the bottom-right corner of the right-mos
 window, then **Cmd, Cmd** (tap Cmd twice) and **H**: it becomes HUD 1, docked to the top edge in a
 frame of its color, with its number on a tab at the bottom right, the only way to resize it.
 **Cmd, Cmd** then shows the HUDs as teardrops; **1**–**9** slide one in or out, **Esc** closes. **H** on a
-HUD's window gives it back as it was. A HUD slides out when the focus leaves it. Held, without
-HUD mode: **Ctrl+Option+Cmd+H** and **Ctrl+Option+Cmd+1**–**9**. Ctrl+C in the terminal, or **Quit
-HudPoC** in the menu bar, brings the windows back.
+HUD's window gives it back as it was. A HUD slides out when the focus leaves it. Ctrl, Ctrl and
+Option, Option work as the prefix too, and so does a click on the HUD window. Ctrl+C in the terminal,
+or **Quit HudPoC** in the menu bar, brings the windows back.
 
 **Run a round's spikes** (they open TextEdit and Safari, and hide and show them):
 

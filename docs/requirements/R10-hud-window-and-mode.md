@@ -4,9 +4,10 @@ R10.1. **The HUD window.** While HudKata runs, the HUD window is on screen: a ta
 bottom-right corner of the right-most display (the one no other display joins), rounded on its open
 side, dark, with HudKata's own mark (`docs/mockups/hud-mode`, 1). It stays clear of the Dock where the
 Dock lies over the corner, covers the corners of parked HUD windows (R5.6), and a click on it opens
-HUD mode.
+HUD mode: it is the prefix's equal (R3.1), and the way in while secure input keeps the double tap
+from HudKata.
 
-R10.2. **Opening HUD mode.** Cmd, Cmd (R3.6), or a click on the HUD window, opens HUD mode: HudKata
+R10.2. **Opening HUD mode.** The prefix (R3.6), or a click on the HUD window, opens HUD mode: HudKata
 remembers the window that had the focus; the HUD window brightens to orange and pops up 20% in size,
 from the display's corner; the HUDs pop out of it (R10.3); and it takes the keyboard, without taking
 the focus from the app in front any further than the keys (R10.4).
@@ -27,6 +28,6 @@ R10.4. **The keys in HUD mode.**
 
 Other keys do nothing yet.
 
-R10.5. **Closing HUD mode.** A key of R10.4, Esc, Cmd, Cmd again, a click outside the HUD window, or
+R10.5. **Closing HUD mode.** A key of R10.4, Esc, the prefix again, a click outside the HUD window, or
 five seconds without a key close it: the teardrops fall back, the HUD window dims and shrinks back,
 and the focus goes back to the remembered window, unless a HUD slid in, which takes it.

@@ -1,7 +1,8 @@
 # A3. Windows
 
-A3.1. **Hotkeys.** `RegisterHotKey`, which fails when another app holds the combination, and says
-so (R3.5).
+A3.1. **The prefix** (R3.6). A low-level keyboard hook (`SetWindowsHookEx`, `WH_KEYBOARD_LL`) sees
+each modifier's press and release, left and right apart, in every app, and passes every key on; the
+HUD window then takes the keys as the foreground window.
 
 A3.2. **Moving other processes' windows.** `SetWindowPos` moves any top-level window of a process
 at HudKata's integrity level or lower, fully beyond every display if asked. A window of a process

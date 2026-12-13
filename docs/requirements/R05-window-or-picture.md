@@ -38,5 +38,5 @@ user pick one further down the list of R5.1 instead (a still picture instead of 
 
 R5.6. **Under the HUD window.** Where a parked window's corner stays on the display (R5.2), the HUD
 window (R10.1) covers it and its shadow, and takes the clicks there, so the parked window can't be
-clicked. A parked window comes back at its frame, size and all: an app may shrink its window to fit
-a display while it is parked half off it.
+clicked. After a HUD slides in, HudKata gives its window the size it had, whatever changed it
+while it was parked.

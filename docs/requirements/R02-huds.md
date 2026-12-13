@@ -3,8 +3,7 @@
 R2.1. A **HUD** is one window bound to a hotkey (R3), an edge (R4.1) and a display (R6.1). The user
 has as many HUDs as they like, each with its own hotkey. A window is in one HUD at most.
 
-R2.2. **Binding.** The user binds the window that has the focus: in HUD mode, by **H** (R10.4), or by
-the held bind hotkey (R3.4). It takes the next free number, 1 to 9, and a color of its own, and
+R2.2. **Binding.** The user binds the window that has the focus: in HUD mode, by **H** (R10.4). It takes the next free number, 1 to 9, and a color of its own, and
 slides to its docked place on the HUD's edge (R4.4), and stays shown.
 
 R2.3. **Knowing the window again.** While the window lives, HudKata follows it by the system's own
@@ -20,7 +19,7 @@ R2.4. **A window that has gone.** When the HUD's hotkey finds no window:
 - else HudKata shows a short notice saying the window has gone, near the edge it would have come
   from.
 
-R2.5. **Unbinding.** **H** again on a HUD's window (R10.4), the held bind hotkey on it, or the menu:
+R2.5. **Unbinding.** **H** again on a HUD's window (R10.4), or the menu:
 the window comes back into view, at the frame it had before it was bound, and is a normal window
 again; its number is free.
 

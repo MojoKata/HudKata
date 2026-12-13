@@ -1,9 +1,11 @@
 // HUD mode (the owner's design, Dec 13; mockups approved in #12): the HUD window, always in the corner
-// of the right-most display with HudKata's mark; Cmd, Cmd brightens it to orange and pops it up 20%,
+// of the right-most display with HudKata's mark; the prefix (Cmd, Cmd; or Ctrl, Ctrl or Option, Option),
+// or a click on it, brightens it to orange and pops it up 20%,
 // the HUDs pop out of it as teardrops (number and app icon), and it takes the keyboard: 1–9 slide that
 // HUD in or out, H makes the window that had the focus a HUD (or gives it back), Esc, a click
-// elsewhere or a pause closes it. A HUD in view has a frame on its three free sides, and a tab at its
-// bottom right, with its number, that alone resizes it.
+// elsewhere or a pause closes it. Every key of HudKata's follows the prefix, as tmux's do. A HUD in
+// view has a frame on its three free sides, and a tab at its bottom right, with its number, that alone
+// resizes it.
 import AppKit
 import Carbon
 import QuartzCore
@@ -456,18 +458,21 @@ final class Decoration {
     var visible: Bool { panels.first?.isVisible ?? false }
 }
 
-// MARK: Cmd, Cmd
+// MARK: The prefix
 
-/// Two taps of Cmd, each pressed and let go alone within 250 ms, the second begun within 300 ms of
-/// the first's end: seen through global and local event monitors, which need Accessibility and drop
-/// nothing (A2.1).
+/// The prefix: two taps of one modifier (Cmd, Ctrl or Option, either side), each pressed and let go
+/// alone within 250 ms, the second begun within half a second of the first. Seen through global and
+/// local event monitors, which need Accessibility and drop nothing (A2.1). Settings picks one modifier
+/// and a side; with no Settings, the proof of concept takes any of the three, either side.
 @MainActor
-final class CommandTaps {
-    var fired: (() -> Void)?
+final class PrefixTaps {
+    var fired: ((String) -> Void)?
     private var monitors: [Any] = []
     private var downAt: UInt64 = 0
+    private var down: String?
     private var keyBetween = false
-    private var lastTapEnd: UInt64 = 0
+    private var lastTap: (modifier: String, end: UInt64)?
+    private static let modifiers: [(String, NSEvent.ModifierFlags)] = [("Cmd", .command), ("Ctrl", .control), ("Option", .option)]
 
     init() {
         let flags: (NSEvent) -> Void = { [weak self] e in MainActor.assumeIsolated { self?.flagsChanged(e) } }
@@ -480,39 +485,46 @@ final class CommandTaps {
 
     private func key() {
         keyBetween = true
-        lastTapEnd = 0
+        lastTap = nil
     }
 
     private func flagsChanged(_ e: NSEvent) {
-        let f = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let others: NSEvent.ModifierFlags = [.control, .option, .shift, .function]
-        if f.contains(.command) && f.intersection(others).isEmpty {
+        let f = e.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+        if let alone = PrefixTaps.modifiers.first(where: { f == $0.1 }) {
             downAt = now()
+            down = alone.0
             keyBetween = false
-        } else if f.isEmpty, downAt != 0 {
+        } else if f.isEmpty, let which = down {
             let t = now()
             let tap = !keyBetween && Double(t - downAt) / 1e9 < 0.25
-            downAt = 0
-            guard tap else { lastTapEnd = 0; return }
-            if lastTapEnd != 0 && Double(t - lastTapEnd) / 1e9 < 0.55 {
-                lastTapEnd = 0
-                fired?()
+            down = nil
+            guard tap else { lastTap = nil; return }
+            if let last = lastTap, last.modifier == which, Double(t - last.end) / 1e9 < 0.5 {
+                lastTap = nil
+                fired?(which)
             } else {
-                lastTapEnd = t
+                lastTap = (which, t)
             }
         } else {
-            downAt = 0
-            lastTapEnd = 0
+            down = nil
+            lastTap = nil
         }
     }
 
-    /// Cmd pressed and let go, as a person would, for the round.
-    static func tap() {
+    /// A modifier pressed and let go, as a person would, for the round: Cmd, Ctrl or Option.
+    static func tap(_ modifier: String = "Cmd") {
+        let code: Int
+        let flag: CGEventFlags
+        switch modifier {
+        case "Ctrl": (code, flag) = (kVK_Control, .maskControl)
+        case "Option": (code, flag) = (kVK_Option, .maskAlternate)
+        default: (code, flag) = (kVK_Command, .maskCommand)
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: down)
+            let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
             e?.type = .flagsChanged
-            e?.flags = down ? .maskCommand : []
+            e?.flags = down ? flag : []
             e?.post(tap: .cghidEventTap)
             usleep(40_000)
         }
@@ -530,40 +542,6 @@ final class CommandTaps {
     }
 }
 
-// MARK: Held hotkeys
-
-/// Ctrl+Option+Cmd with 1–9 (that HUD) and H (bind or give back the focused window), through
-/// RegisterEventHotKey: they work while secure input is on, when Cmd, Cmd doesn't (A2.1).
-@MainActor
-final class HeldKeys {
-    static var pressed: ((UInt32) -> Void)?
-    private var refs: [EventHotKeyRef?] = []
-
-    init() {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
-            guard let event else { return noErr }
-            var id = EventHotKeyID()
-            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
-                              MemoryLayout<EventHotKeyID>.size, nil, &id)
-            let which = id.id
-            DispatchQueue.main.async { MainActor.assumeIsolated { HeldKeys.pressed?(which) } }
-            return noErr
-        }, 1, &spec, nil, nil)
-        let codes = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-        for (i, code) in codes.enumerated() { register(UInt32(code), id: UInt32(i + 1)) }
-        register(UInt32(kVK_ANSI_H), id: 100)
-    }
-
-    private func register(_ code: UInt32, id: UInt32) {
-        var ref: EventHotKeyRef?
-        let hk = EventHotKeyID(signature: OSType(0x4855_4449), id: id) // "HUDI"
-        let status = RegisterEventHotKey(code, UInt32(cmdKey | optionKey | controlKey), hk, GetApplicationEventTarget(), 0, &ref)
-        if status != noErr { log("held hotkey \(id): RegisterEventHotKey failed: \(status)") }
-        refs.append(ref)
-    }
-}
-
 // MARK: The HUDs, and HUD mode
 
 @MainActor
@@ -571,8 +549,7 @@ final class HudManager {
     let display: Display
     private(set) var huds: [Hud] = []
     let window = HudWindow()
-    private let taps = CommandTaps()
-    private let held = HeldKeys()
+    private let taps = PrefixTaps()
     /// The window that had the focus when HUD mode opened, and its app.
     private var remembered: (pid: pid_t, window: AXUIElement)?
     private var closeTimer: Timer?
@@ -589,10 +566,9 @@ final class HudManager {
             self.note("HUD window lost the keyboard")
             self.close(giveFocusBack: false)
         }
-        taps.fired = { [weak self] in self?.window.active == true ? self?.close(giveFocusBack: true) : self?.open() }
-        HeldKeys.pressed = { [weak self] id in
-            guard let self else { return }
-            if id == 100 { self.rememberFocused(); self.bindOrGiveBack() } else { self.toggle(Int(id)) }
+        taps.fired = { [weak self] which in
+            self?.note("prefix: \(which), \(which)")
+            if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
         }
     }
 
@@ -613,7 +589,7 @@ final class HudManager {
         remembered = p == getpid() ? remembered : (p, w)
     }
 
-    /// Cmd, Cmd (or a click on the HUD window): HUD mode.
+    /// The prefix (or a click on the HUD window, its equal): HUD mode.
     func open() {
         rememberFocused()
         window.activate(huds: huds)

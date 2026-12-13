@@ -4,21 +4,21 @@ The measures below come from the macOS proof of concept (`DEVELOP.md`), run on G
 silicon runners: macOS 15, one virtual display of 1024 × 768 points at 60 Hz, with TextEdit, Safari
 and an Electron app.
 
-A2.1. **Hotkeys** (R3).
+A2.1. **The prefix** (R3).
 
-- **Held hotkeys:** Carbon's `RegisterEventHotKey` registers a global hotkey with no permission, and
-  the app in front never sees the key. macOS 15 refuses a hotkey whose only modifiers are Option, or
-  Option and Shift, to stop key loggers
-  ([Apple's forums](https://developer.apple.com/forums/thread/763878)), so R3.5 asks for Command or
-  Control.
-- **Held hotkeys, many:** one Carbon event handler for all of them, each registered with its own id
-  (`EventHotKeyID`), read back from the event (`GetEventParameter`, `kEventParamDirectObject`).
-- **Cmd, Cmd** (R3.6): global and local event monitors (`NSEvent.addGlobalMonitorForEvents`, for
+- **A double tap,** seen by global and local event monitors (`NSEvent.addGlobalMonitorForEvents`, for
   `.flagsChanged` and `.keyDown`), which see other apps' events with Accessibility, and drop nothing:
-  a key between the taps, or a tap too long, resets them. The proof of concept first tried an event
-  tap (`CGEvent.tapCreate`) that swallowed the key of a chord (Cmd, Cmd+1); it worked, near misses and
-  all, but HUD mode takes the keys by taking the keyboard (A2.10), so nothing needs swallowing. While
-  secure input is on, the monitors see no keys, so Cmd, Cmd stops and held hotkeys go on working.
+  a key between the taps, a tap too long, or two different modifiers reset them. A `.flagsChanged`
+  event's key code tells the left key from the right (`kVK_Command`, `kVK_RightCommand`, and so on),
+  for the side Settings picks. Round 11 opened HUD mode with Cmd, Cmd, Ctrl, Ctrl and Option,
+  Option alike.
+- **No global hotkeys.** HudKata registers none (`RegisterEventHotKey` would, with no permission;
+  macOS 15 refuses one whose only modifiers are Option, or Option and Shift,
+  [Apple's forums](https://developer.apple.com/forums/thread/763878)). The proof of concept also tried
+  an event tap (`CGEvent.tapCreate`) that swallowed a chord's key (Cmd, Cmd+1); it worked, near misses
+  and all, but HUD mode takes the keys by taking the keyboard (A2.10), so nothing needs swallowing.
+- **Secure input:** while it is on, the monitors see no keys, so the double tap stops; a click on the
+  HUD window still opens HUD mode, which takes the keyboard as its own window.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size
@@ -51,9 +51,8 @@ A2.3. **Out of sight** (R5.2).
   overlay's level, covers that corner and its shadow, reaching up to clear the Dock (which lies over
   it, above the HUD window as above windows), and takes the clicks there; it accepts the first
   click, since HudKata is never the active app. Coming back, the window is put at its frame under
-  the picture, its size as well as its position: an app may shrink a window parked half off a
-  display to fit it (it came back shorter on a real Mac), so the frame is set as position, size,
-  then position again. The window server's bounds say when it is there.
+  the picture, size as well as position (on a real Mac a parked window came back shorter): position,
+  size, then position again. The window server's bounds say when it is there.
 - **Not minimized.** Minimized while its app is hidden, a window plays no animation in the virtual
   runners, but on a real Mac the Dock's genie plays as the app is shown again, worst coming back;
   macOS holds the animation until then, and no public setting turns it off. Minimized in view, it

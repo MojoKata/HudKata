@@ -13,8 +13,8 @@ final class StatusMenu: NSObject {
         super.init()
         item.button?.title = "HUD"
         let menu = NSMenu()
-        for line in ["Cmd, Cmd: HUD mode. In it, H makes the focused window", "a HUD (or gives it back), 1–9 slide one in or out,",
-                     "Esc closes. Held: Ctrl+Option+Cmd+H, Ctrl+Option+Cmd+1–9."] {
+        for line in ["Cmd, Cmd (or Ctrl, Ctrl, or Option, Option), or a click on", "the HUD window: HUD mode. Then H makes the focused window",
+                     "a HUD (or gives it back), 1–9 slide one in or out, Esc closes."] {
             let entry = NSMenuItem(title: line, action: nil, keyEquivalent: "")
             entry.isEnabled = false
             menu.addItem(entry)

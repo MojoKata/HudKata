@@ -60,7 +60,7 @@ from source (`poc/README.md`).
 | The slide | A picture in an overlay below the Dock, out of and into all four edges at 60 frames a second | A2.5 | CI; 120 Hz ProMotion at the final look |
 | The handover | 0–8 pixels with one shadow at a time; Electron's shadow swap about 1,300 | A2.5 | CI, frame by frame; the final look |
 | Staying docked | Every drag ends docked; macOS 15's tiling undone | A2.8 | CI, synthetic drags; real ones at the final look |
-| HUD mode | Cmd, Cmd opened it, with its teardrops; H bound a window (and gave it back at its first frame); 1 slid it out and in; held hotkeys Ctrl+Option+Cmd with 1–9 and H | A2.1, A2.10 | CI, synthetic keys; a real keyboard at the final look |
+| HUD mode | The prefix (Cmd, Cmd; Ctrl, Ctrl; Option, Option) opened it, with its teardrops; H bound a window (and gave it back at its first frame); 1 slid it out and in | A2.1, A2.10 | CI, synthetic keys; a real keyboard at the final look |
 | The frame | Three sides and the numbered tab; the tab resized the window (661 × 433 to 741 × 455, centered), its own edge didn't | A2.11 | CI, synthetic drags; a real mouse at the final look |
 | Sliding out when the focus leaves | The focus moving to Finder slid the HUD out | R4.7 | CI |
 | Spaces | Not run: Spaces and full screen can't be set up in CI | A2.6 | The final look |
@@ -68,8 +68,8 @@ from source (`poc/README.md`).
 
 **The final look,** on the owner's Mac with HudPoC.app: the slide at 120 Hz on ProMotion; a HUD on
 a second display, and on an edge two displays share; a HUD over a full-screen app, and with its
-window on another Space; real drags, and tiling; Cmd, Cmd and HUD mode on a real keyboard, and
-while secure input is on; the frame and its tab with a real mouse; the HUD window, and a parked
+window on another Space; real drags, and tiling; the prefix and HUD mode on a real keyboard, and
+the HUD window's click while secure input is on; the frame and its tab with a real mouse; the HUD window, and a parked
 window (back at its size), on displays of other sizes and arrangements; whether Electron's shadow
 swap can be seen; and whether the grants last across builds signed with the development
 certificate.

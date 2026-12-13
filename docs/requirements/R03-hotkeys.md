@@ -1,15 +1,13 @@
 # R3. Hotkeys
 
-R3.1. A HUD's hotkey is global: it works whichever app is in front, and the app in front never sees
-the key. There are two ways to a HUD:
+R3.1. **One prefix,** as tmux has: every key of HudKata's follows it. The prefix is a double tap of
+a modifier (R3.6), or a click on the HUD window, its equal (R10.1); it opens HUD mode (R10), and the
+keys there (R10.4) do the rest: a HUD's number slides it in or out. HudKata takes no other global
+hotkey, so the app in front sees every key it is sent.
 
-- **HUD mode** (R10): Cmd, Cmd, then the HUD's number;
-- **a held hotkey:** a key pressed with modifiers held, by default Ctrl+Option+Cmd and the HUD's number,
-  which works while secure input is on, when HUD mode can't open (R10.2).
+R3.2. **The toggle.** A HUD's number in HUD mode does what the HUD's state calls for:
 
-R3.2. **The toggle.** The hotkey does what the HUD's state calls for:
-
-| The HUD is | The hotkey |
+| The HUD is | Its number |
 |---|---|
 | Out of sight | Slides it in, and gives it the keyboard focus |
 | Shown, with the focus | Slides it out, and gives the focus back to the window that had it before |
@@ -20,22 +18,18 @@ R3.3. **Focus.** A HUD that slides in becomes the front window of its app, and i
 one. A HUD that slides out leaves the focus where it was before the HUD slid in, if that window
 still exists, and else with the window under it.
 
-R3.4. **HudKata's own keys:**
+R3.4. **HudKata's keys,** all after the prefix (R10.4):
 
-- **Cmd, Cmd** opens HUD mode (R10.2), on unless turned off in Settings (R7.2);
-- **binding** the window in front, or giving it back: H in HUD mode, or held, Ctrl+Option+Cmd+H by
-  default (R2.2, R2.5);
-- **hide all HUDs**, which slides out every shown HUD at once, set in Settings, none until the user
-  sets it.
+- a HUD's number, 1 to 9: slides it in or out;
+- **H**: makes the window that had the focus a HUD, or gives it back (R2.2, R2.5);
+- **Esc**: closes HUD mode.
 
-R3.5. **A hotkey the system refuses.** Setting a hotkey that another app holds, or that the system
-doesn't allow, is refused at once, with the reason, and the previous hotkey stays. On macOS a held
-hotkey needs Command or Control among its modifiers: macOS 15 refuses one whose only modifiers are
-Option, or Option and Shift (A2.1). Settings warns about a held hotkey the system already uses, such
-as Cmd+` (the next window of the app in front) or Cmd+Shift+3 to 5 (screenshots).
-
-R3.6. **Cmd, Cmd** is two taps of Cmd, each pressed and let go alone within 250 ms, the second begun
-within half a second of the first. It drops no key: whatever is typed between, or after, reaches the
-app in front as always; HUD mode then takes the keys only because its window takes the keyboard
-(R10.2). While secure input is on, macOS doesn't show HudKata the taps, and the held hotkeys go on
-working; Settings says so beside Cmd, Cmd (A2.1).
+R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
+second begun within half a second of the first: **Cmd, Cmd** by default. Settings (R7.2) picks the
+modifier (Cmd, Ctrl or Option) or turns the double tap off, and its side (left, right, or either,
+the default). It drops no key: whatever is typed between, or after, reaches the app in front as
+always; HUD mode then takes the keys only because its window takes the keyboard (R10.2). While
+secure input is on (a password field has the focus), macOS doesn't show HudKata the taps; a click on
+the HUD window still opens HUD mode, and Settings says so beside the double tap (A2.1). A double tap
+of Cmd or Ctrl is a Dictation shortcut macOS offers, and some apps and launchers take a double tap
+of their own; Settings shows the choices without a check of what else uses them.

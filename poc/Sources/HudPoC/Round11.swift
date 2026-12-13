@@ -11,10 +11,10 @@ enum Round11 {
     static func run(display d: Display, results: URL) async -> [String: Any] {
         var out: [String: Any] = [:]
         func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
-        func cmdCmd() async {
-            CommandTaps.tap()
+        func cmdCmd(_ modifier: String = "Cmd") async {
+            PrefixTaps.tap(modifier)
             try? await Task.sleep(nanoseconds: 90_000_000)
-            CommandTaps.tap()
+            PrefixTaps.tap(modifier)
             await pause(0.5)
         }
         func record(_ name: String, seconds: Double, _ body: () async -> Void) async {
@@ -56,7 +56,7 @@ enum Round11 {
         pump(0.5)
         await record("open-empty", seconds: 0.6) { await cmdCmd() }
         out["openEmpty"] = ["open": manager.modeOpen, "drops": manager.dropCount] as [String: Any]
-        CommandTaps.key(kVK_ANSI_H)
+        PrefixTaps.key(kVK_ANSI_H)
         await pause(1.0)
         out["afterH"] = ["huds": manager.huds.count, "open": manager.modeOpen,
                          "frame": rect(manager.huds.first?.window.flatMap(AX.frame)), "original": rect(original)] as [String: Any]
@@ -70,10 +70,10 @@ enum Round11 {
         // Cmd, Cmd with a HUD: its teardrop; 1 slides it out, then in.
         await record("open-1", seconds: 0.8) { await cmdCmd() }
         out["openOne"] = ["open": manager.modeOpen, "drops": manager.dropCount] as [String: Any]
-        await record("out-1", seconds: 1.5) { CommandTaps.key(kVK_ANSI_1) }
+        await record("out-1", seconds: 1.5) { PrefixTaps.key(kVK_ANSI_1) }
         out["afterOut"] = ["shown": hud.shown, "framed": hud.framed] as [String: Any]
         await cmdCmd()
-        await record("in-1", seconds: 2.0) { CommandTaps.key(kVK_ANSI_1) }
+        await record("in-1", seconds: 2.0) { PrefixTaps.key(kVK_ANSI_1) }
         out["afterIn"] = ["shown": hud.shown, "framed": hud.framed, "frame": rect(hud.window.flatMap(AX.frame))] as [String: Any]
 
         // The frame: its tab resizes the window; the window's own right edge doesn't.
@@ -105,14 +105,14 @@ enum Round11 {
             _ = Round6.waitFocused(finder.app.processIdentifier)
             pump(0.5)
             await cmdCmd()
-            CommandTaps.key(kVK_ANSI_H)
+            PrefixTaps.key(kVK_ANSI_H)
             await pause(1.0)
             if let two = manager.huds.first(where: { $0.number == 2 }) {
                 let docked = two.window.flatMap(AX.frame)
                 await record("open-2", seconds: 0.8) { await cmdCmd() }
-                await record("out-2", seconds: 1.5) { CommandTaps.key(kVK_ANSI_2) }
+                await record("out-2", seconds: 1.5) { PrefixTaps.key(kVK_ANSI_2) }
                 await cmdCmd()
-                CommandTaps.key(kVK_ANSI_2)
+                PrefixTaps.key(kVK_ANSI_2)
                 await pause(2.0)
                 out["finder"] = ["docked": rect(docked), "back": rect(two.window.flatMap(AX.frame)), "sizes": two.parkedSize,
                                  "shown": two.shown] as [String: Any]
@@ -121,16 +121,37 @@ enum Round11 {
             }
         }
 
+        // The other prefixes: Ctrl, Ctrl and Option, Option open HUD mode too; Esc closes it.
+        var prefixes: [String: Any] = [:]
+        for m in ["Ctrl", "Option"] {
+            await cmdCmd(m)
+            let opened = manager.modeOpen
+            PrefixTaps.key(kVK_Escape)
+            await pause(0.6)
+            prefixes[m] = ["opened": opened, "closedByEsc": !manager.modeOpen] as [String: Any]
+        }
+        // Cmd tapped, then Ctrl tapped: two different modifiers aren't the prefix.
+        PrefixTaps.tap("Cmd")
+        try? await Task.sleep(nanoseconds: 90_000_000)
+        PrefixTaps.tap("Ctrl")
+        await pause(0.5)
+        prefixes["mixed"] = ["opened": manager.modeOpen] as [String: Any]
+        if manager.modeOpen {
+            PrefixTaps.key(kVK_Escape)
+            await pause(0.5)
+        }
+        out["prefixes"] = prefixes
+
         // H again on TextEdit's note: given back as it was.
         await cmdCmd()
-        CommandTaps.key(kVK_ANSI_1)
+        PrefixTaps.key(kVK_ANSI_1)
         await pause(1.5)
         text.app.activate()
         if let w = hud.window { AX.raise(w) }
         _ = Round6.waitFocused(text.app.processIdentifier)
         pump(0.5)
         await cmdCmd()
-        CommandTaps.key(kVK_ANSI_H)
+        PrefixTaps.key(kVK_ANSI_H)
         await pause(1.0)
         out["givenBack"] = ["huds": manager.huds.map(\.number), "frame": rect(AX.frame(target)), "original": rect(original)] as [String: Any]
         out["events"] = manager.events
