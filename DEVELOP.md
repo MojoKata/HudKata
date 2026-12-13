@@ -46,7 +46,8 @@ image grants its agent and `/bin/bash`), opens the test apps (TextEdit, Safari a
 presses the hotkeys with synthetic key events, and keeps what each spike measured, with recordings
 of each slide and every frame's change counted, as the run's artifacts. A runner is a virtual
 machine with one display at 60 Hz, so what needs real hardware waits for **the final look**: one
-session on the owner's Mac, with `HudPoC hud` (`poc/README.md`).
+session on the owner's Mac, with HudPoC.app from the `dev` draft release, or `HudPoC hud` built
+from source (`poc/README.md`).
 
 | Spike | What it found | Architecture | Where |
 |---|---|---|---|

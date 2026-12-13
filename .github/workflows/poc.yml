@@ -1,7 +1,9 @@
 # The macOS proof of concept (DEVELOP.md): builds poc/ and runs its spikes on an Apple silicon
 # runner, whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent,
 # so the app is started straight from a step, never with `open`. What the spikes measured, their
-# pictures, and a screenshot and recording of the run are the run's artifact.
+# pictures, and a screenshot and recording of the run are the run's artifact. It also packages
+# HudPoC.app in a .dmg; on a push to master, `dev` makes that the draft pre-release `dev`, for the
+# final look on a Mac (poc/packaging/release-dev.sh), the only job that writes to the repository.
 name: poc
 
 on:
@@ -44,6 +46,17 @@ jobs:
           kill -INT "$recorder" 2>/dev/null || true
           wait "$recorder" || true
 
+      - name: Package the app
+        if: always()
+        run: sh poc/packaging/package.sh "$GITHUB_SHA" dist
+
+      - name: Keep the app
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hudpoc-dmg
+          path: dist
+
       - name: Keep any crash reports
         if: always()
         run: cp ~/Library/Logs/DiagnosticReports/HudPoC* results/ 2>/dev/null || echo "no crash reports"
@@ -54,3 +67,26 @@ jobs:
         with:
           name: poc-results
           path: results
+
+  dev:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.repository.fork
+    needs: [macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: poc-dev
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hudpoc-dmg
+          path: dist
+      - name: The dev draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh poc/packaging/release-dev.sh "$GITHUB_SHA" dist

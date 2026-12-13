@@ -7,7 +7,9 @@ import AppKit
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
 let round = args.count > 2 ? args[2] : "7"
-let interactive = args.count > 1 && args[1] == "hud"
+/// The HUD for a person: `HudPoC hud` in a terminal, or HudPoC.app opened (no arguments in a bundle).
+let bundled = Bundle.main.bundlePath.hasSuffix(".app")
+let interactive = (args.count > 1 && args[1] == "hud") || (bundled && args.count == 1)
 if !interactive { try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true) }
 
 // A round that stalls ends here, with what it has logged, rather than at the job's time limit.
@@ -45,7 +47,11 @@ func runMain() async {
 
     if interactive {
         guard permissions["accessibility"] as? Bool == true, permissions["screenCaptureKit"] as? Bool == true else {
-            log("HudPoC needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
+            if bundled {
+                Permissions.ask(accessibility: permissions["accessibility"] as? Bool == true)
+            } else {
+                log("HudPoC needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
+            }
             exit(1)
         }
         let hud = Hud(display: Display.main)
@@ -66,7 +72,10 @@ func runMain() async {
         }
         quit.resume()
         log("Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
-        keep += [hotKey, quit]
+        keep += [hotKey, quit, StatusMenu(quit: {
+            hud.restore()
+            exit(0)
+        })]
         return
     }
 

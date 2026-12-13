@@ -5,7 +5,16 @@ HudKata do to another app's window. `.github/workflows/poc.yml` builds it and ru
 Apple silicon runner; the run's `poc-results` artifact holds `results.json`, the pictures, each
 slide's frames and contact sheets, and a screenshot and recording of the run.
 
-## On a Mac
+## On a Mac, from the `dev` draft release
+
+Each merge to master packages HudPoC.app and puts it in the repository's Releases as the draft
+pre-release `dev` (only people with write access see it), with steps for opening it: drag it to
+Applications, **Open Anyway** once in System Settings › Privacy & Security, then turn HudPoC on under
+**Accessibility** and **Screen & System Audio Recording** and open it again. Its menu bar item says how
+to use it, and **Quit HudPoC** brings the window back first. Each new build asks for the permissions
+again: it is signed ad hoc, and macOS ties them to the signature (A2.7).
+
+## On a Mac, from source
 
 macOS 14 or newer, with Xcode's command line tools (`xcode-select --install`). In System Settings ›
 Privacy & Security, turn on **Terminal** under **Accessibility** and under **Screen & System Audio
