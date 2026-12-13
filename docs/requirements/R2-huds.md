@@ -35,6 +35,9 @@ R2.6. **A shown HUD stays on its edge.** The user uses it as any other window, b
 - **It is resized on its other sides.** The user can resize the window on every side but the one
   against the edge, and HudKata keeps the size; where the platform can't stop a resize on that
   side, HudKata keeps the window against its edge, at its new size.
+- **A drag the system tiles keeps its size.** macOS 15 tiles a window dragged near a display's
+  edge (to half the display, say); a HUD's window goes back to its edge at the size it had before
+  the drag.
 
 How close each platform comes to this is in A2.8, A3.7 and A4.
 

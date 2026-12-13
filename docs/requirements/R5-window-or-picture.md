@@ -14,9 +14,10 @@ at once, without a slide.
 
 R5.2. **Out of sight.** While a HUD is out, its real window is where the user can't see it, put there
 by the least disruptive means the platform has for that window and edge: moved beyond every display,
-hidden, or (on macOS, for a HUD whose window is its app's only one) its app hidden. A HUD is never put
-out of sight by minimizing it, which plays the system's own animation, unless that animation is
-turned off. A2.3, A3.5 and A4 say which means each platform uses.
+hidden, or (on macOS) its app hidden. On macOS, a window that isn't its app's only one is minimized
+while its app is hidden for a moment, so the system's minimize animation can't be seen; the app's
+other windows blink while it is (A2.3). A window is never left partly on a display, and never
+minimized where the animation shows. A2.3, A3.5 and A4 say which means each platform uses.
 
 R5.3. **The handover.** A picture slide hands over to the real window without a visible step:
 
@@ -24,6 +25,8 @@ R5.3. **The handover.** A picture slide hands over to the real window without a 
   goes out of sight.
 - Sliding in, the window is put at its shown frame under the picture, and the picture goes once the
   window is drawn there.
+- One shadow shows at a time: over the real window the picture shows without its shadow, takes it
+  on the moment the window leaves the screen, and drops it the moment the window is back (A2.5).
 
 R5.4. **A picture's freshness.** A live picture is the window as it is now. A still picture is the
 window as it was when it last slid out: what the app drew while it was out of sight shows once the
