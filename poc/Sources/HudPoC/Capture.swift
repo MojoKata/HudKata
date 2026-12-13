@@ -73,11 +73,6 @@ struct TimedOut: Error, CustomStringConvertible {
 /// `op`, or `TimedOut` after `seconds` if it hasn't finished: an API that never answers (a capture of
 /// a hidden window) can't stall a round.
 func withTimeout<T>(_ seconds: Double, _ op: @escaping () async throws -> T) async throws -> T {
-    final class Once: @unchecked Sendable {
-        let lock = NSLock()
-        var done = false
-        func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
-    }
     let once = Once()
     return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
         Task {
@@ -92,4 +87,17 @@ func withTimeout<T>(_ seconds: Double, _ op: @escaping () async throws -> T) asy
             if once.claim() { cont.resume(throwing: TimedOut(seconds: seconds)) }
         }
     }
+}
+
+/// True for the first caller of `claim` alone.
+final class Once: @unchecked Sendable {
+    let lock = NSLock()
+    var done = false
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}
+
+/// Runs the main run loop for `seconds`, so AppKit's state (an app's `isHidden`) keeps up; callable from
+/// async code, unlike `RunLoop.current.run` itself.
+func pump(_ seconds: Double) {
+    RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }

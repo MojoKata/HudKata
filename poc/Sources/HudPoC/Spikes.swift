@@ -166,42 +166,42 @@ enum Spikes {
 
         // Moved beyond the bottom edge, as far as the system lets it go.
         AX.setPosition(w, CGPoint(x: original.minX, y: d.height + 50))
-        Thread.sleep(forTimeInterval: 0.3)
+        pump(0.3)
         let parked = AX.position(w)
         let parkedCapture = await capture("parked-bottom")
         step("parkedBottom", ["got": point(parked), "capture": parkedCapture])
         AX.setPosition(w, original.origin)
-        Thread.sleep(forTimeInterval: 0.3)
+        pump(0.3)
 
         // Its app hidden.
         var t0 = now()
         let hid = t.app.hide()
-        while !t.app.isHidden && ms(since: t0) < 2000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while !t.app.isHidden && ms(since: t0) < 2000 { pump(0.01) }
         let hideMs = ms(since: t0)
         let wasHidden = t.app.isHidden
         log("outOfSight: app hidden: \(wasHidden) after \(round2(hideMs)) ms")
         let hiddenCapture = await capture("app-hidden")
         t0 = now()
         t.app.unhide()
-        while t.app.isHidden && ms(since: t0) < 2000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while t.app.isHidden && ms(since: t0) < 2000 { pump(0.01) }
         let unhideMs = ms(since: t0)
-        Thread.sleep(forTimeInterval: 0.3)
+        pump(0.3)
         step("appHidden", ["accepted": hid, "hidden": wasHidden, "hideMs": round2(hideMs), "unhideMs": round2(unhideMs),
                            "capture": hiddenCapture, "frameAfter": rect(AX.frame(w))])
 
         // Minimized.
         t0 = now()
         let minErr = AX.setMinimized(w, true)
-        while AX.minimized(w) != true && ms(since: t0) < 3000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while AX.minimized(w) != true && ms(since: t0) < 3000 { pump(0.01) }
         let minMs = ms(since: t0)
-        Thread.sleep(forTimeInterval: 0.6)
+        pump(0.6)
         log("outOfSight: minimized: \(AX.minimized(w) ?? false) after \(round2(minMs)) ms")
         let minCapture = await capture("minimized")
         t0 = now()
         AX.setMinimized(w, false)
-        while AX.minimized(w) != false && ms(since: t0) < 3000 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        while AX.minimized(w) != false && ms(since: t0) < 3000 { pump(0.01) }
         let unminMs = ms(since: t0)
-        Thread.sleep(forTimeInterval: 0.6)
+        pump(0.6)
         step("minimized", ["error": minErr.rawValue, "minimizeMs": round2(minMs), "restoreMs": round2(unminMs),
                            "capture": minCapture, "frameAfter": rect(AX.frame(w))])
         return out
