@@ -7,7 +7,9 @@ changes its mockup in the same change.
 | Folder | Shows | Requirements |
 |---|---|---|
 | [`hud-mode/`](hud-mode/) | The HUD window idle; HUD mode after Cmd, Cmd, with four HUDs and with eleven; a HUD in view in its frame | R4.9, R10 |
+| [`dmg-window/`](dmg-window/) | The .dmg's window: HudKata's icon, "Drag" and Applications; the help file and the license (drawn by `poc/packaging/dmg_art.py`, which also draws what is built) | R1.5 |
 
 ```sh
 python3 docs/mockups/hud-mode/render.py docs/mockups/hud-mode
+python3 poc/packaging/dmg_art.py mockup docs/mockups/dmg-window/dmg-window.png
 ```

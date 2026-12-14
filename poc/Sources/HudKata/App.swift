@@ -1,4 +1,4 @@
-// HudPoC as an app (HudPoC.app, from the `dev` draft release): its menu bar item, and asking for the
+// HudKata as an app (HudKata.app, from the `dev` draft release): its menu bar item, and asking for the
 // two permissions it needs when it doesn't have them.
 import AppKit
 
@@ -11,7 +11,20 @@ final class StatusMenu: NSObject {
     init(quit: @escaping () -> Void) {
         onQuit = quit
         super.init()
-        item.button?.title = "HUD"
+        // HudKata's mark, as a template image the menu bar tints.
+        let mark = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            var at = CGAffineTransform(translationX: 9, y: 9.5)
+            guard let path = Shapes.mark(7.2).copy(using: &at) else { return false }
+            let b = NSBezierPath(cgPath: path)
+            b.lineWidth = 1.6
+            b.lineCapStyle = .round
+            b.lineJoinStyle = .round
+            NSColor.black.setStroke()
+            b.stroke()
+            return true
+        }
+        mark.isTemplate = true
+        item.button?.image = mark
         let menu = NSMenu()
         for line in ["Cmd, Cmd (or Ctrl, Ctrl, or Option, Option), or a click on", "the HUD window: HUD mode. Then H makes the focused window",
                      "a HUD (or gives it back), 1–9 slide one in or out, Esc closes."] {
@@ -20,7 +33,7 @@ final class StatusMenu: NSObject {
             menu.addItem(entry)
         }
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit HudPoC", action: #selector(quitChosen), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit HudKata", action: #selector(quitChosen), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
         item.menu = menu
@@ -31,8 +44,8 @@ final class StatusMenu: NSObject {
 
 @MainActor
 enum Permissions {
-    /// Asks macOS for whichever of the two is missing (each adds HudPoC to its list in System
-    /// Settings), and says what to do: turn HudPoC on in both, then open it again.
+    /// Asks macOS for whichever of the two is missing (each adds HudKata to its list in System
+    /// Settings), and says what to do: turn HudKata on in both, then open it again.
     static func ask(accessibility: Bool) {
         if !accessibility {
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
@@ -40,13 +53,13 @@ enum Permissions {
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "HudPoC needs two permissions"
+        alert.messageText = "HudKata needs two permissions"
         alert.informativeText = """
-            In System Settings › Privacy & Security, turn on HudPoC under Accessibility and under \
-            Screen & System Audio Recording, then open HudPoC again.
+            In System Settings › Privacy & Security, turn on HudKata under Accessibility and under \
+            Screen & System Audio Recording, then open HudKata again.
 
-            If HudPoC is listed and turned on but still asks, an older build's permissions are \
-            in the way: remove HudPoC from both lists (the − button), then open it again.
+            If HudKata is listed and turned on but still asks, an older build's permissions are \
+            in the way: remove HudKata from both lists (the − button), then open it again.
             """
         alert.addButton(withTitle: "Open Accessibility")
         alert.addButton(withTitle: "Open Screen Recording")

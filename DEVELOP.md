@@ -46,7 +46,7 @@ image grants its agent and `/bin/bash`), opens the test apps (TextEdit, Safari a
 presses the hotkeys with synthetic key events, and keeps what each spike measured, with recordings
 of each slide and every frame's change counted, as the run's artifacts. A runner is a virtual
 machine with one display at 60 Hz, so what needs real hardware waits for **the final look**: one
-session on the owner's Mac, with HudPoC.app from the `dev` draft release, or `HudPoC hud` built
+session on the owner's Mac, with HudKata.app from the `dev` draft release, or `HudKata hud` built
 from source (`poc/README.md`).
 
 | Spike | What it found | Architecture | Where |
@@ -66,7 +66,7 @@ from source (`poc/README.md`).
 | Spaces | Not run: Spaces and full screen can't be set up in CI | A2.6 | The final look |
 | Signing | Not run: a runner is new each time | A2.7 | The final look |
 
-**The final look,** on the owner's Mac with HudPoC.app: the slide at 120 Hz on ProMotion; a HUD on
+**The final look,** on the owner's Mac with HudKata.app: the slide at 120 Hz on ProMotion; a HUD on
 a second display, and on an edge two displays share; a HUD over a full-screen app, and with its
 window on another Space; real drags, and tiling; the prefix and HUD mode on a real keyboard, and
 the HUD window's click while secure input is on; the frame and its tab with a real mouse; the HUD window, and a parked

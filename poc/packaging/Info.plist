@@ -3,13 +3,15 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>HudPoC</string>
+    <string>HudKata</string>
     <key>CFBundleIdentifier</key>
-    <string>com.mojokata.hudkata.poc</string>
+    <string>com.mojokata.hudkata</string>
     <key>CFBundleName</key>
-    <string>HudPoC</string>
+    <string>HudKata</string>
     <key>CFBundleDisplayName</key>
-    <string>HudPoC</string>
+    <string>HudKata</string>
+    <key>CFBundleIconFile</key>
+    <string>HudKata</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
