@@ -258,6 +258,21 @@ enum Round11 {
         }
         out["quit"] = quitting
 
+        // Closed, HudKata holds nothing on screen past the tab (the owner's Mac: hover stopped beside
+        // it): the teardrops' panel off the screen, the HUD window the tab alone, and none of HudKata's
+        // windows at points 30, 100 and 300 points left of the tab.
+        await pause(1.0)
+        let spot = manager.window.spot
+        let mine = ((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []).compactMap { w -> CGRect? in
+            guard (w[kCGWindowOwnerPID as String] as? Int32) == ProcessInfo.processInfo.processIdentifier,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: b)
+        }
+        let probes = [30.0, 100, 300].map { CGPoint(x: spot.minX - $0, y: spot.midY) }
+        out["idle"] = ["modeOpen": manager.modeOpen, "dropsOnScreen": manager.window.dropsOnScreen,
+                       "spot": rect(spot), "panel": rect(manager.window.panelFrame),
+                       "windowsAtProbes": probes.map { p in mine.filter { $0.contains(p) }.map { rect($0) } }] as [String: Any]
+
         // H again on TextEdit's note: given back as it was.
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_1)
