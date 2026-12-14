@@ -1,0 +1,222 @@
+"""Mockups of HudKata's HUD window and HUD mode, for review in a GitHub issue.
+
+Draws at 2x and scales down for smooth edges. Writes PNGs beside this script.
+"""
+import math
+import sys
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent
+S = 4  # supersampling: smooth curves
+W, H = 1440, 900  # a 14-inch MacBook's display, in points
+MENU, DOCK_H = 30, 70
+FONT = "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf"
+
+
+def font(size, weight="Bold"):
+    f = ImageFont.truetype(FONT, size * S)
+    try:
+        f.set_variation_by_name(weight)
+    except Exception:
+        pass
+    return f
+
+
+def desktop():
+    img = Image.new("RGBA", (W * S, H * S))
+    d = ImageDraw.Draw(img)
+    for y in range(H * S):  # a dusk wallpaper
+        t = y / (H * S)
+        d.line([(0, y), (W * S, y)], fill=(int(28 + 40 * t), int(34 + 30 * t), int(64 + 40 * t), 255))
+    # menu bar
+    d.rectangle([0, 0, W * S, MENU * S], fill=(236, 236, 240, 235))
+    d.text((18 * S, 6 * S), "  Finder   File   Edit   View   Go   Window   Help", font=font(13, "Medium"), fill=(30, 30, 30))
+    d.text(((W - 150) * S, 6 * S), "Sat Dec 13  3:30 PM", font=font(13, "Medium"), fill=(30, 30, 30))
+    # a background window, an app's other window
+    window(d, 140, 120, 620, 420, "Notes — Ideas", (250, 250, 250))
+    # dock, centered, not reaching the corner
+    dw = 760
+    x0 = (W - dw) // 2
+    d.rounded_rectangle([x0 * S, (H - DOCK_H - 6) * S, (x0 + dw) * S, (H - 6) * S], radius=18 * S, fill=(220, 222, 230, 200))
+    colors = [(52, 120, 246), (255, 149, 0), (52, 199, 89), (175, 82, 222), (255, 59, 48), (90, 200, 250), (255, 204, 0),
+              (142, 142, 147), (88, 86, 214), (255, 45, 85), (48, 176, 199)]
+    for i, c in enumerate(colors):
+        cx = x0 + 22 + i * 66
+        d.rounded_rectangle([cx * S, (H - DOCK_H + 6) * S, (cx + 52) * S, (H - 18) * S], radius=12 * S, fill=c)
+    return img
+
+
+def window(d, x, y, w, h, title, body, frame=None):
+    d.rounded_rectangle([x * S, y * S, (x + w) * S, (y + h) * S], radius=11 * S, fill=body, outline=(200, 200, 205), width=S)
+    d.rounded_rectangle([x * S, y * S, (x + w) * S, (y + 30) * S], radius=11 * S, fill=(232, 232, 236))
+    d.rectangle([x * S, (y + 18) * S, (x + w) * S, (y + 30) * S], fill=(232, 232, 236))
+    for i, c in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
+        cx, cy = x + 16 + i * 20, y + 15
+        d.ellipse([(cx - 6) * S, (cy - 6) * S, (cx + 6) * S, (cy + 6) * S], fill=c)
+    d.text(((x + w / 2) * S, (y + 15) * S), title, font=font(13, "Medium"), fill=(60, 60, 60), anchor="mm")
+    for i in range(6):
+        d.rounded_rectangle([(x + 24) * S, (y + 56 + i * 26) * S, (x + w - 60 - (i % 3) * 70) * S, (y + 66 + i * 26) * S],
+                            radius=4 * S, fill=(214, 214, 220))
+
+
+# The HUD window: bottom-right corner of the right-most display, rising clear of the Dock.
+TAB_W, TAB_H = 64, 96
+
+
+def hud_window(img, active):
+    """HudKata's own mark on a tab flush with the display's corner; active, orange and 20% larger."""
+    k = 1.2 if active else 1.0
+    w, h = TAB_W * k, TAB_H * k
+    x0, y0 = W - w, H - h
+    layer = Image.new("RGBA", img.size)
+    d = ImageDraw.Draw(layer)
+    # shadow
+    sh = Image.new("RGBA", img.size)
+    ImageDraw.Draw(sh).rounded_rectangle([(x0 - 6) * S, (y0 - 4) * S, W * S, H * S], radius=18 * S, fill=(0, 0, 0, 120))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(10 * S)))
+    fill = (255, 140, 26, 255) if active else (26, 27, 33, 235)
+    edge = (255, 196, 120, 255) if active else (255, 255, 255, 46)
+    # rounded on its left only: a rect with all corners, then square off the right and bottom
+    d.rounded_rectangle([x0 * S, y0 * S, (W + 30) * S, (H + 30) * S], radius=16 * S, fill=fill, outline=edge, width=S)
+    img.alpha_composite(layer)
+    mark(img, x0 + w / 2, y0 + h / 2 - 4 * k, 21 * k, active)
+    return (x0 + w / 2, y0 + h / 2 - 4 * k)
+
+
+def mark(img, cx, cy, r, active):
+    """HudKata's mark: a visor, an arc over a window docked to its edge, and a chevron."""
+    d = ImageDraw.Draw(img)
+    ink = (255, 255, 255) if active else (255, 156, 40)
+    lw = max(2, int(r / 6))
+    d.arc([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], start=200, end=340, fill=ink, width=lw * S)
+    d.rounded_rectangle([(cx - r * 0.62) * S, (cy - r * 0.42) * S, (cx + r * 0.62) * S, (cy + r * 0.38) * S],
+                        radius=3 * S, outline=ink, width=lw * S)
+    d.line([((cx - r * 0.62) * S, (cy - r * 0.16) * S), ((cx + r * 0.62) * S, (cy - r * 0.16) * S)], fill=ink, width=lw * S)
+    d.line([((cx - r * 0.3) * S, (cy + r * 0.78) * S), (cx * S, (cy + r * 0.55) * S), ((cx + r * 0.3) * S, (cy + r * 0.78) * S)],
+           fill=ink, width=lw * S, joint="curve")
+
+
+PALETTE = [(48, 125, 246), (52, 199, 89), (175, 82, 222), (255, 59, 48), (0, 186, 199), (255, 204, 0),
+           (88, 86, 214), (255, 45, 85), (162, 132, 94), (100, 210, 255), (191, 90, 242), (48, 209, 88)]
+APPS = ["T", "S", "N", "M", "C", "X", "F", "P", "K", "V", "R", "Z"]
+
+
+def drops(img, center, n):
+    """The HUDs as teardrops, tips at the HUD window, fanned over the quarter it opens onto, in ranks."""
+    cx, cy = center
+    d = ImageDraw.Draw(img)
+    radius, rank_gap, size = 170, 92, 28
+    lo, hi = 94, 176  # from up (90 degrees) to left (180), inset from both ends
+    placed, rank = 0, 0
+    while placed < n:
+        r = radius + rank * rank_gap
+        room = max(1, int(math.radians(hi - lo) * r / (size * 2.7)))  # how many fit on this arc
+        here = min(room, n - placed)
+        for j in range(here):
+            a = math.radians(lo + (hi - lo) * (j + 0.5) / here)
+            px, py = cx + r * math.cos(a), cy - r * math.sin(a)
+            teardrop(img, (px, py), (cx, cy), size, PALETTE[placed % len(PALETTE)], placed + 1, APPS[placed % len(APPS)])
+            placed += 1
+        rank += 1
+
+
+def drop_outline(px, py, phi, size, reach):
+    """A teardrop's outline: a circle of `size` round (px, py), drawn out to a point `reach` away toward
+    `phi`, the sides tangent to the circle, so the curve runs smooth into the point."""
+    tip = (px + math.cos(phi) * reach, py + math.sin(phi) * reach)
+    alpha = math.acos(size / reach)  # where the tangents from the tip touch the circle
+    pts = [tip]
+    steps = 240
+    for i in range(steps + 1):
+        t = phi + alpha + (2 * math.pi - 2 * alpha) * i / steps
+        pts.append((px + math.cos(t) * size, py + math.sin(t) * size))
+    return [(x * S, y * S) for x, y in pts]
+
+
+def muted(c):
+    """The color, darkened toward the night background."""
+    return tuple(int(v * 0.38 + b * 0.62) for v, b in zip(c, (22, 24, 40))) + (240,)
+
+
+def teardrop(img, at, toward, size, color, number, app):
+    px, py = at
+    tx, ty = toward
+    phi = math.atan2(ty - py, tx - px)  # direction to the HUD window
+    reach, border = size * 1.8, 4
+    layer = Image.new("RGBA", img.size)
+    ImageDraw.Draw(layer).polygon(drop_outline(px, py, phi, size, reach), fill=(0, 0, 0, 120))
+    img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(6 * S)), (0, 3 * S))
+    d = ImageDraw.Draw(img)
+    # a thick bright border: the bright drop, and the muted one inside it
+    d.polygon(drop_outline(px, py, phi, size, reach), fill=color + (255,))
+    inner = size - border
+    d.polygon(drop_outline(px, py, phi, inner, reach - border * reach / size * 1.15), fill=muted(color))
+    # the number in the bright color, and the app's icon (small) below it
+    d.text((px * S, (py - 8) * S), str(number), font=font(18, "Bold"), fill=color, anchor="mm")
+    ix, iy, isz = px - 9, py + 3, 18
+    d.rounded_rectangle([ix * S, iy * S, (ix + isz) * S, (iy + isz) * S], radius=5 * S, fill=(255, 255, 255, 240))
+    d.text(((ix + isz / 2) * S, (iy + isz / 2) * S), app, font=font(11, "Bold"), fill=color, anchor="mm")
+
+
+def caption(img, text, low=False):
+    d = ImageDraw.Draw(img)
+    top = (H - DOCK_H - 60) if low else (MENU + 16)
+    d.rounded_rectangle([20 * S, top * S, (20 + 12 + len(text) * 8.2) * S, (top + 30) * S], radius=8 * S,
+                        fill=(0, 0, 0, 150))
+    d.text((32 * S, (top + 15) * S), text, font=font(14, "Medium"), fill=(255, 255, 255), anchor="lm")
+
+
+def save(img, name):
+    img.resize((W, H), Image.LANCZOS).convert("RGB").save(OUT / name)
+    crop = img.crop(((W - 560) * S, (H - 470) * S, W * S, H * S)).resize((560 * 2, 470 * 2), Image.LANCZOS)
+    crop.convert("RGB").save(OUT / name.replace(".png", "-corner.png"))
+
+
+def framed_hud():
+    """A HUD slid in, docked to the top, in HudKata's frame: its edges and corners resize the window."""
+    img = desktop()
+    hud_window(img, False)
+    x, y, w, h = 410, MENU, 620, 400
+    d = ImageDraw.Draw(img)
+    window(d, x, y, w, h, "Terminal — HUD 1", (24, 24, 28))
+    d.text(((x + 20) * S, (y + 50) * S), "$ make check", font=font(13, "Medium"), fill=(120, 230, 120))
+    orange, pad, lw = (255, 140, 26), 3, 3
+    # the frame on the three sides away from the display's edge: one rounded outline, cut at that edge
+    layer = Image.new("RGBA", img.size)
+    ImageDraw.Draw(layer).rounded_rectangle([(x - pad) * S, (y - 40) * S, (x + w + pad) * S, (y + h + pad) * S],
+                                            radius=14 * S, outline=orange, width=lw * S)
+    img.alpha_composite(layer.crop((0, y * S, W * S, H * S)), (0, y * S))
+    d = ImageDraw.Draw(img)
+    # the resize tab: half height, hanging from the bottom right, with the HUD's number
+    tw, th = 46, 20
+    tx0, ty0 = x + w + pad - tw, y + h + pad - lw / 2
+    d.rounded_rectangle([tx0 * S, ty0 * S, (tx0 + tw) * S, (ty0 + th) * S], radius=8 * S, fill=orange)
+    d.rectangle([tx0 * S, ty0 * S, (tx0 + tw) * S, (ty0 + 8) * S], fill=orange)
+    d.text(((tx0 + tw / 2 - 5) * S, (ty0 + th / 2 + 1) * S), "1", font=font(13, "Bold"), fill=(255, 255, 255), anchor="mm")
+    for i in range(3):  # grip lines: it resizes
+        gx = tx0 + tw - 14 + i * 3.5
+        d.line([(gx * S, (ty0 + th - 6) * S), ((gx + 4) * S, (ty0 + 5) * S)], fill=(255, 225, 190), width=S)
+    caption(img, "4. A HUD slid in: framed on its three free sides; the tab at the bottom right, its number, resizes it", low=True)
+    return img
+
+
+img = desktop()
+hud_window(img, False)
+caption(img, "1. Idle: the HUD window, HudKata's mark, in the right-most display's corner")
+save(img, "1-idle.png")
+
+img = desktop()
+c = hud_window(img, True)
+drops(img, c, 4)
+caption(img, "2. Cmd, Cmd: orange, 20% larger; four HUDs pop out as teardrops (number and app)")
+save(img, "2-active-4.png")
+
+img = desktop()
+c = hud_window(img, True)
+drops(img, c, 11)
+caption(img, "3. Eleven HUDs: a second rank farther out")
+save(img, "3-active-11.png")
+
+save(framed_hud(), "4-framed.png")
+print("wrote", sorted(p.name for p in OUT.glob("*.png")))

@@ -6,7 +6,7 @@ import AppKit
 
 let args = CommandLine.arguments
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
-let round = args.count > 2 ? args[2] : "7"
+let round = args.count > 2 ? args[2] : "11"
 /// The HUD for a person: `HudPoC hud` in a terminal, or HudPoC.app opened (no arguments in a bundle).
 let bundled = Bundle.main.bundlePath.hasSuffix(".app")
 let interactive = (args.count > 1 && args[1] == "hud") || (bundled && args.count == 1)
@@ -54,26 +54,18 @@ func runMain() async {
             }
             exit(1)
         }
-        let hud = Hud(display: Display.main)
-        guard let hotKey = HotKey() else { exit(1) }
-        activeHud = hud
-        HotKey.pressed = { Task { @MainActor in await activeHud?.toggle() } }
-        // The double-tap chord too: Cmd, then Cmd+1.
-        if let chord = DoubleTap() {
-            keep.append(chord)
-            DoubleTap.fired = { digit in if digit == 1 { Task { @MainActor in await activeHud?.toggle() } } }
-        }
+        let manager = HudManager(display: Display.main)
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         quit.setEventHandler {
-            MainActor.assumeIsolated { hud.restore() }
-            log("brought the window back; bye")
+            MainActor.assumeIsolated { manager.restoreAll() }
+            log("brought the windows back; bye")
             exit(0)
         }
         quit.resume()
-        log("Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1: the first press docks the focused window to the top edge; each press after slides it out or in. Ctrl+C quits, bringing it back.")
-        keep += [hotKey, quit, StatusMenu(quit: {
-            hud.restore()
+        log("The prefix (Cmd, Cmd; or Ctrl, Ctrl; or Option, Option), or a click on the HUD window, opens HUD mode: H makes the focused window a HUD (or gives it back), 1-9 slide one in or out, Esc closes. Ctrl+C quits, bringing the windows back.")
+        keep += [manager, quit, StatusMenu(quit: {
+            manager.restoreAll()
             exit(0)
         })]
         return
@@ -95,6 +87,13 @@ func runMain() async {
         ("Safari", "com.apple.Safari", "https://example.com"),
     ]
     var perApp: [String: Any] = [:]
+    if round == "11" {
+        report["hudMode"] = await Round11.run(display: display, results: results)
+        save()
+        Apps.endLaunched()
+        log("done")
+        exit(0)
+    }
     if round == "7" {
         guard let hotKey = HotKey() else {
             report["error"] = "no hotkey"
@@ -122,18 +121,7 @@ func runMain() async {
             hud.bind(window: target, pid: first.app.processIdentifier)
             pump(0.5)
             let toggles = await Round6.toggles(hud, name: "TextEdit", toggles: 10, keep: 2, display: display, results: results)
-            // The tab: out by the hotkey, then a click on the tab brings it back.
-            HotKey.press()
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            var tab: [String: Any] = ["parkedAt": rect(hud.parkedAt), "tab": rect(hud.tabRect), "shownAfterHotkey": hud.shown]
-            if let r = hud.tabRect {
-                // On its icon, above the Dock.
-                await Mouse.click(at: CGPoint(x: r.midX, y: r.minY + 24))
-            }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            tab["shownAfterClick"] = hud.shown
-            log("tab: \(tab)")
-            perApp["TextEdit"] = ["toggles": toggles, "tab": tab, "events": hud.events] as [String: Any]
+            perApp["TextEdit"] = ["toggles": toggles, "events": hud.events] as [String: Any]
             hud.restore()
         } else {
             perApp["TextEdit"] = ["error": "no windows"]

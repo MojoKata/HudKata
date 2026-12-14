@@ -1,0 +1,675 @@
+// HUD mode (the owner's design, Dec 13; mockups approved in #12): the HUD window, always in the corner
+// of the right-most display with HudKata's mark; the prefix (Cmd, Cmd; or Ctrl, Ctrl or Option, Option),
+// or a click on it, brightens it to orange and pops it up 20%,
+// the HUDs pop out of it as teardrops (number and app icon), and it takes the keyboard: 1–9 slide that
+// HUD in or out, H makes the window that had the focus a HUD (or gives it back), Esc, a click
+// elsewhere or a pause closes it. Every key of HudKata's follows the prefix, as tmux's do. A HUD in
+// view has a frame on its three free sides, and a tab at its bottom right, with its number, that alone
+// resizes it.
+import AppKit
+import Carbon
+import QuartzCore
+
+// MARK: Shapes
+
+enum Shapes {
+    /// HudKata's mark, about `r` round, centered on (0, 0), y up: a visor's arc over a window docked to
+    /// its edge, and a chevron.
+    static func mark(_ r: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.addArc(center: CGPoint(x: 0, y: -r * 0.1), radius: r, startAngle: .pi * 20 / 180, endAngle: .pi * 160 / 180, clockwise: false)
+        let body = CGRect(x: -r * 0.62, y: -r * 0.38, width: r * 1.24, height: r * 0.8)
+        p.addPath(CGPath(roundedRect: body, cornerWidth: r * 0.12, cornerHeight: r * 0.12, transform: nil))
+        p.move(to: CGPoint(x: -r * 0.62, y: r * 0.16))
+        p.addLine(to: CGPoint(x: r * 0.62, y: r * 0.16))
+        p.move(to: CGPoint(x: -r * 0.3, y: -r * 0.78))
+        p.addLine(to: CGPoint(x: 0, y: -r * 0.55))
+        p.addLine(to: CGPoint(x: r * 0.3, y: -r * 0.78))
+        return p
+    }
+
+    /// A teardrop: a circle of `size` round (0, 0), drawn out to a point `reach` away toward `phi`
+    /// (y up), its sides tangent to the circle, so the curve runs smooth into the point.
+    static func drop(size: CGFloat, reach: CGFloat, phi: CGFloat) -> CGPath {
+        let alpha = acos(size / reach)
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: cos(phi) * reach, y: sin(phi) * reach))
+        p.addArc(center: .zero, radius: size, startAngle: phi + alpha, endAngle: phi - alpha + 2 * .pi, clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+
+    /// A rectangle rounded on its left corners only (its right and bottom are a display's edges).
+    static func tab(_ r: CGRect, radius: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.minX + radius, y: r.minY))
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX, y: r.minY + radius), radius: radius)
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - radius))
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX + radius, y: r.maxY), radius: radius)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+enum Palette {
+    static let colors: [NSColor] = [
+        NSColor(srgbRed: 0.19, green: 0.49, blue: 0.96, alpha: 1), NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1),
+        NSColor(srgbRed: 0.69, green: 0.32, blue: 0.87, alpha: 1), NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1),
+        NSColor(srgbRed: 0.0, green: 0.73, blue: 0.78, alpha: 1), NSColor(srgbRed: 1.0, green: 0.8, blue: 0.0, alpha: 1),
+        NSColor(srgbRed: 0.35, green: 0.34, blue: 0.84, alpha: 1), NSColor(srgbRed: 1.0, green: 0.18, blue: 0.33, alpha: 1),
+        NSColor(srgbRed: 0.64, green: 0.52, blue: 0.37, alpha: 1),
+    ]
+    static let orange = NSColor(srgbRed: 1.0, green: 0.55, blue: 0.10, alpha: 1)
+    static let idle = NSColor(srgbRed: 0.10, green: 0.106, blue: 0.13, alpha: 0.94)
+    /// The color, darkened toward the night: a teardrop's fill.
+    static func muted(_ c: NSColor) -> NSColor {
+        let n = c.usingColorSpace(.sRGB) ?? c
+        let dark = (r: 0.086, g: 0.094, b: 0.157)
+        return NSColor(srgbRed: n.redComponent * 0.38 + dark.r * 0.62, green: n.greenComponent * 0.38 + dark.g * 0.62,
+                       blue: n.blueComponent * 0.38 + dark.b * 0.62, alpha: 0.94)
+    }
+}
+
+// MARK: The HUD window
+
+/// A panel that takes the keyboard without making HudKata the active app.
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// The HUD window's content: every click in it is its, the first one too, and while it is the key
+/// window, the keys.
+final class HudView: NSView {
+    var onClick: (() -> Void)?
+    var onKey: ((NSEvent) -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { onClick?() }
+    override func keyDown(with event: NSEvent) { onKey?(event) }
+}
+
+@MainActor
+final class HudWindow: NSObject, NSWindowDelegate {
+    private let panel: KeyPanel
+    private let view = HudView()
+    private let body = CAShapeLayer()
+    private let markLayer = CAShapeLayer()
+    private let drops: NSPanel
+    private var dropLayers: [CALayer] = []
+    /// The tab, idle, in the panel (points, y up from the panel's bottom), and its center on the
+    /// display (Accessibility's coordinates).
+    private var tabRect = CGRect.zero
+    private(set) var center = CGPoint.zero
+    private(set) var screenRect = CGRect.zero
+    private(set) var active = false
+    var onClick: (() -> Void)?
+    var onKey: ((NSEvent) -> Void)?
+    var onResign: (() -> Void)?
+
+    override init() {
+        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 140), styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        drops = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 600), styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        super.init()
+        for p in [panel, drops] as [NSPanel] {
+            // The overlay's level: above other windows (parked ones too), below the Dock and the menu bar.
+            p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        }
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.delegate = self
+        drops.ignoresMouseEvents = true
+        view.wantsLayer = true
+        view.onClick = { [weak self] in self?.onClick?() }
+        view.onKey = { [weak self] e in self?.onKey?(e) }
+        panel.contentView = view
+        let dropsView = NSView()
+        dropsView.wantsLayer = true
+        drops.contentView = dropsView
+        body.shadowColor = NSColor.black.cgColor
+        body.shadowOpacity = 0.45
+        body.shadowRadius = 10
+        body.shadowOffset = CGSize(width: -2, height: 0)
+        markLayer.fillColor = nil
+        markLayer.lineWidth = 3
+        markLayer.lineCap = .round
+        markLayer.lineJoin = .round
+        view.layer?.addSublayer(body)
+        view.layer?.addSublayer(markLayer)
+    }
+
+    /// Places the HUD window at the bottom-right corner of the right-most display: over what macOS
+    /// keeps on screen of a window parked there (40 by 87 points) and its shadow, and up far enough
+    /// to clear the Dock where it lies over the corner.
+    func place() {
+        let corner = Hud.parkingCorner()
+        let dockTop = Hud.dockTop(atCorner: corner)
+        let w: CGFloat = 64
+        let top = min(corner.y - 87 - 18, dockTop - 76)
+        screenRect = CGRect(x: corner.x - w, y: top, width: w, height: corner.y - top)
+        // The panel is 20% larger, for the pop; the tab sits in its bottom-right corner.
+        let pw = w * 1.25, ph = screenRect.height * 1.25
+        panel.setFrame(NSRect(x: corner.x - pw, y: Hud.mainHeight - corner.y, width: pw, height: ph), display: false)
+        view.frame = NSRect(x: 0, y: 0, width: pw, height: ph)
+        tabRect = CGRect(x: pw - w, y: 0, width: w, height: screenRect.height)
+        // The mark: centered on the tab above the Dock.
+        let markCenter = CGPoint(x: tabRect.midX, y: (corner.y - dockTop) + (dockTop - top) / 2)
+        center = CGPoint(x: corner.x - w / 2, y: corner.y - markCenter.y)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Grow from the display's corner: the body's anchor is the tab's bottom right.
+        body.frame = view.bounds
+        body.anchorPoint = CGPoint(x: 1, y: 0)
+        body.position = CGPoint(x: view.bounds.maxX, y: 0)
+        body.bounds = view.bounds
+        body.path = Shapes.tab(tabRect, radius: 14)
+        markLayer.frame = view.bounds
+        markLayer.anchorPoint = CGPoint(x: 1, y: 0)
+        markLayer.position = CGPoint(x: view.bounds.maxX, y: 0)
+        markLayer.bounds = view.bounds
+        let t = CGAffineTransform(translationX: markCenter.x, y: markCenter.y)
+        var tt = t
+        markLayer.path = Shapes.mark(18).copy(using: &tt)
+        CATransaction.commit()
+        look(active: false, animated: false)
+        // The drops' panel: the quarter of the display the HUD window opens onto.
+        let side: CGFloat = 620
+        drops.setFrame(NSRect(x: corner.x - side, y: Hud.mainHeight - corner.y, width: side, height: side), display: false)
+        drops.contentView?.frame = NSRect(x: 0, y: 0, width: side, height: side)
+        panel.orderFrontRegardless()
+    }
+
+    private func look(active: Bool, animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.22)
+        body.fillColor = (active ? Palette.orange : Palette.idle).cgColor
+        body.strokeColor = (active ? NSColor(srgbRed: 1, green: 0.77, blue: 0.47, alpha: 1) : NSColor(white: 1, alpha: 0.18)).cgColor
+        body.lineWidth = 1
+        markLayer.strokeColor = (active ? NSColor.white : Palette.orange).cgColor
+        CATransaction.commit()
+        let scale: CGFloat = active ? 1.2 : 1.0
+        for layer in [body, markLayer] {
+            let pop = CASpringAnimation(keyPath: "transform.scale")
+            pop.fromValue = layer.presentation()?.value(forKeyPath: "transform.scale") ?? (active ? 1.0 : 1.2)
+            pop.toValue = scale
+            pop.damping = 12
+            pop.stiffness = 220
+            pop.duration = animated ? pop.settlingDuration : 0
+            layer.setValue(scale, forKeyPath: "transform.scale")
+            if animated { layer.add(pop, forKey: "pop") }
+        }
+    }
+
+    /// Cmd, Cmd: orange, 20% larger, the HUDs out as teardrops, and the keyboard.
+    func activate(huds: [Hud]) {
+        active = true
+        look(active: true, animated: true)
+        showDrops(huds)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(view)
+    }
+
+    func deactivate() {
+        guard active else { return }
+        active = false
+        look(active: false, animated: true)
+        hideDrops()
+        if panel.isKeyWindow { panel.resignKey() }
+        panel.orderFrontRegardless()
+    }
+
+    var isKey: Bool { panel.isKeyWindow }
+
+    nonisolated func windowDidResignKey(_ notification: Notification) {
+        MainActor.assumeIsolated { onResign?() }
+    }
+
+    // MARK: Teardrops
+
+    private func showDrops(_ huds: [Hud]) {
+        hideDrops(animated: false)
+        guard let root = drops.contentView?.layer else { return }
+        let side = drops.frame.width
+        // The HUD window's center in the drops' panel (y up from its bottom, at the display's corner).
+        let corner = Hud.parkingCorner()
+        let hub = CGPoint(x: side - (corner.x - center.x), y: corner.y - center.y)
+        let size: CGFloat = 28, radius: CGFloat = 116, gap: CGFloat = 92
+        let lo: CGFloat = 94, hi: CGFloat = 176
+        var placed = 0, rank = 0
+        while placed < huds.count {
+            let r = radius + CGFloat(rank) * gap
+            let room = max(1, Int((hi - lo) * .pi / 180 * r / (size * 2.7)))
+            let here = min(room, huds.count - placed)
+            for j in 0..<here {
+                let a = (lo + (hi - lo) * (CGFloat(j) + 0.5) / CGFloat(here)) * .pi / 180
+                let at = CGPoint(x: hub.x + r * cos(a), y: hub.y + r * sin(a))
+                let layer = drop(for: huds[placed], size: size, toward: hub, at: at)
+                root.addSublayer(layer)
+                dropLayers.append(layer)
+                // Out of the HUD window: from its center, small, to its place.
+                let spring = CASpringAnimation(keyPath: "position")
+                spring.fromValue = NSValue(point: hub)
+                spring.toValue = NSValue(point: at)
+                spring.damping = 13
+                spring.stiffness = 240
+                spring.duration = spring.settlingDuration
+                spring.beginTime = CACurrentMediaTime() + Double(placed) * 0.025
+                spring.fillMode = .backwards
+                layer.add(spring, forKey: "out")
+                let grow = CABasicAnimation(keyPath: "transform.scale")
+                grow.fromValue = 0.2
+                grow.toValue = 1
+                grow.duration = 0.22
+                grow.beginTime = spring.beginTime
+                grow.fillMode = .backwards
+                layer.add(grow, forKey: "grow")
+                placed += 1
+            }
+            rank += 1
+        }
+        drops.orderFrontRegardless()
+        panel.orderFrontRegardless()
+    }
+
+    private func drop(for hud: Hud, size: CGFloat, toward hub: CGPoint, at: CGPoint) -> CALayer {
+        let container = CALayer()
+        container.bounds = CGRect(x: -size * 2, y: -size * 2, width: size * 4, height: size * 4)
+        container.position = at
+        let phi = atan2(hub.y - at.y, hub.x - at.x)
+        let shape = CAShapeLayer()
+        shape.path = Shapes.drop(size: size, reach: size * 1.8, phi: phi)
+        shape.fillColor = Palette.muted(hud.color).cgColor
+        shape.strokeColor = hud.color.cgColor
+        shape.lineWidth = 4
+        shape.lineJoin = .round
+        shape.shadowColor = NSColor.black.cgColor
+        shape.shadowOpacity = 0.4
+        shape.shadowRadius = 6
+        shape.shadowOffset = CGSize(width: 0, height: -3)
+        container.addSublayer(shape)
+        let number = CATextLayer()
+        number.string = "\(hud.number)"
+        number.font = NSFont.boldSystemFont(ofSize: 18)
+        number.fontSize = 18
+        number.foregroundColor = hud.color.cgColor
+        number.alignmentMode = .center
+        number.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        number.frame = CGRect(x: -16, y: 0, width: 32, height: 22)
+        container.addSublayer(number)
+        let icon = CALayer()
+        icon.contents = NSRunningApplication(processIdentifier: hud.pid)?.icon
+        icon.contentsGravity = .resizeAspect
+        icon.frame = CGRect(x: -10, y: -20, width: 20, height: 20)
+        container.addSublayer(icon)
+        return container
+    }
+
+    private func hideDrops(animated: Bool = true) {
+        let corner = Hud.parkingCorner()
+        let side = drops.frame.width
+        let hub = CGPoint(x: side - (corner.x - center.x), y: corner.y - center.y)
+        let leaving = dropLayers
+        dropLayers = []
+        guard animated, !leaving.isEmpty else {
+            leaving.forEach { $0.removeFromSuperlayer() }
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeIn))
+        CATransaction.setCompletionBlock { leaving.forEach { $0.removeFromSuperlayer() } }
+        for layer in leaving {
+            layer.position = hub
+            layer.opacity = 0
+            layer.setValue(0.2, forKeyPath: "transform.scale")
+        }
+        CATransaction.commit()
+    }
+
+    /// Where the drops are on the display, for the round's log.
+    var dropCount: Int { dropLayers.count }
+}
+
+// MARK: The frame around a HUD in view
+
+/// A panel that takes the clicks over a strip of a HUD's window's edge: macOS's resize zones are there,
+/// so the window can't be resized by its own edges.
+final class StripView: NSView {
+    var onDrag: ((CGSize) -> Void)?
+    private var last: NSPoint?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseDown(with event: NSEvent) { last = NSEvent.mouseLocation }
+    override func mouseDragged(with event: NSEvent) {
+        guard let onDrag, let l = last else { return }
+        let p = NSEvent.mouseLocation
+        onDrag(CGSize(width: p.x - l.x, height: l.y - p.y))  // y down, as Accessibility's
+        last = p
+    }
+    override func mouseUp(with event: NSEvent) { last = nil }
+    override func resetCursorRects() {
+        if onDrag != nil { addCursorRect(bounds, cursor: .crosshair) } else { addCursorRect(bounds, cursor: .arrow) }
+    }
+}
+
+@MainActor
+final class Decoration {
+    /// Left, right, bottom strips, and the tab.
+    private var panels: [NSPanel] = []
+    private var lines: [CAShapeLayer] = []
+    private let tabNumber = CATextLayer()
+    var resize: ((CGSize) -> Void)?
+    private(set) var tabScreenRect = CGRect.zero
+
+    init() {
+        for i in 0..<4 {
+            let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+            p.isOpaque = false
+            // Not quite clear: macOS passes a click on a window's fully clear pixels through to the
+            // window under it, and a clear strip let the HUD's window be resized by its own edge.
+            p.backgroundColor = NSColor(white: 0, alpha: 0.01)
+            p.hasShadow = false
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            let v = StripView()
+            v.wantsLayer = true
+            if i == 3 { v.onDrag = { [weak self] by in self?.resize?(by) } }
+            p.contentView = v
+            let line = CAShapeLayer()
+            line.fillColor = nil
+            line.lineWidth = 3
+            v.layer?.addSublayer(line)
+            panels.append(p)
+            lines.append(line)
+        }
+        tabNumber.fontSize = 13
+        tabNumber.font = NSFont.boldSystemFont(ofSize: 13)
+        tabNumber.foregroundColor = NSColor.white.cgColor
+        tabNumber.alignmentMode = .center
+        tabNumber.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        panels[3].contentView?.layer?.addSublayer(tabNumber)
+    }
+
+    /// Frames the window at `f` (Accessibility's coordinates), docked to `edge` (the top: no line
+    /// there), in `color`, with the tab at its bottom right showing `number`.
+    func show(around f: CGRect, edge _: Edge, number: Int, color: NSColor, mainHeight: CGFloat) {
+        let strip: CGFloat = 10, pad: CGFloat = 3, radius: CGFloat = 14
+        func ns(_ r: CGRect) -> NSRect { NSRect(x: r.minX, y: mainHeight - r.maxY, width: r.width, height: r.height) }
+        // Over the edges, where the resize zones are: half inside, half outside.
+        let left = CGRect(x: f.minX - strip / 2 - pad, y: f.minY, width: strip, height: f.height + pad)
+        let right = CGRect(x: f.maxX - strip / 2 + pad, y: f.minY, width: strip, height: f.height + pad)
+        let bottom = CGRect(x: f.minX - strip / 2 - pad, y: f.maxY - strip / 2 + pad, width: f.width + strip + pad * 2, height: strip)
+        let tabW: CGFloat = 46, tabH: CGFloat = 20
+        let tab = CGRect(x: f.maxX + pad - tabW + strip / 2, y: f.maxY + pad, width: tabW, height: tabH)
+        tabScreenRect = tab
+        let rects = [left, right, bottom, tab]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, r) in rects.enumerated() {
+            panels[i].setFrame(ns(r), display: false)
+            panels[i].contentView?.frame = NSRect(origin: .zero, size: r.size)
+            lines[i].frame = CGRect(origin: .zero, size: r.size)
+            lines[i].strokeColor = color.cgColor
+            lines[i].fillColor = nil
+        }
+        // The three sides, one line through the strips' middles (y up in each strip).
+        let l = CGMutablePath()
+        l.move(to: CGPoint(x: strip / 2, y: left.height))
+        l.addLine(to: CGPoint(x: strip / 2, y: radius))
+        lines[0].path = l
+        let r = CGMutablePath()
+        r.move(to: CGPoint(x: strip / 2, y: right.height))
+        r.addLine(to: CGPoint(x: strip / 2, y: radius))
+        lines[1].path = r
+        let b = CGMutablePath()
+        b.move(to: CGPoint(x: strip / 2, y: strip / 2 + radius))
+        b.addArc(tangent1End: CGPoint(x: strip / 2, y: strip / 2), tangent2End: CGPoint(x: strip / 2 + radius, y: strip / 2), radius: radius)
+        b.addLine(to: CGPoint(x: bottom.width - strip / 2 - radius, y: strip / 2))
+        b.addArc(tangent1End: CGPoint(x: bottom.width - strip / 2, y: strip / 2),
+                 tangent2End: CGPoint(x: bottom.width - strip / 2, y: strip / 2 + radius), radius: radius)
+        lines[2].path = b
+        // The tab: half height, hanging from the bottom right, rounded below, with the number.
+        let t = CGMutablePath()
+        t.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: tabW, height: tabH), cornerWidth: 8, cornerHeight: 8, transform: nil))
+        t.addRect(CGRect(x: 0, y: tabH - 8, width: tabW, height: 8))
+        lines[3].path = t
+        lines[3].fillColor = color.cgColor
+        lines[3].strokeColor = nil
+        tabNumber.string = "\(number)"
+        tabNumber.frame = CGRect(x: 0, y: 1, width: tabW, height: tabH - 4)
+        CATransaction.commit()
+        for p in panels {
+            p.invalidateCursorRects(for: p.contentView!)
+            p.orderFrontRegardless()
+        }
+    }
+
+    func hide() { panels.forEach { $0.orderOut(nil) } }
+
+    var visible: Bool { panels.first?.isVisible ?? false }
+}
+
+// MARK: The prefix
+
+/// The prefix: two taps of one modifier (Cmd, Ctrl or Option, either side), each pressed and let go
+/// alone within 250 ms, the second begun within half a second of the first. Seen through global and
+/// local event monitors, which need Accessibility and drop nothing (A2.1). Settings picks one modifier
+/// and a side; with no Settings, the proof of concept takes any of the three, either side.
+@MainActor
+final class PrefixTaps {
+    var fired: ((String) -> Void)?
+    private var monitors: [Any] = []
+    private var downAt: UInt64 = 0
+    private var down: String?
+    private var keyBetween = false
+    private var lastTap: (modifier: String, end: UInt64)?
+    private static let modifiers: [(String, NSEvent.ModifierFlags)] = [("Cmd", .command), ("Ctrl", .control), ("Option", .option)]
+
+    init() {
+        let flags: (NSEvent) -> Void = { [weak self] e in MainActor.assumeIsolated { self?.flagsChanged(e) } }
+        let key: (NSEvent) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.key() } }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: flags) { monitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: key) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { e in flags(e); return e }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in key(e); return e }) { monitors.append(m) }
+    }
+
+    private func key() {
+        keyBetween = true
+        lastTap = nil
+    }
+
+    /// Every modifier change seen, for the round's log.
+    static var seen: [String] = []
+
+    private func flagsChanged(_ e: NSEvent) {
+        let f = e.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+        if PrefixTaps.seen.count < 200 {
+            PrefixTaps.seen.append("key \(e.keyCode) flags \(String(e.modifierFlags.rawValue, radix: 16)) -> \(String(f.rawValue, radix: 16))")
+        }
+        if let alone = PrefixTaps.modifiers.first(where: { f == $0.1 }) {
+            downAt = now()
+            down = alone.0
+            keyBetween = false
+        } else if f.isEmpty, let which = down {
+            let t = now()
+            let tap = !keyBetween && Double(t - downAt) / 1e9 < 0.25
+            down = nil
+            guard tap else { lastTap = nil; return }
+            if let last = lastTap, last.modifier == which, Double(t - last.end) / 1e9 < 0.5 {
+                lastTap = nil
+                fired?(which)
+            } else {
+                lastTap = (which, t)
+            }
+        } else {
+            down = nil
+            lastTap = nil
+        }
+    }
+
+    /// A modifier pressed and let go, as a person would, for the round: Cmd, Ctrl or Option.
+    static func tap(_ modifier: String = "Cmd") {
+        let code: Int
+        let flag: CGEventFlags
+        switch modifier {
+        case "Ctrl": (code, flag) = (kVK_Control, .maskControl)
+        case "Option": (code, flag) = (kVK_Option, .maskAlternate)
+        default: (code, flag) = (kVK_Command, .maskCommand)
+        }
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
+            e?.type = .flagsChanged
+            e?.flags = down ? flag : []
+            e?.post(tap: .cghidEventTap)
+            usleep(40_000)
+        }
+    }
+
+    /// A key pressed and let go with no modifiers, as a person would, for the round.
+    static func key(_ code: Int) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
+            e?.flags = []
+            e?.post(tap: .cghidEventTap)
+            usleep(30_000)
+        }
+    }
+}
+
+// MARK: The HUDs, and HUD mode
+
+@MainActor
+final class HudManager {
+    let display: Display
+    private(set) var huds: [Hud] = []
+    let window = HudWindow()
+    private let taps = PrefixTaps()
+    /// The window that had the focus when HUD mode opened, and its app.
+    private var remembered: (pid: pid_t, window: AXUIElement)?
+    private var closeTimer: Timer?
+    /// What happened, for the round's log.
+    var events: [String] = []
+
+    init(display: Display) {
+        self.display = display
+        window.place()
+        window.onClick = { [weak self] in self?.window.active == true ? self?.close(giveFocusBack: true) : self?.open() }
+        window.onKey = { [weak self] e in self?.key(e) }
+        window.onResign = { [weak self] in
+            guard let self, self.window.active else { return }
+            self.note("HUD window lost the keyboard")
+            self.close(giveFocusBack: false)
+        }
+        taps.fired = { [weak self] which in
+            self?.note("prefix: \(which), \(which)")
+            if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
+        }
+    }
+
+    private func note(_ s: String) {
+        events.append(s)
+        log("hud mode: \(s)")
+    }
+
+    private func rememberFocused() {
+        let system = AXUIElementCreateSystemWide()
+        guard let app = AX.attribute(system, kAXFocusedApplicationAttribute).map({ $0 as! AXUIElement }),
+              let w = AX.attribute(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else {
+            remembered = nil
+            return
+        }
+        var p: pid_t = 0
+        AXUIElementGetPid(app, &p)
+        remembered = p == getpid() ? remembered : (p, w)
+    }
+
+    /// The prefix (or a click on the HUD window, its equal): HUD mode.
+    func open() {
+        rememberFocused()
+        window.activate(huds: huds)
+        note("open (\(huds.count) HUDs; remembered \(remembered.map { AX.title($0.window) } ?? "nothing"))")
+        closeTimer?.invalidate()
+        closeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.note("a pause")
+                self?.close(giveFocusBack: true)
+            }
+        }
+    }
+
+    func close(giveFocusBack: Bool) {
+        closeTimer?.invalidate()
+        guard window.active else { return }
+        window.deactivate()
+        if giveFocusBack, let r = remembered {
+            AX.raise(r.window)
+            NSRunningApplication(processIdentifier: r.pid)?.activate()
+        }
+        note("close")
+    }
+
+    private func key(_ e: NSEvent) {
+        let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
+        if e.keyCode == UInt16(kVK_Escape) {
+            close(giveFocusBack: true)
+        } else if let n = Int(chars), (1...9).contains(n) {
+            close(giveFocusBack: false)
+            toggle(n)
+        } else if chars == "h" {
+            close(giveFocusBack: false)
+            bindOrGiveBack()
+        } else {
+            note("key \(chars) does nothing yet")
+        }
+    }
+
+    /// HUD `n` in or out; when it goes out, the focus goes back to the window that had it.
+    func toggle(_ n: Int) {
+        guard let hud = huds.first(where: { $0.number == n }) else { return note("no HUD \(n)") }
+        Task { @MainActor in
+            let wasShown = hud.shown
+            await hud.toggle()
+            note("HUD \(n) \(wasShown ? "out" : "in")")
+            if wasShown, let r = remembered, hud.window.map({ !CFEqual($0, r.window) }) ?? true {
+                NSRunningApplication(processIdentifier: r.pid)?.activate()
+            }
+        }
+    }
+
+    /// H: the remembered window becomes a HUD, or, a HUD already, is given back as it was.
+    func bindOrGiveBack() {
+        guard let r = remembered else { return note("H: no window") }
+        if let i = huds.firstIndex(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) {
+            let hud = huds.remove(at: i)
+            note("H: HUD \(hud.number) given back: \(hud.unbind())")
+            return
+        }
+        let used = Set(huds.map(\.number))
+        guard let n = (1...9).first(where: { !used.contains($0) }) else { return note("H: nine HUDs already") }
+        let hud = Hud(display: display)
+        hud.number = n
+        hud.color = Palette.colors[(n - 1) % Palette.colors.count]
+        let did = hud.bind(window: r.window, pid: r.pid)
+        huds.append(hud)
+        huds.sort { $0.number < $1.number }
+        note("H: HUD \(n): \(did)")
+    }
+
+    /// Every HUD back in view, as quitting must (R7.3).
+    func restoreAll() { huds.forEach { $0.restore() } }
+
+    var modeOpen: Bool { window.active }
+    var dropCount: Int { window.dropCount }
+}

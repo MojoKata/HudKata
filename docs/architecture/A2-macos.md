@@ -4,20 +4,21 @@ The measures below come from the macOS proof of concept (`DEVELOP.md`), run on G
 silicon runners: macOS 15, one virtual display of 1024 × 768 points at 60 Hz, with TextEdit, Safari
 and an Electron app.
 
-A2.1. **Hotkeys** (R3).
+A2.1. **The prefix** (R3).
 
-- **Held hotkeys:** Carbon's `RegisterEventHotKey` registers a global hotkey with no permission, and
-  the app in front never sees the key. macOS 15 refuses a hotkey whose only modifiers are Option, or
-  Option and Shift, to stop key loggers
-  ([Apple's forums](https://developer.apple.com/forums/thread/763878)), so R3.5 asks for Command or
-  Control.
-- **Double-tap chords** (R3.6): an event tap (`CGEvent.tapCreate`) at the session level, ahead of
-  every app, sees each key and each modifier change. It arms on a second press of the modifier
-  within 300 ms of a tap, and returns no event for the chord's key and its key-up, so the app in
-  front never sees them. A tap that can drop events needs Accessibility, which HudKata holds
-  (A2.2); only a tap that just listens needs Input Monitoring. macOS turns a tap off when its
-  callback stalls (`tapDisabledByTimeout`), and HudKata turns it back on. While secure input is on,
-  the tap sees no keys, so chords stop and held hotkeys go on working.
+- **A double tap,** seen by global and local event monitors (`NSEvent.addGlobalMonitorForEvents`, for
+  `.flagsChanged` and `.keyDown`), which see other apps' events with Accessibility, and drop nothing:
+  a key between the taps, a tap too long, or two different modifiers reset them. A `.flagsChanged`
+  event's key code tells the left key from the right (`kVK_Command`, `kVK_RightCommand`, and so on),
+  for the side Settings picks. Round 11 opened HUD mode with Cmd, Cmd, Ctrl, Ctrl and Option,
+  Option alike.
+- **No global hotkeys.** HudKata registers none (`RegisterEventHotKey` would, with no permission;
+  macOS 15 refuses one whose only modifiers are Option, or Option and Shift,
+  [Apple's forums](https://developer.apple.com/forums/thread/763878)). The proof of concept also tried
+  an event tap (`CGEvent.tapCreate`) that swallowed a chord's key (Cmd, Cmd+1); it worked, near misses
+  and all, but HUD mode takes the keys by taking the keyboard (A2.10), so nothing needs swallowing.
+- **Secure input:** while it is on, the monitors see no keys, so the double tap stops; a click on the
+  HUD window still opens HUD mode, which takes the keyboard as its own window.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size
@@ -43,14 +44,15 @@ A2.3. **Out of sight** (R5.2).
   exactly where it was. `NSRunningApplication.hide()` is refused for another app (it returns false).
   The app's hidden attribute turns true before its window has left the screen (an Electron window
   stayed a few frames), so HudKata waits for the window itself to leave the window list.
-- **One window of several: parked in a corner,** under the HUD tab (R5.6). Its top-left goes to the
+- **One window of several: parked in a corner,** under the HUD window (R5.6, R10.1). Its top-left goes to the
   bottom-right corner of the right-most display (where no display joins), and macOS holds it short
   on both axes at once: on the runners' 1024 × 768 display at (984, 681), 40 × 87 points of it on
-  screen. The app isn't hidden, so its other windows stay as they are. The tab, a small panel at the
+  screen. The app isn't hidden, so its other windows stay as they are. The HUD window, a panel at the
   overlay's level, covers that corner and its shadow, reaching up to clear the Dock (which lies over
-  it, above the tab as above windows), and takes the clicks there; it accepts the first click, since
-  HudKata is never the active app. Coming back, the window is put at its frame under the picture,
-  and the window server's bounds say when it is there.
+  it, above the HUD window as above windows), and takes the clicks there; it accepts the first
+  click, since HudKata is never the active app. Coming back, the window is put at its frame under
+  the picture, size as well as position (on a real Mac a parked window came back shorter): position,
+  size, then position again. The window server's bounds say when it is there.
 - **Not minimized.** Minimized while its app is hidden, a window plays no animation in the virtual
   runners, but on a real Mac the Dock's genie plays as the app is shown again, worst coming back;
   macOS holds the animation until then, and no public setting turns it off. Minimized in view, it
@@ -145,3 +147,27 @@ A2.9. **The event loop.** Hotkeys and observers arrive through AppKit's event lo
 is called from plain top-level code, and the work runs as tasks on the main actor inside it. Called
 from inside Swift's async `main`, which holds the main queue, nothing queued on the main queue ever
 runs.
+
+A2.10. **The HUD window and HUD mode** (R10).
+
+- **Two panels** at the overlay's level, on every Space: the HUD window (`NSPanel`, non-activating,
+  its `canBecomeKey` true), 20% larger than its idle tab so the tab can pop up into it, from the
+  display's corner (its layers' anchor); and, over the quarter of the display it opens onto, the
+  teardrops' panel, which ignores the mouse.
+- **Taking the keyboard without the focus:** HUD mode makes the HUD window the key window
+  (`makeKeyAndOrderFront`); being non-activating, it takes the keys without making HudKata the active
+  app, so the app in front stays in front. It closes when it stops being key (a click elsewhere), and
+  gives the focus back to the window remembered at Cmd, Cmd (Accessibility's focused window of the
+  focused app).
+- **Drawing:** the mark and the teardrops are Core Animation shape layers (`CAShapeLayer`) with
+  paths, so their curves are smooth at any scale; a teardrop is a circle whose sides run tangent into
+  the point. The pop, and the teardrops springing out, are `CASpringAnimation`s; falling back, an
+  ease-in. The app's icon is `NSRunningApplication.icon`.
+
+A2.11. **The frame** (R4.9). Four small panels at the overlay's level: one over each of the window's
+three free edges, straddling it where macOS's resize zones are, so the window's own edges can't be
+dragged; and the tab, whose drag sets the window's size through Accessibility (twice the drag across,
+the window staying centered on its edge). The strips are 1% opaque: macOS passes a click on a
+window's fully clear pixels through to the window under it, and a clear strip let the window be
+resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
+out.

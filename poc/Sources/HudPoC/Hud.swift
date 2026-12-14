@@ -65,6 +65,24 @@ final class Hud {
     /// a capture while its own recording runs never answers, round 5).
     var beforeSlide: (() async -> Void)?
 
+    /// HUD mode's number for it (1–9), and its color.
+    var number = 1
+    var color = NSColor.systemBlue
+    /// The window's frame before it was bound, given back when it is unbound.
+    private(set) var originalFrame: CGRect?
+    /// Slide out when the window loses the focus (to try: the owner's design, Dec 13).
+    var collapseOnFocusLoss = true
+    /// The frame around the window while it is in: three sides and the tab that alone resizes it.
+    private lazy var decoration: Decoration = {
+        let d = Decoration()
+        d.resize = { [weak self] by in self?.resize(by: by) }
+        return d
+    }()
+    private var lastSlideEnd: UInt64 = 0
+    /// Whether the frame shows, and where its resize tab is, for the round.
+    var framed: Bool { decoration.visible }
+    var resizeTab: CGRect { decoration.tabScreenRect }
+
     init(display: Display) { self.display = display }
 
     func toggle() async {
@@ -101,9 +119,51 @@ final class Hud {
         window = w
         pid = p
         shown = true
+        originalFrame = AX.frame(w)
         dock()
         observe(w)
+        decorate()
         return "bind \(AX.title(w)) of pid \(p) to the \(edge.rawValue)"
+    }
+
+    /// Gives the window back as it was before it was bound: in view, at its first frame, no longer a HUD.
+    func unbind() -> String {
+        guard let w = window else { return "unbind: nothing bound" }
+        restore()
+        if let original = originalFrame { setFrame(w, original) }
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observer = nil
+        decoration.hide()
+        window = nil
+        let at = rect(AX.frame(w))
+        return "unbind: back at \(at), first \(rect(originalFrame))"
+    }
+
+    /// Sets a window's frame: position, size, then position again (an app may hold the size to its
+    /// display from where the window is, so a window parked half off a display shrinks: the owner's Mac,
+    /// round 11).
+    private func setFrame(_ w: AXUIElement, _ f: CGRect) {
+        AX.setPosition(w, f.origin)
+        AX.setSize(w, f.size)
+        AX.setPosition(w, f.origin)
+    }
+
+    /// The tab's drag: the window grows or shrinks by `by` (the right edge and the bottom follow the
+    /// mouse; docked and centered, so its width changes by twice the drag), then goes back to its edge.
+    private func resize(by: CGSize) {
+        guard let w = window, shown, !busy, let current = AX.frame(w) else { return }
+        let size = CGSize(width: max(160, current.width + by.width * 2), height: max(120, current.height + by.height))
+        AX.setSize(w, size)
+        AX.setPosition(w, dockedOrigin(for: AX.size(w) ?? size))
+        frame = AX.frame(w) ?? frame
+        decorate()
+    }
+
+    private func decorate() {
+        guard window != nil, shown, !busy else { return decoration.hide() }
+        decoration.show(around: frame, edge: edge, number: number, color: color, mainHeight: Hud.mainHeight)
     }
 
     /// Flush with the edge, centered along it, at the window's own size, unless it doesn't fit the
@@ -128,6 +188,22 @@ final class Hud {
         case .bottom: return CGPoint(x: centerX, y: d.visibleBottom - size.height)
         case .left: return CGPoint(x: d.visibleLeft, y: centerY)
         case .right: return CGPoint(x: d.visibleRight - size.width, y: centerY)
+        }
+    }
+
+    /// The focus left the window: once it has settled (a quarter second, and not just after a slide
+    /// in, which moves the focus itself), a shown HUD slides out (R4.7).
+    private func focusMoved() {
+        guard collapseOnFocusLoss, shown, !busy, window != nil, ms(since: lastSlideEnd) > 600 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard shown, !busy, let w = window else { return }
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let app = AXUIElementCreateApplication(pid)
+            let focused = AX.attribute(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+            if front == pid, let focused, CFEqual(focused, w) { return }
+            log("hud \(number): the focus left it; sliding out")
+            await toggle()
         }
     }
 
@@ -157,6 +233,10 @@ final class Hud {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         AXObserverAddNotification(created, w, kAXMovedNotification as CFString, refcon)
         AXObserverAddNotification(created, w, kAXResizedNotification as CFString, refcon)
+        // Its app: the focus moving to another of its windows, or to another app (R4.7, to try).
+        let app = AXUIElementCreateApplication(pid)
+        AXObserverAddNotification(created, app, kAXFocusedWindowChangedNotification as CFString, refcon)
+        AXObserverAddNotification(created, app, kAXApplicationDeactivatedNotification as CFString, refcon)
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
         observer = created
     }
@@ -170,6 +250,10 @@ final class Hud {
     /// tiling sets its size after 150 ms), the window goes back to its edge, keeping a new size. macOS
     /// can't stop another app's window from moving (A2.8).
     private func changed(_ notification: String) {
+        if notification == (kAXFocusedWindowChangedNotification as String)
+            || notification == (kAXApplicationDeactivatedNotification as String) {
+            return focusMoved()
+        }
         lastChange = now()
         guard !busy, shown, !redockPending, window != nil else { return }
         redockPending = true
@@ -196,6 +280,7 @@ final class Hud {
                                         "msAfterSettled": round2(ms(since: settled))]
             events.append(event)
             log("hud: \(event)")
+            decorate()
         }
     }
 
@@ -222,6 +307,7 @@ final class Hud {
             return "out: \(error)"
         }
         guard let picture else { return "out: no picture" }
+        decoration.hide()
         let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
         await beforeSlide?()
         overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false)
@@ -234,24 +320,10 @@ final class Hud {
             // on a real Mac, held until its app was shown again.)
             away = "parked"
             let corner = Hud.parkingCorner()
-            let app = NSRunningApplication(processIdentifier: pid)
-            // Over what macOS leaves on screen (40 by 87 points, round 10) and its shadow, from the
-            // display's corner, and up far enough that its icon and chevron clear the Dock.
-            func tabOver(_ parked: CGPoint) -> CGRect {
-                let top = min(parked.y - 16, Hud.dockTop(atCorner: corner) - 64)
-                return CGRect(x: parked.x - 16, y: top, width: corner.x - parked.x + 16, height: corner.y - top)
-            }
-            tab.show(over: tabOver(CGPoint(x: corner.x - 40, y: corner.y - 87)), contentBottom: Hud.dockTop(atCorner: corner),
-                     mainHeight: Hud.mainHeight, app: app, edge: edge, hint: hint)
+            sizeAtPark = AX.size(w)
             AX.setPosition(w, corner)
             goneMs = waitMoved(from: frame.origin)
             parkedAt = AX.frame(w)
-            if let parkedAt {
-                let over = tabOver(parkedAt.origin)
-                tabRect = over
-                tab.show(over: over, contentBottom: Hud.dockTop(atCorner: corner), mainHeight: Hud.mainHeight,
-                         app: app, edge: edge, hint: hint)
-            }
         } else {
             away = "appHidden"
             setHidden(true)
@@ -277,11 +349,14 @@ final class Hud {
         overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
         log("hud slide in: \(overlay.lastSlide)")
         if away == "parked" {
-            AX.setPosition(w, frame.origin)
+            setFrame(w, frame)
             _ = waitMoved(to: frame.origin)
-            tab.hide()
+            let back = AX.frame(w)
+            if let back, abs(back.height - frame.height) > 0.5 || abs(back.width - frame.width) > 0.5 { setFrame(w, frame) }
+            parkedSize = ["atPark": sizeAtPark.map { ["w": $0.width, "h": $0.height] } ?? NSNull(),
+                          "parked": rect(parkedAt), "back": rect(AX.frame(w)), "want": rect(frame)]
+            log("hud: sizes \(parkedSize)")
             parkedAt = nil
-            tabRect = nil
         } else {
             setHidden(false)
             _ = waitOnScreen(true)
@@ -293,21 +368,18 @@ final class Hud {
         pump(0.1)
         overlay.hide()
         shown = true
+        lastSlideEnd = now()
+        busy = false
+        decorate()
         return "in from the \(edge.rawValue) (\(away))"
     }
 
     // MARK: Parking (R5.2, A2.3)
 
-    private lazy var tab: Tab = {
-        let t = Tab()
-        t.clicked = { [weak self] in Task { @MainActor in await self?.toggle() } }
-        return t
-    }()
     private(set) var parkedAt: CGRect?
-    /// Where the tab is, in Accessibility's coordinates.
-    private(set) var tabRect: CGRect?
-    /// What the tab's tooltip says.
-    var hint = "Ctrl+Option+Cmd+H, or tap Cmd then Cmd+1"
+    private var sizeAtPark: CGSize?
+    /// The frames of the last park and return, for the round's log.
+    private(set) var parkedSize: [String: Any] = [:]
 
     static var mainHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
 
@@ -371,10 +443,7 @@ final class Hud {
     /// Brings the window back into view, as quitting must (R7.3).
     func restore() {
         guard let w = window, !shown else { return }
-        if away == "parked" {
-            AX.setPosition(w, frame.origin)
-            tab.hide()
-        }
+        if away == "parked" { setFrame(w, frame) }
         AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
         shown = true
     }

@@ -1,0 +1,164 @@
+// Round 11: HUD mode (#12), driven by synthetic keys: Cmd, Cmd opens it; H binds the focused window
+// (TextEdit's note, with another window beside it) and later gives it back; 1 slides it out and in;
+// its frame's tab resizes it, and its own edges don't; the focus moving away slides it out; and a
+// Finder window, parked and back, keeps its size (the owner's Mac: a parked window came back shorter).
+import AppKit
+import Carbon
+import QuartzCore
+
+@MainActor
+enum Round11 {
+    static func run(display d: Display, results: URL) async -> [String: Any] {
+        var out: [String: Any] = [:]
+        func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+        func cmdCmd(_ modifier: String = "Cmd") async {
+            PrefixTaps.tap(modifier)
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            PrefixTaps.tap(modifier)
+            await pause(0.5)
+        }
+        func record(_ name: String, seconds: Double, _ body: () async -> Void) async {
+            let recorder = Recorder()
+            try? await recorder.start(width: 640)
+            await pause(0.2)
+            let start = CACurrentMediaTime()
+            await body()
+            await pause(seconds)
+            let frames = await recorder.stop()
+            Round4.save(frames, start: start, name: name, results: results)
+            if let sheet = Sheet.make(frames.map(\.image), columns: 6, cellWidth: 320) {
+                Capture.savePNG(sheet, to: results.appendingPathComponent("\(name).png"))
+            }
+            if let last = frames.last?.image { Capture.savePNG(last, to: results.appendingPathComponent("\(name)-last.png")) }
+        }
+
+        // The apps: TextEdit with two windows, Finder with two.
+        let note = results.appendingPathComponent("note.txt"), note2 = results.appendingPathComponent("note2.txt")
+        try? "A HudKata proof-of-concept window.\n".write(to: note, atomically: true, encoding: .utf8)
+        try? "The other window.\n".write(to: note2, atomically: true, encoding: .utf8)
+        guard let text = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note.path) else { return ["error": "no TextEdit"] }
+        _ = Apps.open(name: "TextEdit", bundleID: "com.apple.TextEdit", argument: note2.path)
+        let finder = Apps.open(name: "Finder", bundleID: "com.apple.finder", argument: NSHomeDirectory())
+        _ = Apps.open(name: "Finder", bundleID: "com.apple.finder", argument: "/Applications")
+        pump(1.5)
+
+        let manager = HudManager(display: d)
+        keep.append(manager)
+        pump(0.5)
+        await record("idle", seconds: 0.3) {}
+
+        // TextEdit's note in front, then Cmd, Cmd and H.
+        let target = AX.windows(pid: text.app.processIdentifier).first { AX.title($0).hasPrefix("note.txt") } ?? text.window
+        let original = AX.frame(target)
+        text.app.activate()
+        AX.raise(target)
+        _ = Round6.waitFocused(text.app.processIdentifier)
+        pump(0.5)
+        await record("open-empty", seconds: 0.6) { await cmdCmd() }
+        out["openEmpty"] = ["open": manager.modeOpen, "drops": manager.dropCount] as [String: Any]
+        PrefixTaps.key(kVK_ANSI_H)
+        await pause(1.0)
+        out["afterH"] = ["huds": manager.huds.count, "open": manager.modeOpen,
+                         "frame": rect(manager.huds.first?.window.flatMap(AX.frame)), "original": rect(original)] as [String: Any]
+        guard let hud = manager.huds.first else {
+            out["events"] = manager.events
+            return out
+        }
+        pump(0.5)
+        out["framedAfterBind"] = hud.framed
+
+        // Cmd, Cmd with a HUD: its teardrop; 1 slides it out, then in.
+        await record("open-1", seconds: 0.8) { await cmdCmd() }
+        out["openOne"] = ["open": manager.modeOpen, "drops": manager.dropCount] as [String: Any]
+        await record("out-1", seconds: 1.5) { PrefixTaps.key(kVK_ANSI_1) }
+        out["afterOut"] = ["shown": hud.shown, "framed": hud.framed] as [String: Any]
+        await cmdCmd()
+        await record("in-1", seconds: 2.0) { PrefixTaps.key(kVK_ANSI_1) }
+        out["afterIn"] = ["shown": hud.shown, "framed": hud.framed, "frame": rect(hud.window.flatMap(AX.frame))] as [String: Any]
+
+        // The frame: its tab resizes the window; the window's own right edge doesn't.
+        if let w = hud.window, let before = AX.frame(w) {
+            let tab = hud.resizeTab
+            await record("resize-tab", seconds: 1.0) { await Mouse.drag(from: CGPoint(x: tab.midX, y: tab.midY), by: CGVector(dx: 40, dy: 30)) }
+            let afterTab = AX.frame(w)
+            await record("resize-edge", seconds: 1.0) {
+                if let f = afterTab { await Mouse.drag(from: CGPoint(x: f.maxX - 1, y: f.midY), by: CGVector(dx: -80, dy: 0)) }
+            }
+            out["resize"] = ["before": rect(before), "afterTab": rect(afterTab), "afterEdgeDrag": rect(AX.frame(w)),
+                             "tab": rect(tab)] as [String: Any]
+        }
+
+        // The focus moving to Finder slides it out.
+        if let finder {
+            await record("focus-away", seconds: 1.8) {
+                finder.app.activate()
+                AX.raise(finder.window)
+            }
+            out["focusAway"] = ["shown": hud.shown] as [String: Any]
+        }
+
+        // A Finder window as HUD 2: parked (Finder has another window) and back, at its size.
+        if let finder {
+            let fw = AX.windows(pid: finder.app.processIdentifier).first { AX.frame($0) != nil } ?? finder.window
+            finder.app.activate()
+            AX.raise(fw)
+            _ = Round6.waitFocused(finder.app.processIdentifier)
+            pump(0.5)
+            await cmdCmd()
+            PrefixTaps.key(kVK_ANSI_H)
+            await pause(1.0)
+            if let two = manager.huds.first(where: { $0.number == 2 }) {
+                let docked = two.window.flatMap(AX.frame)
+                await record("open-2", seconds: 0.8) { await cmdCmd() }
+                await record("out-2", seconds: 1.5) { PrefixTaps.key(kVK_ANSI_2) }
+                await cmdCmd()
+                PrefixTaps.key(kVK_ANSI_2)
+                await pause(2.0)
+                out["finder"] = ["docked": rect(docked), "back": rect(two.window.flatMap(AX.frame)), "sizes": two.parkedSize,
+                                 "shown": two.shown] as [String: Any]
+            } else {
+                out["finder"] = ["error": "didn't bind"]
+            }
+        }
+
+        // The other prefixes: Ctrl, Ctrl and Option, Option open HUD mode too; Esc closes it.
+        var prefixes: [String: Any] = [:]
+        for m in ["Ctrl", "Option"] {
+            PrefixTaps.seen = []
+            await cmdCmd(m)
+            log("prefix \(m): seen \(PrefixTaps.seen)")
+            let opened = manager.modeOpen
+            PrefixTaps.key(kVK_Escape)
+            await pause(0.6)
+            prefixes[m] = ["opened": opened, "closedByEsc": !manager.modeOpen] as [String: Any]
+        }
+        // Cmd tapped, then Ctrl tapped: two different modifiers aren't the prefix.
+        PrefixTaps.tap("Cmd")
+        try? await Task.sleep(nanoseconds: 90_000_000)
+        PrefixTaps.tap("Ctrl")
+        await pause(0.5)
+        prefixes["mixed"] = ["opened": manager.modeOpen] as [String: Any]
+        if manager.modeOpen {
+            PrefixTaps.key(kVK_Escape)
+            await pause(0.5)
+        }
+        out["prefixes"] = prefixes
+
+        // H again on TextEdit's note: given back as it was.
+        await cmdCmd()
+        PrefixTaps.key(kVK_ANSI_1)
+        await pause(1.5)
+        text.app.activate()
+        if let w = hud.window { AX.raise(w) }
+        _ = Round6.waitFocused(text.app.processIdentifier)
+        pump(0.5)
+        await cmdCmd()
+        PrefixTaps.key(kVK_ANSI_H)
+        await pause(1.0)
+        out["givenBack"] = ["huds": manager.huds.map(\.number), "frame": rect(AX.frame(target)), "original": rect(original)] as [String: Any]
+        out["events"] = manager.events
+        out["hudEvents"] = hud.events
+        manager.restoreAll()
+        return out
+    }
+}

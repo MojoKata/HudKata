@@ -8,8 +8,8 @@ Recording, a HUD that needs a picture shows and hides at once (R5.1).
 R8.2. **Windows.** HudKata needs no permission. It can't move a window of an app running as
 administrator while HudKata isn't, so binding one is refused, with that reason (A3.2).
 
-R8.3. **Linux.** In a Wayland session, the desktop asks the user to allow HudKata's hotkeys, and, for
-a picture, to let HudKata see the window (A4.2). HudKata's GNOME Shell extension or KWin script is
+R8.3. **Linux.** In a Wayland session, the desktop asks the user, for a picture, to let HudKata see
+the window (A4.2). HudKata's GNOME Shell extension or KWin script is
 installed with the user's say-so, and HudKata says which one the session needs.
 
 R8.4. **Pictures stay in memory.** A picture of a window is kept only while its HUD needs it, never

@@ -34,13 +34,13 @@ swift build -c release --package-path poc
 poc/.build/release/HudPoC hud
 ```
 
-Focus any window and press **Ctrl+Option+Cmd+H**, or the double-tap chord: tap **Cmd**, then hold
-**Cmd** and press **1**. The window docks to the top edge, centered.
-Each press after slides it up under the menu bar, out of sight, or back down. While it is out, an
-app's only window goes with its app hidden; one window of several is parked in the bottom-right
-corner of the right-most display, under the HUD tab, which shows the app's icon and slides the HUD
-back in when clicked. Drag the window and it goes back to its edge. Ctrl+C in the terminal quits
-and brings the window back.
+The HUD window, HudKata's mark, sits in the bottom-right corner of the right-most display. Focus a
+window, then **Cmd, Cmd** (tap Cmd twice) and **H**: it becomes HUD 1, docked to the top edge in a
+frame of its color, with its number on a tab at the bottom right, the only way to resize it.
+**Cmd, Cmd** then shows the HUDs as teardrops; **1**–**9** slide one in or out, **Esc** closes. **H** on a
+HUD's window gives it back as it was. A HUD slides out when the focus leaves it. Ctrl, Ctrl and
+Option, Option work as the prefix too, and so does a click on the HUD window. Ctrl+C in the terminal,
+or **Quit HudPoC** in the menu bar, brings the windows back.
 
 **Run a round's spikes** (they open TextEdit and Safari, and hide and show them):
 

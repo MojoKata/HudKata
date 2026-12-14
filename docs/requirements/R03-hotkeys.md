@@ -1,0 +1,35 @@
+# R3. Hotkeys
+
+R3.1. **One prefix,** as tmux has: every key of HudKata's follows it. The prefix is a double tap of
+a modifier (R3.6), or a click on the HUD window, its equal (R10.1); it opens HUD mode (R10), and the
+keys there (R10.4) do the rest: a HUD's number slides it in or out. HudKata takes no other global
+hotkey, so the app in front sees every key it is sent.
+
+R3.2. **The toggle.** A HUD's number in HUD mode does what the HUD's state calls for:
+
+| The HUD is | Its number |
+|---|---|
+| Out of sight | Slides it in, and gives it the keyboard focus |
+| Shown, with the focus | Slides it out, and gives the focus back to the window that had it before |
+| Shown, without the focus | Gives it the focus, without moving it |
+| Sliding | Reverses the slide from where it is (R4.6) |
+
+R3.3. **Focus.** A HUD that slides in becomes the front window of its app, and its app the active
+one. A HUD that slides out leaves the focus where it was before the HUD slid in, if that window
+still exists, and else with the window under it.
+
+R3.4. **HudKata's keys,** all after the prefix (R10.4):
+
+- a HUD's number, 1 to 9: slides it in or out;
+- **H**: makes the window that had the focus a HUD, or gives it back (R2.2, R2.5);
+- **Esc**: closes HUD mode.
+
+R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
+second begun within half a second of the first: **Cmd, Cmd** by default. Settings (R7.2) picks the
+modifier (Cmd, Ctrl or Option) or turns the double tap off, and its side (left, right, or either,
+the default). It drops no key: whatever is typed between, or after, reaches the app in front as
+always; HUD mode then takes the keys only because its window takes the keyboard (R10.2). While
+secure input is on (a password field has the focus), macOS doesn't show HudKata the taps; a click on
+the HUD window still opens HUD mode, and Settings says so beside the double tap (A2.1). A double tap
+of Cmd or Ctrl is a Dictation shortcut macOS offers, and some apps and launchers take a double tap
+of their own; Settings shows the choices without a check of what else uses them.

@@ -19,7 +19,8 @@ the way a HUD slides, the overlay, the handover, and never losing a window.
 
 [A2](A2-macos.md): hotkeys and double-tap chords, other apps' windows through Accessibility and its
 limits, out of sight, pictures with ScreenCaptureKit, the overlay and the handover, Spaces and full
-screen, signing, staying docked, and the event loop: what the macOS proof of concept measured.
+screen, signing, staying docked, the event loop, the HUD window and HUD mode, and the frame: what
+the macOS proof of concept measured.
 
 # 3. Windows
 
