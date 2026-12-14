@@ -84,11 +84,13 @@ final class KeyPanel: NSPanel {
 final class HudView: NSView {
     var onClick: (() -> Void)?
     var onKey: ((NSEvent) -> Void)?
+    var onMenu: ((NSEvent, NSView) -> Void)?
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { onClick?() }
+    override func rightMouseDown(with event: NSEvent) { onMenu?(event, self) }
     override func keyDown(with event: NSEvent) { onKey?(event) }
 }
 
@@ -109,6 +111,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
     var onClick: (() -> Void)?
     var onKey: ((NSEvent) -> Void)?
     var onResign: (() -> Void)?
+    var onMenu: ((NSEvent, NSView) -> Void)?
     var onDropClick: ((Int) -> Void)?
     var onDropMenu: ((Int, NSEvent, NSView) -> Void)?
     /// The teardrops: their HUDs' numbers and centers in the drops' panel, for clicks.
@@ -147,6 +150,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
         view.wantsLayer = true
         view.onClick = { [weak self] in self?.onClick?() }
         view.onKey = { [weak self] e in self?.onKey?(e) }
+        view.onMenu = { [weak self] e, v in self?.onMenu?(e, v) }
         panel.contentView = view
         let dropsView = DropsView()
         dropsView.wantsLayer = true
@@ -481,7 +485,7 @@ final class StripView: NSView {
 
 @MainActor
 final class Decoration {
-    /// Left, right, bottom strips, and the tab.
+    /// The three strips (the sides not on the edge), and the tab.
     private var panels: [NSPanel] = []
     private var lines: [CAShapeLayer] = []
     private let tabNumber = CATextLayer()
@@ -517,19 +521,54 @@ final class Decoration {
         panels[3].contentView?.layer?.addSublayer(tabNumber)
     }
 
-    /// Frames the window at `f` (Accessibility's coordinates), docked to `edge` (the top: no line
-    /// there), in `color`, with the tab at its bottom right showing `number`.
-    func show(around f: CGRect, edge _: Edge, number: Int, color: NSColor, mainHeight: CGFloat) {
-        let strip: CGFloat = 10, pad: CGFloat = 3, radius: CGFloat = 14
+    /// Where the tab goes for each edge (R4.9): at the far side's corner, hanging off the bottom line
+    /// (or standing on the top line, for the bottom edge), so its number reads upright.
+    static func tabCorner(_ edge: Edge) -> (right: Bool, below: Bool) {
+        switch edge {
+        case .top: return (true, true)
+        case .left: return (true, true)
+        case .right: return (false, true)
+        case .bottom: return (true, false)
+        }
+    }
+
+    /// Frames the window at `f` (Accessibility's coordinates), docked to `edge` (no line on that side),
+    /// in `color`, with the tab showing `number` at the corner tabCorner names.
+    func show(around f: CGRect, edge: Edge, number: Int, color: NSColor, mainHeight: CGFloat) {
+        let strip: CGFloat = 12, pad: CGFloat = 3, radius: CGFloat = 14
         func ns(_ r: CGRect) -> NSRect { NSRect(x: r.minX, y: mainHeight - r.maxY, width: r.width, height: r.height) }
-        // Over the edges, where the resize zones are: half inside, half outside.
-        let left = CGRect(x: f.minX - strip / 2 - pad, y: f.minY, width: strip, height: f.height + pad)
-        let right = CGRect(x: f.maxX - strip / 2 + pad, y: f.minY, width: strip, height: f.height + pad)
-        let bottom = CGRect(x: f.minX - strip / 2 - pad, y: f.maxY - strip / 2 + pad, width: f.width + strip + pad * 2, height: strip)
+        // The line: around the window, `pad` out, open on the docked side, where it meets the edge.
+        let minX = edge == .left ? f.minX : f.minX - pad, maxX = edge == .right ? f.maxX : f.maxX + pad
+        let minY = edge == .top ? f.minY : f.minY - pad, maxY = edge == .bottom ? f.maxY : f.maxY + pad
+        let line = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        // Its corners, clockwise from the top left; the open side is the one the edge names.
+        let tl = CGPoint(x: line.minX, y: line.minY), tr = CGPoint(x: line.maxX, y: line.minY)
+        let br = CGPoint(x: line.maxX, y: line.maxY), bl = CGPoint(x: line.minX, y: line.maxY)
+        let run: [CGPoint]
+        switch edge {
+        case .top: run = [tl, bl, br, tr]
+        case .right: run = [tr, tl, bl, br]
+        case .bottom: run = [bl, tl, tr, br]
+        case .left: run = [tl, tr, br, bl]
+        }
+        let path = CGMutablePath()  // Accessibility's coordinates
+        path.move(to: run[0])
+        path.addArc(tangent1End: run[1], tangent2End: run[2], radius: radius)
+        path.addArc(tangent1End: run[2], tangent2End: run[3], radius: radius)
+        path.addLine(to: run[3])
+        // The strips, over the three sides the line runs along (where macOS's resize zones are).
+        let h = strip / 2
+        var sides: [CGRect] = []
+        if edge != .left { sides.append(CGRect(x: line.minX - h, y: line.minY - h, width: strip, height: line.height + strip)) }
+        if edge != .right { sides.append(CGRect(x: line.maxX - h, y: line.minY - h, width: strip, height: line.height + strip)) }
+        if edge != .top { sides.append(CGRect(x: line.minX - h, y: line.minY - h, width: line.width + strip, height: strip)) }
+        if edge != .bottom { sides.append(CGRect(x: line.minX - h, y: line.maxY - h, width: line.width + strip, height: strip)) }
         let tabW: CGFloat = 46, tabH: CGFloat = 20
-        let tab = CGRect(x: f.maxX + pad - tabW + strip / 2, y: f.maxY + pad, width: tabW, height: tabH)
+        let corner = Self.tabCorner(edge)
+        let tab = CGRect(x: corner.right ? line.maxX + h - tabW : line.minX - h,
+                         y: corner.below ? line.maxY : line.minY - tabH, width: tabW, height: tabH)
         tabScreenRect = tab
-        let rects = [left, right, bottom, tab]
+        let rects = sides + [tab]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, r) in rects.enumerated() {
@@ -538,32 +577,21 @@ final class Decoration {
             lines[i].frame = CGRect(origin: .zero, size: r.size)
             lines[i].strokeColor = color.cgColor
             lines[i].fillColor = nil
+            if i < 3 {
+                // The whole line, in this strip's own coordinates (y up); the strip shows its part.
+                var t = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -r.minX, ty: r.maxY)
+                lines[i].path = path.copy(using: &t)
+            }
         }
-        // The three sides, one line through the strips' middles (y up in each strip).
-        let l = CGMutablePath()
-        l.move(to: CGPoint(x: strip / 2, y: left.height))
-        l.addLine(to: CGPoint(x: strip / 2, y: radius))
-        lines[0].path = l
-        let r = CGMutablePath()
-        r.move(to: CGPoint(x: strip / 2, y: right.height))
-        r.addLine(to: CGPoint(x: strip / 2, y: radius))
-        lines[1].path = r
-        let b = CGMutablePath()
-        b.move(to: CGPoint(x: strip / 2, y: strip / 2 + radius))
-        b.addArc(tangent1End: CGPoint(x: strip / 2, y: strip / 2), tangent2End: CGPoint(x: strip / 2 + radius, y: strip / 2), radius: radius)
-        b.addLine(to: CGPoint(x: bottom.width - strip / 2 - radius, y: strip / 2))
-        b.addArc(tangent1End: CGPoint(x: bottom.width - strip / 2, y: strip / 2),
-                 tangent2End: CGPoint(x: bottom.width - strip / 2, y: strip / 2 + radius), radius: radius)
-        lines[2].path = b
-        // The tab: half height, hanging from the bottom right, rounded below, with the number.
+        // The tab: half height, rounded away from the line, square where it meets it, with the number.
         let t = CGMutablePath()
         t.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: tabW, height: tabH), cornerWidth: 8, cornerHeight: 8, transform: nil))
-        t.addRect(CGRect(x: 0, y: tabH - 8, width: tabW, height: 8))
+        t.addRect(CGRect(x: 0, y: corner.below ? tabH - 8 : 0, width: tabW, height: 8))
         lines[3].path = t
         lines[3].fillColor = color.cgColor
         lines[3].strokeColor = nil
         tabNumber.string = "\(number)"
-        tabNumber.frame = CGRect(x: 0, y: 1, width: tabW, height: tabH - 4)
+        tabNumber.frame = CGRect(x: 0, y: corner.below ? 1 : 3, width: tabW, height: tabH - 4)
         CATransaction.commit()
         for p in panels {
             p.invalidateCursorRects(for: p.contentView!)
@@ -655,11 +683,11 @@ final class PrefixTaps {
     }
 
     /// A key pressed and let go with no modifiers, as a person would, for the round.
-    static func key(_ code: Int) {
+    static func key(_ code: Int, flags: CGEventFlags = []) {
         let source = CGEventSource(stateID: .hidSystemState)
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
-            e?.flags = []
+            e?.flags = flags
             e?.post(tap: .cghidEventTap)
             usleep(30_000)
         }
@@ -697,6 +725,12 @@ final class HudManager {
             self.toggle(n)
         }
         window.onDropMenu = { [weak self] n, event, view in self?.edgeMenu(n, event: event, in: view) }
+        window.onMenu = { [weak self] event, view in
+            guard let self else { return }
+            if self.window.active { self.close(giveFocusBack: true) }
+            self.note("HUD window: its menu")
+            NSMenu.popUpContextMenu(self.hudWindowMenu(), with: event, for: view)
+        }
         taps.fired = { [weak self] which in
             self?.note("prefix: \(which), \(which)")
             if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
@@ -747,7 +781,13 @@ final class HudManager {
 
     private func key(_ e: NSEvent) {
         let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
-        if e.keyCode == UInt16(kVK_Escape) {
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mods == .command, chars == "q" {
+            close(giveFocusBack: true)
+            quit()
+        } else if !mods.isEmpty {
+            note("key \(chars) with \(mods.rawValue) does nothing")
+        } else if e.keyCode == UInt16(kVK_Escape) {
             close(giveFocusBack: true)
         } else if let n = Int(chars), (1...9).contains(n) {
             close(giveFocusBack: false)
@@ -819,6 +859,29 @@ final class HudManager {
 
     /// Every HUD back in view, as quitting must (R7.3).
     func restoreAll() { huds.forEach { $0.restore() } }
+
+    /// Quitting (R7.3, R10.4): what main gives it (every HUD back in view, then exit); the round
+    /// counts it instead.
+    var onQuit: (() -> Void)?
+    private(set) var quitsAsked = 0
+    func quit() {
+        quitsAsked += 1
+        note("quit")
+        onQuit?()
+    }
+
+    /// The HUD window's own menu, on a right click (R10.1): Quit HudKata.
+    private var hudMenuActions: [MenuAction] = []
+    func hudWindowMenu() -> NSMenu {
+        let menu = NSMenu(title: "HudKata")
+        let action = MenuAction { [weak self] in self?.quit() }
+        hudMenuActions = [action]
+        let item = NSMenuItem(title: "Quit HudKata", action: #selector(MenuAction.go), keyEquivalent: "q")
+        item.keyEquivalentModifierMask = .command
+        item.target = action
+        menu.addItem(item)
+        return menu
+    }
 
     var modeOpen: Bool { window.active }
     var dropCount: Int { window.dropCount }

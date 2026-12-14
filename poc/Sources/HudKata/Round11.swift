@@ -116,11 +116,16 @@ enum Round11 {
 
         // The focus moving to Finder slides it out.
         if let finder {
+            // The frame goes at once (R4.9), before the slide out.
+            let framedBefore = hud.framed
+            var soon: [String: Any] = [:]
             await record("focus-away", seconds: 1.8) {
                 finder.app.activate()
                 AX.raise(finder.window)
+                await pause(0.12)
+                soon = ["framed": hud.framed, "shown": hud.shown]
             }
-            out["focusAway"] = ["shown": hud.shown] as [String: Any]
+            out["focusAway"] = ["shown": hud.shown, "framedBefore": framedBefore, "after120ms": soon] as [String: Any]
         }
 
         // A Finder window as HUD 2: parked (Finder has another window) and back, at its size.
@@ -195,14 +200,24 @@ enum Round11 {
         // Its edge: each of the four, the window first made larger than 90% of the display, so the cap
         // shows (one display here: the left-most and right-most are the main one).
         var edges: [String: Any] = [:]
+        // On each, its frame (R4.9): open on that edge, the tab at that edge's corner, and a drag of the
+        // tab toward the window shrinking it (along the edge both ways, as the window stays centered).
         if let w = hud.window {
-            AX.setSize(w, CGSize(width: d.width - 10, height: d.height - 40))
+            AX.setSize(w, CGSize(width: 600, height: 400))
             pump(0.5)
             edges["before"] = rect(AX.frame(w))
             for e in [Edge.left, .bottom, .right, .top] {
                 manager.moveHud(1, to: e)
                 await pause(2.5)
-                edges[e.rawValue] = ["frame": rect(AX.frame(w)), "edge": hud.edge.rawValue, "shown": hud.shown] as [String: Any]
+                let framed = AX.frame(w)
+                let tab = hud.resizeTab
+                let c = Decoration.tabCorner(e)
+                let inward = CGVector(dx: c.right ? -40 : 40, dy: c.below ? -30 : 30)
+                await record("frame-\(e.rawValue)", seconds: 1.0) {
+                    await Mouse.drag(from: CGPoint(x: tab.midX, y: tab.midY), by: inward)
+                }
+                edges[e.rawValue] = ["frame": rect(framed), "edge": hud.edge.rawValue, "shown": hud.shown, "framed": hud.framed,
+                                     "tab": rect(tab), "afterTabDrag": rect(AX.frame(w))] as [String: Any]
             }
         }
         // The cap itself: macOS kept TextEdit inside the display's visible part, under the cap, so the
@@ -230,6 +245,18 @@ enum Round11 {
         } else {
             out["repark"] = ["error": "not out", "shown": hud.shown] as [String: Any]
         }
+
+        // Quitting from HUD mode: Cmd+Q there quits (counted here, not done); its menu has Quit HudKata.
+        var quitting: [String: Any] = ["menu": manager.hudWindowMenu().items.map(\.title)]
+        await cmdCmd()
+        if manager.modeOpen {
+            PrefixTaps.key(kVK_ANSI_Q, flags: .maskCommand)
+            await pause(0.5)
+            quitting["cmdQ"] = ["quitsAsked": manager.quitsAsked, "modeOpen": manager.modeOpen] as [String: Any]
+        } else {
+            quitting["error"] = "HUD mode didn't open"
+        }
+        out["quit"] = quitting
 
         // H again on TextEdit's note: given back as it was.
         await cmdCmd()

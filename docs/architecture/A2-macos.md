@@ -160,6 +160,9 @@ A2.10. **The HUD window and HUD mode** (R10).
   within a teardrop's reach, so clicks elsewhere pass through), accepts the first click, and, being
   borderless, never takes the keyboard. A click there slides that HUD; a right click pops up an
   `NSMenu` of the four edges.
+- **Quitting:** HudKata is never the active app, so its menu's Cmd+Q never reaches it; HUD mode's
+  panel, holding the keyboard, takes Cmd+Q itself, and quits as the menu does (every HUD back in
+  view, R7.3). A right click on the HUD window pops up an `NSMenu` with Quit HudKata.
 - **Another edge** (R4.1): the HUD's display follows its edge (the main display for the top and the
   bottom, the left-most or right-most for the sides), and so does its overlay, which covers that
   display; its window's size is capped to 90% of that display before it docks there.
@@ -184,8 +187,12 @@ A2.10. **The HUD window and HUD mode** (R10).
 
 A2.11. **The frame** (R4.9). Four small panels at the overlay's level: one over each of the window's
 three free edges, straddling it where macOS's resize zones are, so the window's own edges can't be
-dragged; and the tab, whose drag sets the window's size through Accessibility (twice the drag across,
-the window staying centered on its edge). The strips are 1% opaque: macOS passes a click on a
+dragged; and the tab, whose drag sets the window's size through Accessibility (away from the tab's
+corner; twice the drag along the edge, the window staying centered on it), within the display's
+visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
+so its rounded corners are never cut where strips meet. The strips are 1% opaque: macOS passes a click on a
 window's fully clear pixels through to the window under it, and a clear strip let the window be
 resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
-out.
+out. Being above every app's windows, they go too the moment the window loses the focus (its app's
+focused-window, deactivated and activated notifications), so another app's window never shows under
+a frame that isn't its own, nor has its clicks taken by the strips; they come back with the focus.

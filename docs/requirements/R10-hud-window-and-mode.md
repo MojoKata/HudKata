@@ -7,7 +7,7 @@ large enough to cover the corner of a window parked there, and its shadow (R5.6)
 over that corner, it sits just above a Dock along the bottom, or just left of a Dock on the right,
 and it follows the Dock when the Dock moves, changes size or goes to another display. A click on it
 opens HUD mode: it is the prefix's equal (R3.1), and the way in while secure input keeps the double tap
-from HudKata.
+from HudKata. A right click on it opens its menu, with Quit HudKata (R7.3).
 
 R10.2. **Opening HUD mode.** The prefix (R3.6), or a click on the HUD window, opens HUD mode: HudKata
 remembers the window that had the focus; the HUD window brightens to orange and pops up 20% in size,
@@ -29,6 +29,7 @@ R10.4. **The keys in HUD mode.**
 | 1–9 | Slides that HUD in or out (R3.2); a number with no HUD does nothing |
 | H | Makes the remembered window a HUD (R2.2); if it is a HUD already, gives it back (R2.5) |
 | Esc | Closes HUD mode |
+| Cmd+Q | Quits HudKata, every HUD back in view first (R7.3) |
 
 Other keys do nothing yet.
 
