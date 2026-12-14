@@ -60,6 +60,18 @@ jobs:
           HUDPOC_SIGNING_PASSWORD: ${{ secrets.HUDPOC_SIGNING_PASSWORD }}
         run: sh poc/packaging/package.sh "$GITHUB_SHA" dist
 
+      - name: The .dmg's window, as Finder shows it
+        if: always()
+        run: |
+          dmg=$(ls dist/*.dmg | head -1)
+          mount=$(hdiutil attach -nobrowse -noautoopen "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          echo "mounted at $mount"; ls -la "$mount"
+          open "$mount"
+          sleep 4
+          screencapture -x results/dmg-window.png || echo "no screenshot"
+          osascript -e 'tell application "Finder" to close every window' || true
+          hdiutil detach "$mount" || hdiutil detach -force "$mount" || true
+
       - name: Keep the app
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
