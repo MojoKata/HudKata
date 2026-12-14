@@ -236,17 +236,29 @@ final class Hud {
         return what
     }
 
-    /// The focus left the window: once it has settled (a quarter second, and not just after a slide
-    /// in, which moves the focus itself), a shown HUD slides out (R4.7).
+    /// Whether the window has the focus: its app frontmost, and it that app's focused window.
+    private func hasFocus() -> Bool {
+        guard let w = window, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        guard let focused = AX.attribute(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return false }
+        return CFEqual(focused, w)
+    }
+
+    /// The focus moved. The frame shows only while the window has the focus (R4.9): it goes at once
+    /// when the focus leaves (another app's window would cover the window but not the frame above it,
+    /// and its strips would take that window's clicks), and comes back with the focus. Once the focus
+    /// has settled (a quarter second, and not just after a slide in, which moves the focus itself), a
+    /// shown HUD whose window hasn't the focus slides out (R4.7).
     private func focusMoved() {
-        guard collapseOnFocusLoss, shown, !busy, window != nil, ms(since: lastSlideEnd) > 600 else { return }
+        guard shown, !busy, window != nil else { return }
+        let early = ms(since: lastSlideEnd) <= 600
+        if !early, !hasFocus() { decoration.hide() }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard shown, !busy, let w = window else { return }
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let app = AXUIElementCreateApplication(pid)
-            let focused = AX.attribute(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
-            if front == pid, let focused, CFEqual(focused, w) { return }
+            guard shown, !busy, window != nil else { return }
+            if hasFocus() { return decorate() }
+            decoration.hide()
+            guard collapseOnFocusLoss, !early else { return }
             log("hud \(number): the focus left it; sliding out")
             await toggle()
         }
@@ -301,6 +313,7 @@ final class Hud {
         let app = AXUIElementCreateApplication(pid)
         AXObserverAddNotification(created, app, kAXFocusedWindowChangedNotification as CFString, refcon)
         AXObserverAddNotification(created, app, kAXApplicationDeactivatedNotification as CFString, refcon)
+        AXObserverAddNotification(created, app, kAXApplicationActivatedNotification as CFString, refcon)
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .defaultMode)
         observer = created
     }
@@ -315,7 +328,8 @@ final class Hud {
     /// can't stop another app's window from moving (A2.8).
     private func changed(_ notification: String) {
         if notification == (kAXFocusedWindowChangedNotification as String)
-            || notification == (kAXApplicationDeactivatedNotification as String) {
+            || notification == (kAXApplicationDeactivatedNotification as String)
+            || notification == (kAXApplicationActivatedNotification as String) {
             return focusMoved()
         }
         lastChange = now()

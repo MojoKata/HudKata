@@ -116,11 +116,16 @@ enum Round11 {
 
         // The focus moving to Finder slides it out.
         if let finder {
+            // The frame goes at once (R4.9), before the slide out.
+            let framedBefore = hud.framed
+            var soon: [String: Any] = [:]
             await record("focus-away", seconds: 1.8) {
                 finder.app.activate()
                 AX.raise(finder.window)
+                await pause(0.12)
+                soon = ["framed": hud.framed, "shown": hud.shown]
             }
-            out["focusAway"] = ["shown": hud.shown] as [String: Any]
+            out["focusAway"] = ["shown": hud.shown, "framedBefore": framedBefore, "after120ms": soon] as [String: Any]
         }
 
         // A Finder window as HUD 2: parked (Finder has another window) and back, at its size.

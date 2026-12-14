@@ -190,4 +190,6 @@ visible part. One line, open on the docked side, is drawn whole in each strip, w
 so its rounded corners are never cut where strips meet. The strips are 1% opaque: macOS passes a click on a
 window's fully clear pixels through to the window under it, and a clear strip let the window be
 resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
-out.
+out. Being above every app's windows, they go too the moment the window loses the focus (its app's
+focused-window, deactivated and activated notifications), so another app's window never shows under
+a frame that isn't its own, nor has its clicks taken by the strips; they come back with the focus.
