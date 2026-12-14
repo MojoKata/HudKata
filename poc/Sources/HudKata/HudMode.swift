@@ -525,8 +525,16 @@ final class StripView: NSView {
         addTrackingArea(t)
         tracking = t
     }
-    override func mouseEntered(with event: NSEvent) { wanted.set() }
-    override func mouseMoved(with event: NSEvent) { wanted.set() }
+    /// How often the mouse was heard coming in and moving, for the round.
+    static var heard = (entered: 0, moved: 0)
+    override func mouseEntered(with event: NSEvent) {
+        StripView.heard.entered += 1
+        wanted.set()
+    }
+    override func mouseMoved(with event: NSEvent) {
+        StripView.heard.moved += 1
+        wanted.set()
+    }
     override func mouseExited(with event: NSEvent) { if last == nil { NSCursor.arrow.set() } }
     override func mouseDown(with event: NSEvent) {
         last = NSEvent.mouseLocation
@@ -545,6 +553,26 @@ final class StripView: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: wanted) }
 }
 
+/// The window server lets an app that isn't the active one set the cursor only when its connection
+/// says so: "SetsCursorInBackground", a private property (no public way exists; menu bar utilities use
+/// it). Looked up at run time, so a macOS without it only loses the cursor. A2.11.
+enum BackgroundCursor {
+    private(set) static var result: String = "not tried"
+    static func allow() {
+        guard result == "not tried" else { return }
+        typealias Default = @convention(c) () -> Int32
+        typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        let h = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW)
+        guard let d = dlsym(h, "_CGSDefaultConnection"), let s = dlsym(h, "CGSSetConnectionProperty") else {
+            result = "not found"
+            return
+        }
+        let cid = unsafeBitCast(d, to: Default.self)()
+        let err = unsafeBitCast(s, to: SetProperty.self)(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+        result = err == 0 ? "set" : "error \(err)"
+    }
+}
+
 @MainActor
 final class Decoration {
     /// The three strips (the sides not on the edge), and the tab.
@@ -557,6 +585,7 @@ final class Decoration {
     private(set) var tabScreenRect = CGRect.zero
 
     init() {
+        BackgroundCursor.allow()
         for i in 0..<4 {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)

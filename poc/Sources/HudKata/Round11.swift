@@ -349,6 +349,8 @@ enum Round11 {
             let hand = NSCursor.openHand
             func same(_ c: NSCursor?) -> Bool { c.map { $0.hotSpot == hand.hotSpot && $0.image.size == hand.image.size } ?? false }
             arrows["cursor"] = ["awayIsHand": same(away), "overIsHand": same(over),
+                                "backgroundCursor": BackgroundCursor.result,
+                                "heard": ["entered": StripView.heard.entered, "moved": StripView.heard.moved],
                                 "over": over.map { "\($0.hotSpot) \($0.image.size)" } ?? "none",
                                 "hand": "\(hand.hotSpot) \(hand.image.size)"] as [String: Any]
             await record("arrow-bottom", seconds: 0.3) {}
