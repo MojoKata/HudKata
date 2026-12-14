@@ -230,6 +230,10 @@ enum Round11 {
         ] as [String: Any]
         out["edges"] = edges
 
+        // The frame's tab has the HUD's menu, its teardrop's (popping it up here would hold the round).
+        out["tabMenu"] = ["wired": hud.onTabMenu != nil,
+                          "items": manager.edgeMenu(for: 1)?.items.map { "\($0.title)\($0.state == .on ? " *" : "")" } ?? []] as [String: Any]
+
         // Out, parked (TextEdit has another window); then moved, as macOS sometimes does: put back.
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_1)

@@ -42,7 +42,8 @@ corners and shadow, so the user can't tell it from the window.
 R4.9. **The frame.** A shown HUD has a frame in its color on its three sides away from the display's
 edge, and a half-height tab with its number, upright, at a corner of the side opposite that edge: for
 the top edge, hanging from the bottom right; the left, the bottom right; the right, the bottom left;
-the bottom, standing on the top right. The tab is the only way
+the bottom, standing on the top right. A right click on the tab opens the same menu as the HUD's
+teardrop (R10.3). The tab is the only way
 to resize the window: dragging it moves the window's free sides, the window staying docked; the
 window's own edges don't resize it (A2.11). The frame shows only while the HUD's window has the
 focus: it goes the moment the focus leaves, before any slide out (R4.7), and comes back with the

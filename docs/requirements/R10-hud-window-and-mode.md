@@ -19,8 +19,9 @@ muted shade of the HUD's color, a thick border and its number in the bright one,
 of its app's icon. They fan out over the quarter of the display the HUD window opens onto, in
 number order; when an arc is full, the next HUDs go on one farther out (`docs/mockups/hud-mode`, 2
 and 3). They spring out as HUD mode opens and fall back into the HUD window as it closes. A click on
-a teardrop slides its HUD in or out, as its number does (R10.4); a right click opens a menu of Left,
-Top, Right and Bottom, its edge checked, that moves it to another edge (R4.1).
+a teardrop slides its HUD in or out, as its number does (R10.4); a right click opens the HUD's menu,
+of Left, Top, Right and Bottom, its edge checked, that moves it to another edge (R4.1). The tab of a
+shown HUD's frame opens the same menu (R4.9).
 
 R10.4. **The keys in HUD mode.**
 

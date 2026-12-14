@@ -187,7 +187,8 @@ A2.10. **The HUD window and HUD mode** (R10).
 
 A2.11. **The frame** (R4.9). Four small panels at the overlay's level: one over each of the window's
 three free edges, straddling it where macOS's resize zones are, so the window's own edges can't be
-dragged; and the tab, whose drag sets the window's size through Accessibility (away from the tab's
+dragged; and the tab, whose right click pops up the HUD's menu, as its teardrop's, and whose drag
+sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
 so its rounded corners are never cut where strips meet. The strips are 1% opaque: macOS passes a click on a

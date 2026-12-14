@@ -84,12 +84,15 @@ final class Hud {
     private lazy var decoration: Decoration = {
         let d = Decoration()
         d.resize = { [weak self] by in self?.resize(by: by) }
+        d.menu = { [weak self] e, v in self?.onTabMenu?(e, v) }
         return d
     }()
     private var lastSlideEnd: UInt64 = 0
     /// Whether the frame shows, and where its resize tab is, for the round.
     var framed: Bool { decoration.visible }
     var resizeTab: CGRect { decoration.tabScreenRect }
+    /// A right click on the frame's tab: HUD mode's manager gives it its menu (R4.9).
+    var onTabMenu: ((NSEvent, NSView) -> Void)?
 
     init(display: Display) { self.display = display }
 
