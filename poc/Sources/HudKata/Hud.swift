@@ -49,7 +49,7 @@ final class Hud {
     private(set) var window: AXUIElement?
     private(set) var pid: pid_t = 0
     private(set) var frame: CGRect = .zero
-    private(set) var shown = true
+    private(set) var shown = true { didSet { if shown { watchKeyboard() } } }
     private var busy = false
     private var picture: CGImage?
     /// Where the window is in its picture, which holds its shadow around it.
@@ -239,8 +239,48 @@ final class Hud {
         return what
     }
 
-    /// Whether the window has the focus: its app frontmost, and it that app's focused window.
+    /// The app that has the keyboard, which isn't always the frontmost one: a panel that doesn't
+    /// activate its app (iTerm2's hotkey window, HUD mode's own) takes the keyboard from the front app.
+    static func keyboardApp() -> pid_t? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.2)
+        guard let app = AX.attribute(system, kAXFocusedApplicationAttribute) else { return nil }
+        var p: pid_t = 0
+        guard AXUIElementGetPid(app as! AXUIElement, &p) == .success else { return nil }
+        return p
+    }
+
+    /// While the HUD is in view, a look four times a second at which app has the keyboard: another
+    /// app's panel can take it without making that app active, which no notification of the HUD's
+    /// app tells (the owner's Mac: iTerm2's hotkey window, Dec 14). HudKata's own panels don't count.
+    private var keyboardWatch: Timer?
+    private var keyboardHadIt: pid_t?
+    private func watchKeyboard() {
+        guard keyboardWatch == nil, window != nil else { return }
+        keyboardHadIt = nil
+        keyboardWatch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keyboardTick() }
+        }
+    }
+
+    private func keyboardTick() {
+        guard shown, window != nil else {
+            keyboardWatch?.invalidate()
+            keyboardWatch = nil
+            return
+        }
+        guard let k = Self.keyboardApp(), k != keyboardHadIt else { return }
+        keyboardHadIt = k
+        if k != pid && k != ProcessInfo.processInfo.processIdentifier {
+            log("hud \(number): the keyboard went to pid \(k)")
+            focusMoved()
+        }
+    }
+
+    /// Whether the window has the focus: its app frontmost, it that app's focused window, and no other
+    /// app's panel holding the keyboard (HudKata's own may).
     private func hasFocus() -> Bool {
+        if let k = Self.keyboardApp(), k != pid, k != ProcessInfo.processInfo.processIdentifier { return false }
         guard let w = window, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
         let app = AXUIElementCreateApplication(pid)
         guard let focused = AX.attribute(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return false }

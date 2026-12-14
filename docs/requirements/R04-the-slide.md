@@ -33,8 +33,9 @@ R4.6. **Reversing.** The hotkey pressed during a slide reverses it from where th
 the time that is left in proportion to the distance.
 
 R4.7. **Sliding out when the focus leaves.** A shown HUD slides out when the focus leaves its window,
-for another of its app's windows or another app, once the focus has settled (a quarter second); HUD
-mode taking the keyboard doesn't count. **Slide out when the focus leaves** turns it off for a HUD.
+for another of its app's windows or another app, once the focus has settled (a quarter second). That
+includes another app's panel taking the keyboard without that app becoming the active one, as
+iTerm2's hotkey window does. HUD mode taking the keyboard doesn't count. **Slide out when the focus leaves** turns it off for a HUD.
 
 R4.8. **A picture looks like the window.** When a picture slides (R5.1), it has the window's size,
 corners and shadow, so the user can't tell it from the window.
@@ -46,6 +47,7 @@ the bottom, standing on the top right. A right click on the tab opens the same m
 teardrop (R10.3). The tab is the only way
 to resize the window: dragging it moves the window's free sides, the window staying docked; the
 window's own edges don't resize it (A2.11). The frame shows only while the HUD's window has the
-focus: it goes the moment the focus leaves, before any slide out (R4.7), and comes back with the
+focus (which another app's panel can take without that app becoming the active one, as iTerm2's
+hotkey window does): it goes the moment the focus leaves, before any slide out (R4.7), and comes back with the
 focus. The frame goes as the HUD slides out
 (`docs/mockups/hud-mode`, 4).

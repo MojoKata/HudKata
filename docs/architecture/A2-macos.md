@@ -195,5 +195,8 @@ so its rounded corners are never cut where strips meet. The strips are 1% opaque
 window's fully clear pixels through to the window under it, and a clear strip let the window be
 resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
 out. Being above every app's windows, they go too the moment the window loses the focus (its app's
-focused-window, deactivated and activated notifications), so another app's window never shows under
+focused-window, deactivated and activated notifications; and, while the HUD is in view, a look four
+times a second at the app Accessibility's system-wide element says has the keyboard, since another
+app's non-activating panel, such as iTerm2's hotkey window, takes it with no notification from the
+HUD's app; HudKata's own panels don't count), so another app's window never shows under
 a frame that isn't its own, nor has its clicks taken by the strips; they come back with the focus.
