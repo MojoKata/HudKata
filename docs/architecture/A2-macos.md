@@ -157,12 +157,12 @@ A2.10. **The HUD window and HUD mode** (R10).
   tab's bottom right (its layers' anchor); and, over the quarter of the display it opens onto, the
   teardrops' panel, which ignores the mouse.
 - **The HUD window's place:** a fixed 64 × 108 points (a parked window's 87 points and shadow) in the
-  bottom-right corner of the right-most display, unless the Dock's window lies over that spot. The
-  Dock's window is found in the window list (owner "Dock", at the Dock's window level, and smaller
-  than any display: the Dock process has a display-sized window at that level too), so its
-  rectangle shows the display it is on, its side and its reach; the screen's visible frame doesn't
-  (it takes off the Dock's height or width whether or not the Dock reaches the corner, and only on
-  the Dock's display). Over the spot, the HUD window goes just above a Dock along the bottom, or just
+  bottom-right corner of the right-most display, unless the Dock lies over that spot. The Dock is
+  found through Accessibility, as its bar, the Dock app's list (`AXList`), with its place and size,
+  which show the display it is on, its side and its reach. Not from the window list: the Dock draws
+  itself in one display-sized window at its level. Nor from the screen's visible frame, which takes
+  off the Dock's height or width whether or not the Dock reaches the corner, and only on the Dock's
+  display. Over the spot, the HUD window goes just above a Dock along the bottom, or just
   left of one on the right. It is placed again when the displays change
   (`didChangeScreenParametersNotification`), and when a look every 3 seconds finds the Dock moved.
 - **Taking the keyboard without the focus:** HUD mode makes the HUD window the key window
