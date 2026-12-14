@@ -367,7 +367,9 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let side = drops.frame.width
         // The HUD window's center in the drops' panel (y up from its bottom, at the HUD window's bottom right).
         let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
-        let size: CGFloat = 28, radius: CGFloat = 116, gap: CGFloat = 92
+        // The longer taper (issue #22): the first rank 16 points farther out, so the tips stay as clear
+        // of the HUD window, and the ranks 122 points apart, so a tip doesn't reach the rank inside it.
+        let size: CGFloat = 28, radius: CGFloat = 132, gap: CGFloat = 122
         let lo: CGFloat = 94, hi: CGFloat = 176
         var placed = 0, rank = 0
         while placed < huds.count {
@@ -409,11 +411,12 @@ final class HudWindow: NSObject, NSWindowDelegate {
 
     private func drop(for hud: Hud, size: CGFloat, toward hub: CGPoint, at: CGPoint) -> CALayer {
         let container = CALayer()
-        container.bounds = CGRect(x: -size * 2, y: -size * 2, width: size * 4, height: size * 4)
+        container.bounds = CGRect(x: -size * 2.5, y: -size * 2.5, width: size * 5, height: size * 5)
         container.position = at
         let phi = atan2(hub.y - at.y, hub.x - at.x)
         let shape = CAShapeLayer()
-        shape.path = Shapes.drop(size: size, reach: size * 1.8, phi: phi)
+        // The taper 2.35 times the round end's radius, to hold the number (issue #22).
+        shape.path = Shapes.drop(size: size, reach: size * 2.35, phi: phi)
         shape.fillColor = Palette.muted(hud.color).cgColor
         shape.strokeColor = hud.color.cgColor
         shape.lineWidth = 4
@@ -423,19 +426,24 @@ final class HudWindow: NSObject, NSWindowDelegate {
         shape.shadowRadius = 6
         shape.shadowOffset = CGSize(width: 0, height: -3)
         container.addSublayer(shape)
+        // The number, upright, in the taper toward the HUD window (issue #22): 16 points, its center
+        // 1.29 times the round end's radius out, where the taper holds it at every angle of the fan.
         let number = CATextLayer()
         number.string = "\(hud.number)"
-        number.font = NSFont.boldSystemFont(ofSize: 18)
-        number.fontSize = 18
+        number.font = NSFont.boldSystemFont(ofSize: 16)
+        number.fontSize = 16
         number.foregroundColor = hud.color.cgColor
         number.alignmentMode = .center
         number.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        number.frame = CGRect(x: -16, y: 0, width: 32, height: 22)
+        let n = CGPoint(x: cos(phi) * size * 1.29, y: sin(phi) * size * 1.29)
+        number.frame = CGRect(x: n.x - 14, y: n.y - 10.5, width: 28, height: 20)
         container.addSublayer(number)
+        // The app's icon, filling the round end.
         let icon = CALayer()
         icon.contents = NSRunningApplication(processIdentifier: hud.pid)?.icon
         icon.contentsGravity = .resizeAspect
-        icon.frame = CGRect(x: -10, y: -20, width: 20, height: 20)
+        let iconSide = (size * 1.15).rounded()
+        icon.frame = CGRect(x: -iconSide / 2, y: -iconSide / 2, width: iconSide, height: iconSide)
         container.addSublayer(icon)
         return container
     }
@@ -511,16 +519,65 @@ final class StripView: NSView {
     private var last: NSPoint?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-    override func mouseDown(with event: NSEvent) { last = NSEvent.mouseLocation }
+    /// The cursor over it: a hand that grabs on the tab (it drags), the arrow over a strip (not macOS's
+    /// resize cursor for the window's edge, which doesn't resize). HudKata is never the active app, and
+    /// cursor rects work only in the active app's key window, so a tracking area that works always sets
+    /// it as the mouse enters and moves.
+    private var tracking: NSTrackingArea?
+    private var wanted: NSCursor { onDrag == nil ? .arrow : (last == nil ? .openHand : .closedHand) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+    /// How often the mouse was heard coming in and moving, for the round.
+    static var heard = (entered: 0, moved: 0)
+    override func mouseEntered(with event: NSEvent) {
+        StripView.heard.entered += 1
+        wanted.set()
+    }
+    override func mouseMoved(with event: NSEvent) {
+        StripView.heard.moved += 1
+        wanted.set()
+    }
+    override func mouseExited(with event: NSEvent) { if last == nil { NSCursor.arrow.set() } }
+    override func mouseDown(with event: NSEvent) {
+        last = NSEvent.mouseLocation
+        wanted.set()
+    }
     override func mouseDragged(with event: NSEvent) {
         guard let onDrag, let l = last else { return }
         let p = NSEvent.mouseLocation
         onDrag(CGSize(width: p.x - l.x, height: l.y - p.y))  // y down, as Accessibility's
         last = p
     }
-    override func mouseUp(with event: NSEvent) { last = nil }
-    override func resetCursorRects() {
-        if onDrag != nil { addCursorRect(bounds, cursor: .crosshair) } else { addCursorRect(bounds, cursor: .arrow) }
+    override func mouseUp(with event: NSEvent) {
+        last = nil
+        wanted.set()
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: wanted) }
+}
+
+/// The window server lets an app that isn't the active one set the cursor only when its connection
+/// says so: "SetsCursorInBackground", a private property (no public way exists; menu bar utilities use
+/// it). Looked up at run time, so a macOS without it only loses the cursor. A2.11.
+enum BackgroundCursor {
+    private(set) static var result: String = "not tried"
+    static func allow() {
+        guard result == "not tried" else { return }
+        typealias Default = @convention(c) () -> Int32
+        typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        let h = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW)
+        guard let d = dlsym(h, "_CGSDefaultConnection"), let s = dlsym(h, "CGSSetConnectionProperty") else {
+            result = "not found"
+            return
+        }
+        let cid = unsafeBitCast(d, to: Default.self)()
+        let err = unsafeBitCast(s, to: SetProperty.self)(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+        result = err == 0 ? "set" : "error \(err)"
     }
 }
 
@@ -536,6 +593,7 @@ final class Decoration {
     private(set) var tabScreenRect = CGRect.zero
 
     init() {
+        BackgroundCursor.allow()
         for i in 0..<4 {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
@@ -559,8 +617,8 @@ final class Decoration {
             panels.append(p)
             lines.append(line)
         }
-        tabNumber.fontSize = 13
-        tabNumber.font = NSFont.boldSystemFont(ofSize: 13)
+        tabNumber.fontSize = 17
+        tabNumber.font = NSFont.boldSystemFont(ofSize: 17)
         tabNumber.foregroundColor = NSColor.white.cgColor
         tabNumber.alignmentMode = .center
         tabNumber.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -609,7 +667,7 @@ final class Decoration {
         if edge != .right { sides.append(CGRect(x: line.maxX - h, y: line.minY - h, width: strip, height: line.height + strip)) }
         if edge != .top { sides.append(CGRect(x: line.minX - h, y: line.minY - h, width: line.width + strip, height: strip)) }
         if edge != .bottom { sides.append(CGRect(x: line.minX - h, y: line.maxY - h, width: line.width + strip, height: strip)) }
-        let tabW: CGFloat = 46, tabH: CGFloat = 20
+        let tabW: CGFloat = 60, tabH: CGFloat = 26  // 30% larger than the mockup's 46 x 20 (the owner, Dec 14)
         let corner = Self.tabCorner(edge)
         let tab = CGRect(x: corner.right ? line.maxX + h - tabW : line.minX - h,
                          y: corner.below ? line.maxY : line.minY - tabH, width: tabW, height: tabH)
@@ -631,13 +689,13 @@ final class Decoration {
         }
         // The tab: half height, rounded away from the line, square where it meets it, with the number.
         let t = CGMutablePath()
-        t.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: tabW, height: tabH), cornerWidth: 8, cornerHeight: 8, transform: nil))
-        t.addRect(CGRect(x: 0, y: corner.below ? tabH - 8 : 0, width: tabW, height: 8))
+        t.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: tabW, height: tabH), cornerWidth: 10, cornerHeight: 10, transform: nil))
+        t.addRect(CGRect(x: 0, y: corner.below ? tabH - 10 : 0, width: tabW, height: 10))
         lines[3].path = t
         lines[3].fillColor = color.cgColor
         lines[3].strokeColor = nil
         tabNumber.string = "\(number)"
-        tabNumber.frame = CGRect(x: 0, y: corner.below ? 1 : 3, width: tabW, height: tabH - 4)
+        tabNumber.frame = CGRect(x: 0, y: corner.below ? 2 : 4, width: tabW, height: tabH - 6)
         CATransaction.commit()
         for p in panels {
             p.invalidateCursorRects(for: p.contentView!)
@@ -827,7 +885,7 @@ final class HudManager {
 
     private func key(_ e: NSEvent) {
         let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
-        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])  // not .function: arrows have it
         if mods == .command, chars == "q" {
             close(giveFocusBack: true)
             quit()
@@ -841,6 +899,10 @@ final class HudManager {
         } else if chars == "h" {
             close(giveFocusBack: false)
             bindOrGiveBack()
+        } else if let edge = [kVK_UpArrow: Edge.top, kVK_DownArrow: .bottom, kVK_LeftArrow: .left,
+                              kVK_RightArrow: .right][Int(e.keyCode)] {
+            close(giveFocusBack: false)
+            bindOnEdge(edge)
         } else {
             note("key \(chars) does nothing yet")
         }
@@ -860,7 +922,17 @@ final class HudManager {
     }
 
     /// H: the remembered window becomes a HUD, or, a HUD already, is given back as it was.
-    func bindOrGiveBack() {
+    /// An arrow in HUD mode (R10.4): the remembered window a HUD on that edge, or, if it is one
+    /// already, moved there.
+    func bindOnEdge(_ edge: Edge) {
+        guard let r = remembered else { return note("\(edge.rawValue): no window") }
+        if let hud = huds.first(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) {
+            return moveHud(hud.number, to: edge)
+        }
+        bindOrGiveBack(edge: edge)
+    }
+
+    func bindOrGiveBack(edge: Edge = .top) {
         guard let r = remembered else { return note("H: no window") }
         if let i = huds.firstIndex(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) {
             let hud = huds.remove(at: i)
@@ -872,6 +944,7 @@ final class HudManager {
         let hud = Hud(display: display)
         hud.number = n
         hud.color = Palette.colors[(n - 1) % Palette.colors.count]
+        hud.edge = edge
         let did = hud.bind(window: r.window, pid: r.pid)
         hud.onTabMenu = { [weak self, weak hud] event, view in
             guard let self, let hud else { return }
@@ -879,7 +952,7 @@ final class HudManager {
         }
         huds.append(hud)
         huds.sort { $0.number < $1.number }
-        note("H: HUD \(n): \(did)")
+        note("H: HUD \(n) (\(edge.rawValue)): \(did)")
     }
 
     /// HUD `n`'s menu, on a right click on its teardrop or its frame's tab: Left, Top, Right, Bottom,

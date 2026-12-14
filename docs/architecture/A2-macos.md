@@ -191,7 +191,12 @@ dragged; and the tab, whose right click pops up the HUD's menu, as its teardrop'
 sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
-so its rounded corners are never cut where strips meet. The strips are 1% opaque: macOS passes a click on a
+so its rounded corners are never cut where strips meet. Cursor rects work only in the active app's
+key window, and HudKata is never the active app, so the cursor (a hand on the tab, grabbing as it
+drags; the arrow over a strip) is set by a tracking area that works always, as the mouse enters and
+moves. The window server ignores a cursor set by an app that isn't the active one unless its
+connection has the private property "SetsCursorInBackground"; HudKata sets it, looked up at run time
+(no public way exists), so a macOS without it only loses the cursor. The strips are 1% opaque: macOS passes a click on a
 window's fully clear pixels through to the window under it, and a clear strip let the window be
 resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
 out. Being above every app's windows, they go too the moment the window loses the focus (its app's

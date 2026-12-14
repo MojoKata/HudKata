@@ -106,7 +106,7 @@ def drops(img, center, n):
     """The HUDs as teardrops, tips at the HUD window, fanned over the quarter it opens onto, in ranks."""
     cx, cy = center
     d = ImageDraw.Draw(img)
-    radius, rank_gap, size = 170, 92, 28
+    radius, rank_gap, size = 170, 122, 28  # the gap: room for the longer taper (Dec 14)
     lo, hi = 94, 176  # from up (90 degrees) to left (180), inset from both ends
     placed, rank = 0, 0
     while placed < n:
@@ -139,24 +139,69 @@ def muted(c):
     return tuple(int(v * 0.38 + b * 0.62) for v, b in zip(c, (22, 24, 40))) + (240,)
 
 
-def teardrop(img, at, toward, size, color, number, app):
+def teardrop(img, at, toward, size, color, number, app, scale=1.0):
+    """A HUD's teardrop (the owner, Dec 14): its number in the tapered end, toward the HUD window; its
+    app's icon, larger, filling the round end."""
     px, py = at
     tx, ty = toward
     phi = math.atan2(ty - py, tx - px)  # direction to the HUD window
-    reach, border = size * 1.8, 4
+    size *= scale
+    reach, border = size * 2.35, 4 * scale  # a longer taper, to hold the number
     layer = Image.new("RGBA", img.size)
     ImageDraw.Draw(layer).polygon(drop_outline(px, py, phi, size, reach), fill=(0, 0, 0, 120))
-    img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(6 * S)), (0, 3 * S))
+    img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(6 * S * scale)), (0, int(3 * S * scale)))
     d = ImageDraw.Draw(img)
     # a thick bright border: the bright drop, and the muted one inside it
     d.polygon(drop_outline(px, py, phi, size, reach), fill=color + (255,))
     inner = size - border
     d.polygon(drop_outline(px, py, phi, inner, reach - border * reach / size * 1.15), fill=muted(color))
-    # the number in the bright color, and the app's icon (small) below it
-    d.text((px * S, (py - 8) * S), str(number), font=font(18, "Bold"), fill=color, anchor="mm")
-    ix, iy, isz = px - 9, py + 3, 18
-    d.rounded_rectangle([ix * S, iy * S, (ix + isz) * S, (iy + isz) * S], radius=5 * S, fill=(255, 255, 255, 240))
-    d.text(((ix + isz / 2) * S, (iy + isz / 2) * S), app, font=font(11, "Bold"), fill=color, anchor="mm")
+    # the number, in the bright color, upright, in the taper
+    nx, ny = px + math.cos(phi) * size * 1.29, py + math.sin(phi) * size * 1.29
+    d.text((nx * S, ny * S), str(number), font=font(int(16 * scale), "Bold"), fill=color, anchor="mm")
+    # the app's icon, large, filling the round end (the letters stand in for icons)
+    isz = size * 1.15
+    ix, iy = px - isz / 2, py - isz / 2
+    d.rounded_rectangle([ix * S, iy * S, (ix + isz) * S, (iy + isz) * S], radius=isz * 0.22 * S, fill=(255, 255, 255, 240))
+    d.text((px * S, py * S), app, font=font(int(20 * scale), "Bold"), fill=color, anchor="mm")
+
+
+def teardrop_before(img, at, toward, size, color, number, app, scale=1.0):
+    """The teardrop as built until now (Dec 13's mockup): the number above a small icon, both in the
+    round end."""
+    px, py = at
+    tx, ty = toward
+    phi = math.atan2(ty - py, tx - px)
+    size *= scale
+    reach, border = size * 1.8, 4 * scale
+    layer = Image.new("RGBA", img.size)
+    ImageDraw.Draw(layer).polygon(drop_outline(px, py, phi, size, reach), fill=(0, 0, 0, 120))
+    img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(6 * S * scale)), (0, int(3 * S * scale)))
+    d = ImageDraw.Draw(img)
+    d.polygon(drop_outline(px, py, phi, size, reach), fill=color + (255,))
+    inner = size - border
+    d.polygon(drop_outline(px, py, phi, inner, reach - border * reach / size * 1.15), fill=muted(color))
+    d.text((px * S, (py - 8 * scale) * S), str(number), font=font(int(18 * scale), "Bold"), fill=color, anchor="mm")
+    isz = 18 * scale
+    ix, iy = px - 9 * scale, py + 3 * scale
+    d.rounded_rectangle([ix * S, iy * S, (ix + isz) * S, (iy + isz) * S], radius=5 * scale * S, fill=(255, 255, 255, 240))
+    d.text(((ix + isz / 2) * S, (iy + isz / 2) * S), app, font=font(int(11 * scale), "Bold"), fill=color, anchor="mm")
+
+
+def compare():
+    """Before and after, one HUD's teardrop at three times its size, at three angles of the fan."""
+    w, h = 1200, 640
+    img = Image.new("RGBA", (w * S, h * S), (34, 40, 72, 255))
+    d = ImageDraw.Draw(img)
+    d.text((40 * S, 30 * S), "Before", font=font(26, "Bold"), fill=(255, 255, 255))
+    d.text((40 * S, 330 * S), "After: the number in the taper, a larger icon in the round end", font=font(26, "Bold"),
+           fill=(255, 255, 255))
+    for row, draw in enumerate([teardrop_before, teardrop]):
+        for k, deg in enumerate([100, 135, 170]):  # the fan's angles: up, diagonal, left of the HUD window
+            a = math.radians(deg)
+            cx, cy = 260 + k * 340, 160 + row * 300
+            hub = (cx - math.cos(a) * 400, cy + math.sin(a) * 400)
+            draw(img, (cx, cy), hub, 28, PALETTE[k], k + 1, APPS[k], scale=2.4)
+    return img
 
 
 def caption(img, text, low=False):
@@ -219,4 +264,5 @@ caption(img, "3. Eleven HUDs: a second rank farther out")
 save(img, "3-active-11.png")
 
 save(framed_hud(), "4-framed.png")
+compare().resize((1200, 640), Image.LANCZOS).convert("RGB").save(OUT / "5-teardrop-before-after.png")
 print("wrote", sorted(p.name for p in OUT.glob("*.png")))

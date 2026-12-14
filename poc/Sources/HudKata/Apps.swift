@@ -94,6 +94,12 @@ enum Mouse {
 }
 
 extension Mouse {
+    /// The mouse moved to `p`, no button down.
+    static func move(to p: CGPoint) {
+        CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
+                mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    }
+
     /// A left click at `p`, as a person would.
     static func click(at p: CGPoint) async {
         let source = CGEventSource(stateID: .hidSystemState)

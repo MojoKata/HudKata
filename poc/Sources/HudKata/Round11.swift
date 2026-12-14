@@ -324,6 +324,45 @@ enum Round11 {
         PrefixTaps.key(kVK_ANSI_H)
         await pause(1.0)
         out["givenBack"] = ["huds": manager.huds.map(\.number), "frame": rect(AX.frame(target)), "original": rect(original)] as [String: Any]
+        // The prefix, then an arrow (R10.4): the note, given back, a HUD again, on the bottom; then the
+        // up arrow on it moves it to the top. Its frame's tab, 60 x 26, and the hand over it.
+        var arrows: [String: Any] = [:]
+        text.app.activate()
+        AX.raise(target)
+        _ = Round6.waitFocused(text.app.processIdentifier)
+        pump(0.5)
+        await cmdCmd()
+        PrefixTaps.key(kVK_DownArrow)
+        await pause(1.5)
+        if let made = manager.huds.first(where: { $0.window.map { CFEqual($0, target) } ?? false }) {
+            arrows["down"] = ["number": made.number, "edge": made.edge.rawValue, "shown": made.shown, "framed": made.framed,
+                              "frame": rect(AX.frame(target)), "tab": rect(made.resizeTab)] as [String: Any]
+            let tab = made.resizeTab
+            Mouse.move(to: CGPoint(x: tab.midX - 20, y: tab.midY - 40))
+            await pause(0.3)
+            let away = NSCursor.currentSystem
+            Mouse.move(to: CGPoint(x: tab.midX, y: tab.midY))
+            await pause(0.3)
+            Mouse.move(to: CGPoint(x: tab.midX + 3, y: tab.midY))
+            await pause(0.3)
+            let over = NSCursor.currentSystem
+            let hand = NSCursor.openHand
+            func same(_ c: NSCursor?) -> Bool { c.map { $0.hotSpot == hand.hotSpot && $0.image.size == hand.image.size } ?? false }
+            arrows["cursor"] = ["awayIsHand": same(away), "overIsHand": same(over),
+                                "backgroundCursor": BackgroundCursor.result,
+                                "heard": ["entered": StripView.heard.entered, "moved": StripView.heard.moved],
+                                "over": over.map { "\($0.hotSpot) \($0.image.size)" } ?? "none",
+                                "hand": "\(hand.hotSpot) \(hand.image.size)"] as [String: Any]
+            await record("arrow-bottom", seconds: 0.3) {}
+            await cmdCmd()
+            PrefixTaps.key(kVK_UpArrow)
+            await pause(2.5)
+            arrows["up"] = ["number": made.number, "edge": made.edge.rawValue, "shown": made.shown,
+                            "frame": rect(AX.frame(target))] as [String: Any]
+        } else {
+            arrows["error"] = "no HUD for the note"
+        }
+        out["arrows"] = arrows
         out["events"] = manager.events
         out["hudEvents"] = hud.events
         manager.restoreAll()
