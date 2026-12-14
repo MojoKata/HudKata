@@ -10,7 +10,8 @@ icon = defines["icns"]
 background = defines["background"]
 format = "UDZO"
 filesystem = "HFS+"
-window_rect = ((200, 120), (640, 440))
+# the background is 640 x 440; the window is that and its title bar
+window_rect = ((200, 120), (640, 470))
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False
