@@ -144,14 +144,21 @@ final class HudWindow: NSObject, NSWindowDelegate {
         }
         panel.becomesKeyOnlyIfNeeded = false
         panel.delegate = self
-        // The teardrops take clicks (a click toggles that HUD, a right click picks its edge); the
-        // clear rest of the panel passes them through. It never takes the keyboard (borderless).
-        drops.ignoresMouseEvents = false
+        // The teardrops take clicks in HUD mode (a click toggles that HUD, a right click picks its
+        // edge); the clear rest of the panel passes them through. It never takes the keyboard
+        // (borderless). Closed, the panel is off the screen: a clear window still takes the mouse's
+        // moves, and the hover of the apps under it stopped (the owner's Mac, Dec 14).
+        drops.ignoresMouseEvents = true
         view.wantsLayer = true
         view.onClick = { [weak self] in self?.onClick?() }
         view.onKey = { [weak self] e in self?.onKey?(e) }
         view.onMenu = { [weak self] e, v in self?.onMenu?(e, v) }
-        panel.contentView = view
+        // The panel holds the view: idle, the panel is the tab alone and the view, the pop's size,
+        // reaches out past its left and top (fitPanel).
+        let holder = NSView()
+        holder.wantsLayer = true
+        holder.addSubview(view)
+        panel.contentView = holder
         let dropsView = DropsView()
         dropsView.wantsLayer = true
         dropsView.hit = { [weak self] p in self?.dropAt(p) }
@@ -255,8 +262,8 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let w = s.width, h = s.height
         // The panel is 20% larger, for the pop; the tab sits in its bottom-right corner.
         let pw = w * 1.25, ph = h * 1.25
-        panel.setFrame(NSRect(x: s.maxX - pw, y: Hud.mainHeight - s.maxY, width: pw, height: ph), display: true)
         view.frame = NSRect(x: 0, y: 0, width: pw, height: ph)
+        fitPanel(popped: active)
         tabRect = CGRect(x: pw - w, y: 0, width: w, height: h)
         let markCenter = CGPoint(x: tabRect.midX, y: h / 2)
         center = CGPoint(x: s.midX, y: s.midY)
@@ -307,9 +314,25 @@ final class HudWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The panel: the pop's size in HUD mode; idle, the tab alone, so its clear room for the pop
+    /// doesn't take the mouse from the apps under it. The view stays put on the display.
+    private func fitPanel(popped: Bool) {
+        let s = spot
+        let pw = view.frame.width, ph = view.frame.height
+        let frame = popped ? NSRect(x: s.maxX - pw, y: Hud.mainHeight - s.maxY, width: pw, height: ph)
+                           : NSRect(x: s.minX, y: Hud.mainHeight - s.maxY, width: s.width, height: s.height)
+        panel.setFrame(frame, display: true)
+        view.setFrameOrigin(NSPoint(x: popped ? 0 : -(pw - s.width), y: 0))
+    }
+
+    /// The panels' frames, for the round: the HUD window's, and the teardrops' panel's while on screen.
+    var panelFrame: CGRect { panel.frame }
+    var dropsOnScreen: Bool { drops.isVisible }
+
     /// Cmd, Cmd: orange, 20% larger, the HUDs out as teardrops, and the keyboard.
     func activate(huds: [Hud]) {
         active = true
+        fitPanel(popped: true)
         look(active: true, animated: true)
         showDrops(huds)
         panel.makeKeyAndOrderFront(nil)
@@ -323,6 +346,11 @@ final class HudWindow: NSObject, NSWindowDelegate {
         hideDrops()
         if panel.isKeyWindow { panel.resignKey() }
         panel.orderFrontRegardless()
+        // Back to the tab alone once the pop has settled, unless HUD mode opened again.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !active { fitPanel(popped: false) }
+        }
     }
 
     var isKey: Bool { panel.isKeyWindow }
@@ -374,6 +402,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
             }
             rank += 1
         }
+        drops.ignoresMouseEvents = false
         drops.orderFrontRegardless()
         panel.orderFrontRegardless()
     }
@@ -417,14 +446,24 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let leaving = dropLayers
         dropLayers = []
         dropSpots = []
+        drops.ignoresMouseEvents = true
+        // Off the screen once they've fallen back, unless HUD mode opened again meanwhile.
+        let offScreen = { [weak self] in
+            guard let self, !self.active else { return }
+            self.drops.orderOut(nil)
+        }
         guard animated, !leaving.isEmpty else {
             leaving.forEach { $0.removeFromSuperlayer() }
+            if animated { offScreen() }
             return
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.18)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeIn))
-        CATransaction.setCompletionBlock { leaving.forEach { $0.removeFromSuperlayer() } }
+        CATransaction.setCompletionBlock {
+            leaving.forEach { $0.removeFromSuperlayer() }
+            MainActor.assumeIsolated { offScreen() }
+        }
         for layer in leaving {
             layer.position = hub
             layer.opacity = 0
