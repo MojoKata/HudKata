@@ -156,8 +156,8 @@ def teardrop(img, at, toward, size, color, number, app, scale=1.0):
     inner = size - border
     d.polygon(drop_outline(px, py, phi, inner, reach - border * reach / size * 1.15), fill=muted(color))
     # the number, in the bright color, upright, in the taper
-    nx, ny = px + math.cos(phi) * size * 1.36, py + math.sin(phi) * size * 1.36
-    d.text((nx * S, ny * S), str(number), font=font(int(13 * scale), "Bold"), fill=color, anchor="mm")
+    nx, ny = px + math.cos(phi) * size * 1.29, py + math.sin(phi) * size * 1.29
+    d.text((nx * S, ny * S), str(number), font=font(int(16 * scale), "Bold"), fill=color, anchor="mm")
     # the app's icon, large, filling the round end (the letters stand in for icons)
     isz = size * 1.15
     ix, iy = px - isz / 2, py - isz / 2
