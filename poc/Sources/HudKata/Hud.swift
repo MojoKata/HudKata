@@ -162,9 +162,19 @@ final class Hud {
     /// mouse; docked and centered, so its width changes by twice the drag), then goes back to its edge.
     private func resize(by: CGSize) {
         guard let w = window, shown, !busy, let current = AX.frame(w) else { return }
-        let size = CGSize(width: max(160, current.width + by.width * 2), height: max(120, current.height + by.height))
-        AX.setSize(w, size)
-        AX.setPosition(w, dockedOrigin(for: AX.size(w) ?? size))
+        // The tab's corner (Decoration.tabCorner) grows the window away from it; along the edge the
+        // window stays centered, so it grows both ways there.
+        let size: CGSize
+        switch edge {
+        case .top: size = CGSize(width: current.width + by.width * 2, height: current.height + by.height)
+        case .bottom: size = CGSize(width: current.width + by.width * 2, height: current.height - by.height)
+        case .left: size = CGSize(width: current.width + by.width, height: current.height + by.height * 2)
+        case .right: size = CGSize(width: current.width - by.width, height: current.height + by.height * 2)
+        }
+        let room = CGSize(width: display.visibleRight - display.visibleLeft, height: display.visibleBottom - display.visibleTop)
+        let fitted = CGSize(width: min(room.width, max(160, size.width)), height: min(room.height, max(120, size.height)))
+        AX.setSize(w, fitted)
+        AX.setPosition(w, dockedOrigin(for: AX.size(w) ?? fitted))
         frame = AX.frame(w) ?? frame
         decorate()
     }

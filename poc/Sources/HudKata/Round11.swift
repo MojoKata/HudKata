@@ -195,14 +195,24 @@ enum Round11 {
         // Its edge: each of the four, the window first made larger than 90% of the display, so the cap
         // shows (one display here: the left-most and right-most are the main one).
         var edges: [String: Any] = [:]
+        // On each, its frame (R4.9): open on that edge, the tab at that edge's corner, and a drag of the
+        // tab toward the window shrinking it (along the edge both ways, as the window stays centered).
         if let w = hud.window {
-            AX.setSize(w, CGSize(width: d.width - 10, height: d.height - 40))
+            AX.setSize(w, CGSize(width: 600, height: 400))
             pump(0.5)
             edges["before"] = rect(AX.frame(w))
             for e in [Edge.left, .bottom, .right, .top] {
                 manager.moveHud(1, to: e)
                 await pause(2.5)
-                edges[e.rawValue] = ["frame": rect(AX.frame(w)), "edge": hud.edge.rawValue, "shown": hud.shown] as [String: Any]
+                let framed = AX.frame(w)
+                let tab = hud.resizeTab
+                let c = Decoration.tabCorner(e)
+                let inward = CGVector(dx: c.right ? -40 : 40, dy: c.below ? -30 : 30)
+                await record("frame-\(e.rawValue)", seconds: 1.0) {
+                    await Mouse.drag(from: CGPoint(x: tab.midX, y: tab.midY), by: inward)
+                }
+                edges[e.rawValue] = ["frame": rect(framed), "edge": hud.edge.rawValue, "shown": hud.shown, "framed": hud.framed,
+                                     "tab": rect(tab), "afterTabDrag": rect(AX.frame(w))] as [String: Any]
             }
         }
         // The cap itself: macOS kept TextEdit inside the display's visible part, under the cap, so the
