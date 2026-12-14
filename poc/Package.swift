@@ -4,9 +4,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "HudPoC",
+    name: "HudKata",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "HudPoC", path: "Sources/HudPoC"),
+        .executableTarget(name: "HudKata", path: "Sources/HudKata"),
     ]
 )

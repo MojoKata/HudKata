@@ -19,8 +19,11 @@ keeps nothing else: no pictures (R8.4), no logs of what the user does.
 
 R1.5. **Distribution.**
 
-- macOS: a `.dmg` for each of the two, holding `HudKata.app`, signed with one identity from
-  release to release, so the permissions the user grants it (R8.1) last across updates (A2.7).
+- macOS: a `.dmg` for each of the two, holding `HudKata.app` (bundle id `com.mojokata.hudkata`),
+  signed with one identity from release to release, so the permissions the user grants it (R8.1)
+  last across updates (A2.7). The `.dmg` opens to its own window: HudKata's icon, an arrow with
+  "Drag", and Applications; under them a help file for the first start and the license
+  (`docs/mockups/dmg-window`).
 - Windows: an installer for the current user, without a UAC prompt.
 - Linux: an AppImage, with HudKata's GNOME Shell extension and KWin script for the Wayland sessions
   that need them (A4.2).

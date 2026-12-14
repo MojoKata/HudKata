@@ -11,7 +11,9 @@ A2.1. **The prefix** (R3).
   a key between the taps, a tap too long, or two different modifiers reset them. A `.flagsChanged`
   event's key code tells the left key from the right (`kVK_Command`, `kVK_RightCommand`, and so on),
   for the side Settings picks. Round 11 opened HUD mode with Cmd, Cmd, Ctrl, Ctrl and Option,
-  Option alike.
+  Option alike, and Ctrl, Ctrl also brought up macOS's "Do you want to enable Dictation? … press
+  the Control key twice": on a keyboard without a Globe key (the runners'), it is Dictation's
+  default shortcut. Its prompt took the focus, and once closed HUD mode as it opened.
 - **No global hotkeys.** HudKata registers none (`RegisterEventHotKey` would, with no permission;
   macOS 15 refuses one whose only modifiers are Option, or Option and Shift,
   [Apple's forums](https://developer.apple.com/forums/thread/763878)). The proof of concept also tried

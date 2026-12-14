@@ -7,15 +7,17 @@ slide's frames and contact sheets, and a screenshot and recording of the run.
 
 ## On a Mac, from the `dev` draft release
 
-Each merge to master packages HudPoC.app and puts it in the repository's Releases as the draft
+Each merge to master packages HudKata.app, in a .dmg that opens to its own window
+(`docs/mockups/dmg-window`; `packaging/dmg_art.py` draws it and the icon, dmgbuild makes the .dmg), and
+puts it in the repository's Releases as the draft
 pre-release `dev` (only people with write access see it), with steps for opening it: drag it to
-Applications, **Open Anyway** once in System Settings › Privacy & Security, then turn HudPoC on under
+Applications, **Open Anyway** once in System Settings › Privacy & Security, then turn HudKata on under
 **Accessibility** and **Screen & System Audio Recording** and open it again. Its menu bar item says how
-to use it, and **Quit HudPoC** brings the window back first. It is signed with the development
-certificate "HudKata Dev (CI)", so the permissions last from build to build. If HudPoC is listed and
+to use it, and **Quit HudKata** brings the window back first. It is signed with the development
+certificate "HudKata Dev (CI)", so the permissions last from build to build. If HudKata is listed and
 checked in both but still asks, an older build's grants are in the way: clear them once with
-`tccutil reset Accessibility com.mojokata.hudkata.poc` and
-`tccutil reset ScreenCapture com.mojokata.hudkata.poc` (A2.7).
+`tccutil reset Accessibility com.mojokata.hudkata` and
+`tccutil reset ScreenCapture com.mojokata.hudkata` (A2.7).
 
 ## On a Mac, from source
 
@@ -31,7 +33,7 @@ swift build -c release --package-path poc
 **Try the HUD:**
 
 ```sh
-poc/.build/release/HudPoC hud
+poc/.build/release/HudKata hud
 ```
 
 The HUD window, HudKata's mark, sits in the bottom-right corner of the right-most display. Focus a
@@ -40,10 +42,10 @@ frame of its color, with its number on a tab at the bottom right, the only way t
 **Cmd, Cmd** then shows the HUDs as teardrops; **1**–**9** slide one in or out, **Esc** closes. **H** on a
 HUD's window gives it back as it was. A HUD slides out when the focus leaves it. Ctrl, Ctrl and
 Option, Option work as the prefix too, and so does a click on the HUD window. Ctrl+C in the terminal,
-or **Quit HudPoC** in the menu bar, brings the windows back.
+or **Quit HudKata** in the menu bar, brings the windows back.
 
 **Run a round's spikes** (they open TextEdit and Safari, and hide and show them):
 
 ```sh
-poc/.build/release/HudPoC ~/Desktop/hudpoc
+poc/.build/release/HudKata ~/Desktop/hudkata-poc
 ```

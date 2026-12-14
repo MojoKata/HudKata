@@ -1,13 +1,21 @@
-// HudPoC hud: the HUD, for a person to try: Ctrl+Option+Cmd+H docks the focused window to the top
+// HudKata hud: the HUD, for a person to try: Ctrl+Option+Cmd+H docks the focused window to the top
 //   edge, then slides it out and in; Ctrl+C quits, bringing it back.
-// HudPoC RESULTS_DIR [ROUND]: runs a round's spikes (7 by default; 6; 4, with round 5's; 3; 1 for rounds 1 and 2's) and
+// HudKata RESULTS_DIR [ROUND]: runs a round's spikes (7 by default; 6; 4, with round 5's; 3; 1 for rounds 1 and 2's) and
 //   writes RESULTS_DIR/results.json, with pictures beside it.
 import AppKit
 
 let args = CommandLine.arguments
+
+// HudKata --set-icon IMAGE FILE: gives FILE the icon IMAGE, for packaging (the .dmg's text files).
+if args.count == 4 && args[1] == "--set-icon" {
+    let ok = MainActor.assumeIsolated {
+        NSWorkspace.shared.setIcon(NSImage(contentsOfFile: args[2]), forFile: args[3], options: [])
+    }
+    exit(ok ? 0 : 1)
+}
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
 let round = args.count > 2 ? args[2] : "11"
-/// The HUD for a person: `HudPoC hud` in a terminal, or HudPoC.app opened (no arguments in a bundle).
+/// The HUD for a person: `HudKata hud` in a terminal, or HudKata.app opened (no arguments in a bundle).
 let bundled = Bundle.main.bundlePath.hasSuffix(".app")
 let interactive = (args.count > 1 && args[1] == "hud") || (bundled && args.count == 1)
 if !interactive { try? FileManager.default.createDirectory(at: results, withIntermediateDirectories: true) }
@@ -50,7 +58,7 @@ func runMain() async {
             if bundled {
                 Permissions.ask(accessibility: permissions["accessibility"] as? Bool == true)
             } else {
-                log("HudPoC needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
+                log("HudKata needs Accessibility and Screen Recording for the terminal it runs in (poc/README.md)")
             }
             exit(1)
         }

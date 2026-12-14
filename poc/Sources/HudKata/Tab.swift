@@ -5,7 +5,7 @@
 import AppKit
 
 /// The tab's content: every click inside it is the tab's (its image views would take them), and the
-/// first one counts, though HudPoC is never the active app (by default a first click only activates).
+/// first one counts, though HudKata is never the active app (by default a first click only activates).
 final class TabView: NSView {
     var onClick: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

@@ -2,7 +2,7 @@
 # runner, whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent,
 # so the app is started straight from a step, never with `open`. What the spikes measured, their
 # pictures, and a screenshot and recording of the run are the run's artifact. It also packages
-# HudPoC.app in a .dmg; on a push to master, `dev` makes that the draft pre-release `dev`, for the
+# HudKata.app in a .dmg; on a push to master, `dev` makes that the draft pre-release `dev`, for the
 # final look on a Mac (poc/packaging/release-dev.sh), the only job that writes to the repository.
 name: poc
 
@@ -39,19 +39,38 @@ jobs:
           screencapture -x results/desktop-start.png || echo "no screenshot"
           screencapture -v -V 120 -x results/run.mov > results/recording.log 2>&1 &
           recorder=$!
-          poc/.build/release/HudPoC results 2>&1 | tee results/log.txt
-          echo "HudPoC exited with ${PIPESTATUS[0]}" | tee -a results/log.txt
+          poc/.build/release/HudKata results 2>&1 | tee results/log.txt
+          echo "HudKata exited with ${PIPESTATUS[0]}" | tee -a results/log.txt
           screencapture -x results/desktop-end.png || echo "no screenshot"
           sleep 2
           kill -INT "$recorder" 2>/dev/null || true
           wait "$recorder" || true
 
+      - name: Packaging tools
+        if: always()
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pack"
+          "$RUNNER_TEMP/pack/bin/pip" install --quiet pillow==13.0.0 dmgbuild==2.0.0
+
       - name: Package the app
         if: always()
         env:
+          PACK_PYTHON: ${{ runner.temp }}/pack/bin/python
           HUDPOC_SIGNING_P12: ${{ secrets.HUDPOC_SIGNING_P12 }}
           HUDPOC_SIGNING_PASSWORD: ${{ secrets.HUDPOC_SIGNING_PASSWORD }}
         run: sh poc/packaging/package.sh "$GITHUB_SHA" dist
+
+      - name: The .dmg's window, as Finder shows it
+        if: always()
+        run: |
+          dmg=$(ls dist/*.dmg | head -1)
+          mount=$(hdiutil attach -nobrowse -noautoopen "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          echo "mounted at $mount"; ls -la "$mount"
+          open "$mount"
+          sleep 4
+          screencapture -x results/dmg-window.png || echo "no screenshot"
+          osascript -e 'tell application "Finder" to close every window' || true
+          hdiutil detach "$mount" || hdiutil detach -force "$mount" || true
 
       - name: Keep the app
         if: always()
@@ -62,7 +81,7 @@ jobs:
 
       - name: Keep any crash reports
         if: always()
-        run: cp ~/Library/Logs/DiagnosticReports/HudPoC* results/ 2>/dev/null || echo "no crash reports"
+        run: cp ~/Library/Logs/DiagnosticReports/HudKata* results/ 2>/dev/null || echo "no crash reports"
 
       - name: Keep the results
         if: always()

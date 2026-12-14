@@ -1,7 +1,13 @@
 #!/bin/sh
-# package.sh COMMIT OUT: HudPoC.app from the release build (swift build -c release --package-path poc),
-# signed, in OUT/HudPoC-<short commit>-arm64.dmg with an Applications shortcut, and its .sha256 beside
-# it. Run from the repository's top folder, on a Mac.
+# package.sh COMMIT OUT: HudKata.app from the release build (swift build -c release --package-path poc),
+# signed, in OUT/HudKata-<short commit>-arm64.dmg, and its .sha256 beside it. Run from the
+# repository's top folder, on a Mac, with PACK_PYTHON a Python that has Pillow and dmgbuild (the
+# workflow's pinned ones).
+#
+# The .dmg opens to its own window (docs/mockups/dmg-window): HudKata, an arrow with "Drag" and
+# Applications; under them "Fix Mac won't open.txt" and the license. dmg_art.py draws the icon and
+# the window; iconutil and tiffutil make the .icns and the background's two sizes in one; HudKata's
+# own --set-icon gives the text files their small icons; dmgbuild makes the .dmg (dmg_settings.py).
 #
 # (Inside the `if` below, the shell doesn't stop at a failure, so each step of sign_dev says its own.)
 #
@@ -16,9 +22,18 @@ COMMIT=$1 OUT=$2
 SHORT=$(printf '%.7s' "$COMMIT")
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/hudpoc.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT INT TERM
-APP="$WORK/stage/HudPoC.app"
-mkdir -p "$APP/Contents/MacOS" "$OUT"
-cp poc/.build/release/HudPoC "$APP/Contents/MacOS/HudPoC"
+PY=${PACK_PYTHON:-python3}
+ART="$WORK/art"
+STAGE="$WORK/stage"
+APP="$STAGE/HudKata.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
+# the icon and the window's pictures
+"$PY" poc/packaging/dmg_art.py icon "$ART"
+iconutil -c icns "$ART/HudKata.iconset" -o "$ART/HudKata.icns"
+"$PY" poc/packaging/dmg_art.py window "$ART"
+tiffutil -cathidpicheck "$ART/background.png" "$ART/background@2x.png" -out "$ART/background.tiff" >/dev/null
+cp poc/.build/release/HudKata "$APP/Contents/MacOS/HudKata"
+cp "$ART/HudKata.icns" "$APP/Contents/Resources/HudKata.icns"
 sed "s/COMMIT/$SHORT/" poc/packaging/Info.plist > "$APP/Contents/Info.plist"
 sign_dev() {
     KC="$WORK/sign.keychain-db"
@@ -47,9 +62,23 @@ else
 fi
 codesign --verify "$APP"
 if [ -n "${KC:-}" ]; then security delete-keychain "$KC" 2>/dev/null || true; fi
-ln -s /Applications "$WORK/stage/Applications"
-DMG="$OUT/HudPoC-$SHORT-arm64.dmg"
+# the help file and the license, with their small icons
+cp poc/packaging/fix-mac-wont-open.txt "$STAGE/Fix Mac won't open.txt"
+cp LICENSE "$STAGE/LICENSE.txt"
+for f in "$STAGE/Fix Mac won't open.txt" "$STAGE/LICENSE.txt"; do
+    "$APP/Contents/MacOS/HudKata" --set-icon "$ART/text-icon.png" "$f" || echo "no icon for $f" >&2
+done
+DMG="$OUT/HudKata-$SHORT-arm64.dmg"
 rm -f "$DMG"
-hdiutil create -volname "HudPoC $SHORT" -srcfolder "$WORK/stage" -fs HFS+ -format UDZO "$DMG" >/dev/null
+# dmgbuild's hdiutil step fails now and then on CI's Macs: three tries
+tries=0
+DMGBUILD="$(dirname "$PY")/dmgbuild"
+[ -x "$DMGBUILD" ] || DMGBUILD=dmgbuild
+until "$DMGBUILD" -s poc/packaging/dmg_settings.py -D stage="$STAGE" -D icns="$ART/HudKata.icns" \
+        -D background="$ART/background.tiff" "HudKata" "$DMG"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 3 ] || { echo "package.sh: dmgbuild failed $tries times" >&2; exit 1; }
+    sleep 5
+done
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 echo "$DMG"
