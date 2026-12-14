@@ -31,5 +31,6 @@ the default). It drops no key: whatever is typed between, or after, reaches the 
 always; HUD mode then takes the keys only because its window takes the keyboard (R10.2). While
 secure input is on (a password field has the focus), macOS doesn't show HudKata the taps; a click on
 the HUD window still opens HUD mode, and Settings says so beside the double tap (A2.1). A double tap
-of Cmd or Ctrl is a Dictation shortcut macOS offers, and some apps and launchers take a double tap
-of their own; Settings shows the choices without a check of what else uses them.
+of Ctrl is macOS's own Dictation shortcut by default on a keyboard without a Globe key, so Settings
+warns when Ctrl is chosen; a double tap of Cmd is a Dictation shortcut the user may choose; and some
+apps and launchers take a double tap of their own.

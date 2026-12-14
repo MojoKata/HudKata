@@ -121,9 +121,10 @@ enum Round11 {
             }
         }
 
-        // The other prefixes: Ctrl, Ctrl and Option, Option open HUD mode too; Esc closes it.
+        // Option, Option opens HUD mode too; Esc closes it. (Not Ctrl, Ctrl: on a keyboard without a
+        // Globe key, the runners', it is macOS's default Dictation shortcut, whose prompt takes the focus.)
         var prefixes: [String: Any] = [:]
-        for m in ["Ctrl", "Option"] {
+        for m in ["Option"] {
             PrefixTaps.seen = []
             await cmdCmd(m)
             log("prefix \(m): seen \(PrefixTaps.seen)")
@@ -132,10 +133,10 @@ enum Round11 {
             await pause(0.6)
             prefixes[m] = ["opened": opened, "closedByEsc": !manager.modeOpen] as [String: Any]
         }
-        // Cmd tapped, then Ctrl tapped: two different modifiers aren't the prefix.
+        // Cmd tapped, then Option tapped: two different modifiers aren't the prefix.
         PrefixTaps.tap("Cmd")
         try? await Task.sleep(nanoseconds: 90_000_000)
-        PrefixTaps.tap("Ctrl")
+        PrefixTaps.tap("Option")
         await pause(0.5)
         prefixes["mixed"] = ["opened": manager.modeOpen] as [String: Any]
         if manager.modeOpen {
