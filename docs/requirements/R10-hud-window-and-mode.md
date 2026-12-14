@@ -2,9 +2,11 @@
 
 R10.1. **The HUD window.** While HudKata runs, the HUD window is on screen: a tab flush with the
 bottom-right corner of the right-most display (the one no other display joins), rounded on its open
-side, dark, with HudKata's own mark (`docs/mockups/hud-mode`, 1). It stays clear of the Dock where the
-Dock lies over the corner, covers the corners of parked HUD windows (R5.6), and a click on it opens
-HUD mode: it is the prefix's equal (R3.1), and the way in while secure input keeps the double tap
+side, dark, with HudKata's own mark (`docs/mockups/hud-mode`, 1). Its size never changes: it is just
+large enough to cover the corner of a window parked there, and its shadow (R5.6). Where the Dock lies
+over that corner, it sits just above a Dock along the bottom, or just left of a Dock on the right,
+and it follows the Dock when the Dock moves, changes size or goes to another display. A click on it
+opens HUD mode: it is the prefix's equal (R3.1), and the way in while secure input keeps the double tap
 from HudKata.
 
 R10.2. **Opening HUD mode.** The prefix (R3.6), or a click on the HUD window, opens HUD mode: HudKata

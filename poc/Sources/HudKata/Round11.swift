@@ -47,6 +47,32 @@ enum Round11 {
         pump(0.5)
         await record("idle", seconds: 0.3) {}
 
+        // The HUD window and the Dock: its fixed size, where it sits by the Dock, and following the Dock
+        // to the right and back (System Events sets the Dock's side, as Settings does).
+        func dockSide(_ side: String) -> String {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            task.arguments = ["-e", "tell application \"System Events\" to tell dock preferences to set screen edge to \(side)"]
+            let pipe = Pipe()
+            task.standardError = pipe
+            task.standardOutput = pipe
+            do { try task.run() } catch { return "\(error)" }
+            task.waitUntilExit()
+            return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        }
+        var dock: [String: Any] = ["bottom": ["dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot),
+                                              "dockWindows": HudWindow.dockWindows().map { rect($0) }] as [String: Any]]
+        let toRight = dockSide("right")
+        await pause(4.5)
+        dock["right"] = ["osascript": toRight, "dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot),
+                         "dockWindows": HudWindow.dockWindows().map { rect($0) }] as [String: Any]
+        await record("dock-right", seconds: 0.3) {}
+        let back = dockSide("bottom")
+        await pause(4.5)
+        dock["back"] = ["osascript": back, "dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot)] as [String: Any]
+        out["dock"] = dock
+        log("dock: \(dock)")
+
         // TextEdit's note in front, then Cmd, Cmd and H.
         let target = AX.windows(pid: text.app.processIdentifier).first { AX.title($0).hasPrefix("note.txt") } ?? text.window
         let original = AX.frame(target)

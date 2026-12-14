@@ -146,43 +146,117 @@ final class HudWindow: NSObject, NSWindowDelegate {
         view.layer?.addSublayer(markLayer)
     }
 
-    /// Places the HUD window at the bottom-right corner of the right-most display: over what macOS
-    /// keeps on screen of a window parked there (40 by 87 points) and its shadow, and up far enough
-    /// to clear the Dock where it lies over the corner.
-    func place() {
+    /// Its size, fixed: over what macOS keeps on screen of a window parked in the corner (87 points tall
+    /// at the bottom, 40 wide at the side) and its shadow (R10.1).
+    static let size = CGSize(width: 64, height: 108)
+    /// Where it is (Accessibility's coordinates), and where the Dock was when it was placed.
+    private(set) var spot = CGRect.zero
+    private(set) var dockSeen: CGRect?
+    private var watch: Timer?
+    private var screens: NSObjectProtocol?
+
+    /// The Dock's window, as the window server has it: its rectangle shows the display it's on, its side,
+    /// and how far it reaches; none when it's hidden (auto-hide) or gone.
+    static func dockRect() -> CGRect? {
+        // Not from the window list: the Dock draws itself in a display-sized window at its level, the
+        // only one there (round 11). Accessibility has the Dock's bar as its list (AXList), with its
+        // place and size; while it is hidden (auto-hide), that is off every display.
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+        let app = AXUIElementCreateApplication(dock.processIdentifier)
+        let children = (AX.attribute(app, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        for child in children where (AX.attribute(child, kAXRoleAttribute) as? String) == (kAXListRole as String) {
+            if let f = AX.frame(child), f.width > 20, f.height > 20,
+               NSScreen.screens.contains(where: { s in
+                   CGRect(x: s.frame.minX, y: Hud.mainHeight - s.frame.maxY, width: s.frame.width, height: s.frame.height).intersects(f)
+               }) {
+                return f
+            }
+        }
+        return nil
+    }
+
+    /// The Dock's windows at the Dock's level, for dockRect and the round's log.
+    static func dockWindows() -> [CGRect] {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let level = Int(CGWindowLevelForKey(.dockWindow))
+        return list.compactMap { w in
+            guard (w[kCGWindowOwnerName as String] as? String) == "Dock", (w[kCGWindowLayer as String] as? Int) == level,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: b)
+        }
+    }
+
+    /// The bottom-right corner of the right-most display, unless the Dock lies over that spot: then just
+    /// above a Dock along the bottom, or just left of one on the right. Its size never changes.
+    static func spotFor(dock: CGRect?) -> CGRect {
         let corner = Hud.parkingCorner()
-        let dockTop = Hud.dockTop(atCorner: corner)
-        let w: CGFloat = 64
-        let top = min(corner.y - 87 - 18, dockTop - 76)
-        screenRect = CGRect(x: corner.x - w, y: top, width: w, height: corner.y - top)
+        var r = CGRect(x: corner.x - size.width, y: corner.y - size.height, width: size.width, height: size.height)
+        if let dock, dock.intersects(r.insetBy(dx: -2, dy: -2)) {
+            if dock.width >= dock.height { r.origin.y = dock.minY - size.height } else { r.origin.x = dock.minX - size.width }
+        }
+        return r
+    }
+
+    /// Places the HUD window (R10.1), and keeps it placed: again when the displays change, and when the
+    /// Dock has moved, which a look every 3 seconds sees.
+    func place() {
+        layOut(Self.spotFor(dock: Self.dockRect()), dock: Self.dockRect())
+        if watch == nil {
+            watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.replaceIfMoved() }
+            }
+            screens = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                             object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.replaceIfMoved() }
+            }
+        }
+    }
+
+    private func replaceIfMoved() {
+        guard !active else { return }
+        let dock = Self.dockRect()
+        let s = Self.spotFor(dock: dock)
+        if s != spot {
+            log("hud window: moved for the Dock (\(rect(dock))): \(rect(spot)) -> \(rect(s))")
+            layOut(s, dock: dock)
+        }
+    }
+
+    private func layOut(_ s: CGRect, dock: CGRect?) {
+        spot = s
+        dockSeen = dock
+        screenRect = s
+        let corner = Hud.parkingCorner()
+        let flush = abs(s.maxX - corner.x) < 0.5 && abs(s.maxY - corner.y) < 0.5
+        let w = s.width, h = s.height
         // The panel is 20% larger, for the pop; the tab sits in its bottom-right corner.
-        let pw = w * 1.25, ph = screenRect.height * 1.25
-        panel.setFrame(NSRect(x: corner.x - pw, y: Hud.mainHeight - corner.y, width: pw, height: ph), display: false)
+        let pw = w * 1.25, ph = h * 1.25
+        panel.setFrame(NSRect(x: s.maxX - pw, y: Hud.mainHeight - s.maxY, width: pw, height: ph), display: true)
         view.frame = NSRect(x: 0, y: 0, width: pw, height: ph)
-        tabRect = CGRect(x: pw - w, y: 0, width: w, height: screenRect.height)
-        // The mark: centered on the tab above the Dock.
-        let markCenter = CGPoint(x: tabRect.midX, y: (corner.y - dockTop) + (dockTop - top) / 2)
-        center = CGPoint(x: corner.x - w / 2, y: corner.y - markCenter.y)
+        tabRect = CGRect(x: pw - w, y: 0, width: w, height: h)
+        let markCenter = CGPoint(x: tabRect.midX, y: h / 2)
+        center = CGPoint(x: s.midX, y: s.midY)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // Grow from the display's corner: the body's anchor is the tab's bottom right.
+        // Grow from its bottom right: the body's anchor is the tab's bottom right.
         body.frame = view.bounds
         body.anchorPoint = CGPoint(x: 1, y: 0)
         body.position = CGPoint(x: view.bounds.maxX, y: 0)
         body.bounds = view.bounds
-        body.path = Shapes.tab(tabRect, radius: 14)
+        // Flush with the display's corner, rounded on its open side; elsewhere (by the Dock), all round.
+        body.path = flush ? Shapes.tab(tabRect, radius: 14)
+                          : CGPath(roundedRect: tabRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
         markLayer.frame = view.bounds
         markLayer.anchorPoint = CGPoint(x: 1, y: 0)
         markLayer.position = CGPoint(x: view.bounds.maxX, y: 0)
         markLayer.bounds = view.bounds
-        let t = CGAffineTransform(translationX: markCenter.x, y: markCenter.y)
-        var tt = t
-        markLayer.path = Shapes.mark(18).copy(using: &tt)
+        var t = CGAffineTransform(translationX: markCenter.x, y: markCenter.y)
+        markLayer.path = Shapes.mark(18).copy(using: &t)
         CATransaction.commit()
         look(active: false, animated: false)
-        // The drops' panel: the quarter of the display the HUD window opens onto.
+        // The drops' panel: the quarter of the display the HUD window opens onto, from its bottom right.
         let side: CGFloat = 620
-        drops.setFrame(NSRect(x: corner.x - side, y: Hud.mainHeight - corner.y, width: side, height: side), display: false)
+        drops.setFrame(NSRect(x: s.maxX - side, y: Hud.mainHeight - s.maxY, width: side, height: side), display: false)
         drops.contentView?.frame = NSRect(x: 0, y: 0, width: side, height: side)
         panel.orderFrontRegardless()
     }
@@ -239,9 +313,8 @@ final class HudWindow: NSObject, NSWindowDelegate {
         hideDrops(animated: false)
         guard let root = drops.contentView?.layer else { return }
         let side = drops.frame.width
-        // The HUD window's center in the drops' panel (y up from its bottom, at the display's corner).
-        let corner = Hud.parkingCorner()
-        let hub = CGPoint(x: side - (corner.x - center.x), y: corner.y - center.y)
+        // The HUD window's center in the drops' panel (y up from its bottom, at the HUD window's bottom right).
+        let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
         let size: CGFloat = 28, radius: CGFloat = 116, gap: CGFloat = 92
         let lo: CGFloat = 94, hi: CGFloat = 176
         var placed = 0, rank = 0
@@ -314,9 +387,8 @@ final class HudWindow: NSObject, NSWindowDelegate {
     }
 
     private func hideDrops(animated: Bool = true) {
-        let corner = Hud.parkingCorner()
         let side = drops.frame.width
-        let hub = CGPoint(x: side - (corner.x - center.x), y: corner.y - center.y)
+        let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
         let leaving = dropLayers
         dropLayers = []
         guard animated, !leaving.isEmpty else {
