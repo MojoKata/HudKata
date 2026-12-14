@@ -154,8 +154,16 @@ A2.10. **The HUD window and HUD mode** (R10).
 
 - **Two panels** at the overlay's level, on every Space: the HUD window (`NSPanel`, non-activating,
   its `canBecomeKey` true), 20% larger than its idle tab so the tab can pop up into it, from the
-  display's corner (its layers' anchor); and, over the quarter of the display it opens onto, the
+  tab's bottom right (its layers' anchor); and, over the quarter of the display it opens onto, the
   teardrops' panel, which ignores the mouse.
+- **The HUD window's place:** a fixed 64 × 108 points (a parked window's 87 points and shadow) in the
+  bottom-right corner of the right-most display, unless the Dock's window lies over that spot. The
+  Dock's window is found in the window list (owner "Dock", at the Dock's window level), so its
+  rectangle shows the display it is on, its side and its reach; the screen's visible frame doesn't
+  (it takes off the Dock's height or width whether or not the Dock reaches the corner, and only on
+  the Dock's display). Over the spot, the HUD window goes just above a Dock along the bottom, or just
+  left of one on the right. It is placed again when the displays change
+  (`didChangeScreenParametersNotification`), and when a look every 3 seconds finds the Dock moved.
 - **Taking the keyboard without the focus:** HUD mode makes the HUD window the key window
   (`makeKeyAndOrderFront`); being non-activating, it takes the keys without making HudKata the active
   app, so the app in front stays in front. It closes when it stops being key (a click elsewhere), and
