@@ -60,10 +60,12 @@ enum Round11 {
             task.waitUntilExit()
             return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         }
-        var dock: [String: Any] = ["bottom": ["dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot)] as [String: Any]]
+        var dock: [String: Any] = ["bottom": ["dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot),
+                                              "dockWindows": HudWindow.dockWindows().map { rect($0) }] as [String: Any]]
         let toRight = dockSide("right")
         await pause(4.5)
-        dock["right"] = ["osascript": toRight, "dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot)] as [String: Any]
+        dock["right"] = ["osascript": toRight, "dock": rect(HudWindow.dockRect()), "hudWindow": rect(manager.window.spot),
+                         "dockWindows": HudWindow.dockWindows().map { rect($0) }] as [String: Any]
         await record("dock-right", seconds: 0.3) {}
         let back = dockSide("bottom")
         await pause(4.5)

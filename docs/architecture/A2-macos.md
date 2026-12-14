@@ -158,7 +158,8 @@ A2.10. **The HUD window and HUD mode** (R10).
   teardrops' panel, which ignores the mouse.
 - **The HUD window's place:** a fixed 64 × 108 points (a parked window's 87 points and shadow) in the
   bottom-right corner of the right-most display, unless the Dock's window lies over that spot. The
-  Dock's window is found in the window list (owner "Dock", at the Dock's window level), so its
+  Dock's window is found in the window list (owner "Dock", at the Dock's window level, and smaller
+  than any display: the Dock process has a display-sized window at that level too), so its
   rectangle shows the display it is on, its side and its reach; the screen's visible frame doesn't
   (it takes off the Dock's height or width whether or not the Dock reaches the corner, and only on
   the Dock's display). Over the spot, the HUD window goes just above a Dock along the bottom, or just

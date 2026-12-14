@@ -158,15 +158,24 @@ final class HudWindow: NSObject, NSWindowDelegate {
     /// The Dock's window, as the window server has it: its rectangle shows the display it's on, its side,
     /// and how far it reaches; none when it's hidden (auto-hide) or gone.
     static func dockRect() -> CGRect? {
+        // The Dock process also has a window the size of a display at the Dock's level (round 11: it was
+        // the first listed, and the HUD window went above it, off the display): of the Dock's windows at
+        // its level, those smaller than any display, the largest is the Dock.
+        let displays = NSScreen.screens.map(\.frame.size)
+        return dockWindows().filter { r in
+            r.width > 40 && r.height > 20 && !displays.contains { abs($0.width - r.width) < 1 && abs($0.height - r.height) < 1 }
+        }.max { $0.width * $0.height < $1.width * $1.height }
+    }
+
+    /// The Dock's windows at the Dock's level, for dockRect and the round's log.
+    static func dockWindows() -> [CGRect] {
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         let level = Int(CGWindowLevelForKey(.dockWindow))
-        for w in list where (w[kCGWindowOwnerName as String] as? String) == "Dock" && (w[kCGWindowLayer as String] as? Int) == level {
-            if let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
-               r.width > 40, r.height > 20 {
-                return r
-            }
+        return list.compactMap { w in
+            guard (w[kCGWindowOwnerName as String] as? String) == "Dock", (w[kCGWindowLayer as String] as? Int) == level,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: b)
         }
-        return nil
     }
 
     /// The bottom-right corner of the right-most display, unless the Dock lies over that spot: then just
