@@ -43,8 +43,9 @@ final class HotKey {
 
 @MainActor
 final class Hud {
-    let display: Display
-    var edge: Edge = .top
+    /// The display it slides on (Display.forEdge), and the overlay over it.
+    private(set) var display: Display
+    var edge: Edge = .top { didSet { display = Display.forEdge(edge) } }
     private(set) var window: AXUIElement?
     private(set) var pid: pid_t = 0
     private(set) var frame: CGRect = .zero
@@ -55,7 +56,14 @@ final class Hud {
     private var pictureWindow = CGRect.zero
     /// The window's number in the window server, to see it leave the screen and come back.
     private var windowNumber: CGWindowID = 0
-    private lazy var overlay = Overlay(display: display)
+    private var overlayStore: Overlay?
+    private var overlay: Overlay {
+        if let o = overlayStore, o.display.frameAX == display.frameAX { return o }
+        overlayStore?.hide()
+        let o = Overlay(display: display)
+        overlayStore = o
+        return o
+    }
     /// How the window went out of sight: its app hidden, or (an app with other windows) minimized
     /// while its app was hidden.
     private var away = "appHidden"
@@ -170,7 +178,7 @@ final class Hud {
     /// display (R4.4, R6.1).
     func dock() {
         guard let w = window, var size = AX.size(w) else { return }
-        let room = CGSize(width: display.visibleRight - display.visibleLeft, height: display.visibleBottom - display.menuBar)
+        let room = CGSize(width: display.visibleRight - display.visibleLeft, height: display.visibleBottom - display.visibleTop)
         if size.width > room.width || size.height > room.height {
             size = CGSize(width: min(size.width, room.width), height: min(size.height, room.height))
             AX.setSize(w, size)
@@ -182,13 +190,40 @@ final class Hud {
     private func dockedOrigin(for size: CGSize) -> CGPoint {
         let d = display
         let centerX = ((d.visibleLeft + d.visibleRight - size.width) / 2).rounded()
-        let centerY = ((d.menuBar + d.visibleBottom - size.height) / 2).rounded()
+        let centerY = ((d.visibleTop + d.visibleBottom - size.height) / 2).rounded()
         switch edge {
-        case .top: return CGPoint(x: centerX, y: d.menuBar)
+        case .top: return CGPoint(x: centerX, y: d.visibleTop)
         case .bottom: return CGPoint(x: centerX, y: d.visibleBottom - size.height)
         case .left: return CGPoint(x: d.visibleLeft, y: centerY)
         case .right: return CGPoint(x: d.visibleRight - size.width, y: centerY)
         }
+    }
+
+    /// `size`, no more than 90% of `display` either way; never larger (R4.1).
+    static func capped(_ size: CGSize, to display: Display) -> CGSize {
+        CGSize(width: min(size.width, (display.width * 0.9).rounded(.down)),
+               height: min(size.height, (display.height * 0.9).rounded(.down)))
+    }
+
+    /// Moves the HUD to `newEdge` (R4.1): on that edge's display (Display.forEdge), its window no more
+    /// than 90% of that display either way (it never grows), docked there. Out, it slides in first.
+    func setEdge(_ newEdge: Edge) async -> String {
+        guard let w = window else { return "edge: no window" }
+        if !shown { await toggle() }
+        guard shown, !busy else { return "edge: busy" }
+        busy = true
+        defer { busy = false }
+        edge = newEdge
+        if let size = AX.size(w) {
+            let capped = Self.capped(size, to: display)
+            if capped != size { AX.setSize(w, capped) }
+        }
+        dock()
+        busy = false
+        decorate()
+        let what = "edge \(newEdge.rawValue): \(rect(AX.frame(w))) on the display at \(rect(display.frameAX))"
+        events.append(["did": what])
+        return what
     }
 
     /// The focus left the window: once it has settled (a quarter second, and not just after a slide
@@ -204,6 +239,25 @@ final class Hud {
             if front == pid, let focused, CFEqual(focused, w) { return }
             log("hud \(number): the focus left it; sliding out")
             await toggle()
+        }
+    }
+
+    /// A parked window macOS moved or resized (the owner's Mac: it does, now and then): once it has
+    /// been still 400 ms, back to where and how it was parked (R5.2).
+    private var reparkPending = false
+    private func reparkSoon() {
+        guard !reparkPending else { return }
+        reparkPending = true
+        Task { @MainActor in
+            while ms(since: lastChange) < 400 { try? await Task.sleep(nanoseconds: 20_000_000) }
+            reparkPending = false
+            guard !busy, !shown, away == "parked", let w = window, let want = parkedAt, let now = AX.frame(w) else { return }
+            guard abs(now.minX - want.minX) > 0.5 || abs(now.minY - want.minY) > 0.5
+                    || abs(now.width - want.width) > 0.5 || abs(now.height - want.height) > 0.5 else { return }
+            setFrame(w, want)
+            let event: [String: Any] = ["did": "re-parked", "from": rect(now), "to": rect(AX.frame(w))]
+            events.append(event)
+            log("hud \(number): \(event)")
         }
     }
 
@@ -255,6 +309,7 @@ final class Hud {
             return focusMoved()
         }
         lastChange = now()
+        if !busy, !shown, away == "parked", window != nil { return reparkSoon() }
         guard !busy, shown, !redockPending, window != nil else { return }
         redockPending = true
         changeStartedWith = notification

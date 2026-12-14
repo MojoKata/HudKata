@@ -171,6 +171,66 @@ enum Round11 {
         }
         out["prefixes"] = prefixes
 
+        // HUD 1 in, then: a click on its teardrop slides it out, and again in.
+        if !hud.shown {
+            await cmdCmd()
+            PrefixTaps.key(kVK_ANSI_1)
+            await pause(2.0)
+        }
+        var clicks: [String: Any] = ["shownBefore": hud.shown]
+        await cmdCmd()
+        if let p = manager.window.dropOnScreen(1) {
+            await Mouse.click(at: p)
+            await pause(2.0)
+            clicks["afterFirst"] = hud.shown
+            await cmdCmd()
+            if let q = manager.window.dropOnScreen(1) { await Mouse.click(at: q) }
+            await pause(2.0)
+            clicks["afterSecond"] = hud.shown
+        } else {
+            clicks["error"] = "no teardrop"
+        }
+        out["teardropClicks"] = clicks
+
+        // Its edge: each of the four, the window first made larger than 90% of the display, so the cap
+        // shows (one display here: the left-most and right-most are the main one).
+        var edges: [String: Any] = [:]
+        if let w = hud.window {
+            AX.setSize(w, CGSize(width: d.width - 10, height: d.height - 40))
+            pump(0.5)
+            edges["before"] = rect(AX.frame(w))
+            for e in [Edge.left, .bottom, .right, .top] {
+                manager.moveHud(1, to: e)
+                await pause(2.5)
+                edges[e.rawValue] = ["frame": rect(AX.frame(w)), "edge": hud.edge.rawValue, "shown": hud.shown] as [String: Any]
+            }
+        }
+        // The cap itself: macOS kept TextEdit inside the display's visible part, under the cap, so the
+        // moves above didn't reach it.
+        edges["cap"] = [
+            "display": ["w": d.width, "h": d.height],
+            "2000x1500": rect(CGRect(origin: .zero, size: Hud.capped(CGSize(width: 2000, height: 1500), to: d))),
+            "1000x500": rect(CGRect(origin: .zero, size: Hud.capped(CGSize(width: 1000, height: 500), to: d))),
+            "500x400": rect(CGRect(origin: .zero, size: Hud.capped(CGSize(width: 500, height: 400), to: d))),
+        ] as [String: Any]
+        out["edges"] = edges
+
+        // Out, parked (TextEdit has another window); then moved, as macOS sometimes does: put back.
+        await cmdCmd()
+        PrefixTaps.key(kVK_ANSI_1)
+        await pause(2.0)
+        if let w = hud.window, !hud.shown {
+            let parked = AX.frame(w)
+            AX.setPosition(w, CGPoint(x: 300, y: 300))
+            AX.setSize(w, CGSize(width: 400, height: 300))
+            await pause(0.2)
+            let moved = AX.frame(w)
+            await pause(1.5)
+            out["repark"] = ["parked": rect(parked), "moved": rect(moved), "after": rect(AX.frame(w))] as [String: Any]
+        } else {
+            out["repark"] = ["error": "not out", "shown": hud.shown] as [String: Any]
+        }
+
         // H again on TextEdit's note: given back as it was.
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_1)

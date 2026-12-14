@@ -109,6 +109,21 @@ final class HudWindow: NSObject, NSWindowDelegate {
     var onClick: (() -> Void)?
     var onKey: ((NSEvent) -> Void)?
     var onResign: (() -> Void)?
+    var onDropClick: ((Int) -> Void)?
+    var onDropMenu: ((Int, NSEvent, NSView) -> Void)?
+    /// The teardrops: their HUDs' numbers and centers in the drops' panel, for clicks.
+    private var dropSpots: [(number: Int, at: CGPoint)] = []
+
+    private func dropAt(_ p: CGPoint) -> Int? {
+        dropSpots.first { hypot($0.at.x - p.x, $0.at.y - p.y) < 34 }?.number
+    }
+
+    /// Teardrop `n`'s center on the display (Accessibility's coordinates), for the round's clicks.
+    func dropOnScreen(_ n: Int) -> CGPoint? {
+        guard let spot = dropSpots.first(where: { $0.number == n }) else { return nil }
+        let f = drops.frame
+        return CGPoint(x: f.minX + spot.at.x, y: Hud.mainHeight - (f.minY + spot.at.y))
+    }
 
     override init() {
         panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 140), styleMask: [.borderless, .nonactivatingPanel],
@@ -126,13 +141,18 @@ final class HudWindow: NSObject, NSWindowDelegate {
         }
         panel.becomesKeyOnlyIfNeeded = false
         panel.delegate = self
-        drops.ignoresMouseEvents = true
+        // The teardrops take clicks (a click toggles that HUD, a right click picks its edge); the
+        // clear rest of the panel passes them through. It never takes the keyboard (borderless).
+        drops.ignoresMouseEvents = false
         view.wantsLayer = true
         view.onClick = { [weak self] in self?.onClick?() }
         view.onKey = { [weak self] e in self?.onKey?(e) }
         panel.contentView = view
-        let dropsView = NSView()
+        let dropsView = DropsView()
         dropsView.wantsLayer = true
+        dropsView.hit = { [weak self] p in self?.dropAt(p) }
+        dropsView.onClick = { [weak self] n in self?.onDropClick?(n) }
+        dropsView.onMenu = { [weak self] n, e, v in self?.onDropMenu?(n, e, v) }
         drops.contentView = dropsView
         body.shadowColor = NSColor.black.cgColor
         body.shadowOpacity = 0.45
@@ -326,6 +346,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
                 let a = (lo + (hi - lo) * (CGFloat(j) + 0.5) / CGFloat(here)) * .pi / 180
                 let at = CGPoint(x: hub.x + r * cos(a), y: hub.y + r * sin(a))
                 let layer = drop(for: huds[placed], size: size, toward: hub, at: at)
+                dropSpots.append((huds[placed].number, at))
                 root.addSublayer(layer)
                 dropLayers.append(layer)
                 // Out of the HUD window: from its center, small, to its place.
@@ -391,6 +412,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
         let leaving = dropLayers
         dropLayers = []
+        dropSpots = []
         guard animated, !leaving.isEmpty else {
             leaving.forEach { $0.removeFromSuperlayer() }
             return
@@ -409,6 +431,30 @@ final class HudWindow: NSObject, NSWindowDelegate {
 
     /// Where the drops are on the display, for the round's log.
     var dropCount: Int { dropLayers.count }
+}
+
+/// The teardrops' panel's content: a click on a teardrop is its HUD's, and the first one counts;
+/// a click elsewhere passes through (the panel is clear there).
+final class DropsView: NSView {
+    var hit: ((CGPoint) -> Int?)?
+    var onClick: ((Int) -> Void)?
+    var onMenu: ((Int, NSEvent, NSView) -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { hit?(point) != nil ? self : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if let n = hit?(convert(event.locationInWindow, from: nil)) { onClick?(n) }
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        if let n = hit?(convert(event.locationInWindow, from: nil)) { onMenu?(n, event, self) }
+    }
+}
+
+/// A menu item's action, as a closure.
+final class MenuAction: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func go() { run() }
 }
 
 // MARK: The frame around a HUD in view
@@ -644,6 +690,13 @@ final class HudManager {
             self.note("HUD window lost the keyboard")
             self.close(giveFocusBack: false)
         }
+        window.onDropClick = { [weak self] n in
+            guard let self else { return }
+            self.note("teardrop \(n) clicked")
+            self.close(giveFocusBack: false)
+            self.toggle(n)
+        }
+        window.onDropMenu = { [weak self] n, event, view in self?.edgeMenu(n, event: event, in: view) }
         taps.fired = { [weak self] which in
             self?.note("prefix: \(which), \(which)")
             if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
@@ -737,6 +790,31 @@ final class HudManager {
         huds.append(hud)
         huds.sort { $0.number < $1.number }
         note("H: HUD \(n): \(did)")
+    }
+
+    /// A right click on teardrop `n`: Left, Top, Right, Bottom, its edge checked; a choice moves it there.
+    private var menuActions: [MenuAction] = []
+    private func edgeMenu(_ n: Int, event: NSEvent, in view: NSView) {
+        guard let hud = huds.first(where: { $0.number == n }) else { return }
+        let menu = NSMenu(title: "HUD \(n)")
+        menuActions = []
+        for (title, e) in [("Left", Edge.left), ("Top", .top), ("Right", .right), ("Bottom", .bottom)] {
+            let action = MenuAction { [weak self] in self?.moveHud(n, to: e) }
+            menuActions.append(action)
+            let item = NSMenuItem(title: title, action: #selector(MenuAction.go), keyEquivalent: "")
+            item.target = action
+            item.state = hud.edge == e ? .on : .off
+            menu.addItem(item)
+        }
+        note("teardrop \(n): its edge menu")
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    /// HUD `n` to `edge`, on that edge's display, capped to 90% of it (R4.1).
+    func moveHud(_ n: Int, to edge: Edge) {
+        guard let hud = huds.first(where: { $0.number == n }) else { return }
+        close(giveFocusBack: false)
+        Task { @MainActor in note("HUD \(n): \(await hud.setEdge(edge))") }
     }
 
     /// Every HUD back in view, as quitting must (R7.3).
