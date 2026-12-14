@@ -246,6 +246,18 @@ enum Round11 {
             out["repark"] = ["error": "not out", "shown": hud.shown] as [String: Any]
         }
 
+        // Quitting from HUD mode: Cmd+Q there quits (counted here, not done); its menu has Quit HudKata.
+        var quitting: [String: Any] = ["menu": manager.hudWindowMenu().items.map(\.title)]
+        await cmdCmd()
+        if manager.modeOpen {
+            PrefixTaps.key(kVK_ANSI_Q, flags: .maskCommand)
+            await pause(0.5)
+            quitting["cmdQ"] = ["quitsAsked": manager.quitsAsked, "modeOpen": manager.modeOpen] as [String: Any]
+        } else {
+            quitting["error"] = "HUD mode didn't open"
+        }
+        out["quit"] = quitting
+
         // H again on TextEdit's note: given back as it was.
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_1)

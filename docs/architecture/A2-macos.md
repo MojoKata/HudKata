@@ -160,6 +160,9 @@ A2.10. **The HUD window and HUD mode** (R10).
   within a teardrop's reach, so clicks elsewhere pass through), accepts the first click, and, being
   borderless, never takes the keyboard. A click there slides that HUD; a right click pops up an
   `NSMenu` of the four edges.
+- **Quitting:** HudKata is never the active app, so its menu's Cmd+Q never reaches it; HUD mode's
+  panel, holding the keyboard, takes Cmd+Q itself, and quits as the menu does (every HUD back in
+  view, R7.3). A right click on the HUD window pops up an `NSMenu` with Quit HudKata.
 - **Another edge** (R4.1): the HUD's display follows its edge (the main display for the top and the
   bottom, the left-most or right-most for the sides), and so does its overlay, which covers that
   display; its window's size is capped to 90% of that display before it docks there.

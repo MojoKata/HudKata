@@ -84,11 +84,13 @@ final class KeyPanel: NSPanel {
 final class HudView: NSView {
     var onClick: (() -> Void)?
     var onKey: ((NSEvent) -> Void)?
+    var onMenu: ((NSEvent, NSView) -> Void)?
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { onClick?() }
+    override func rightMouseDown(with event: NSEvent) { onMenu?(event, self) }
     override func keyDown(with event: NSEvent) { onKey?(event) }
 }
 
@@ -109,6 +111,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
     var onClick: (() -> Void)?
     var onKey: ((NSEvent) -> Void)?
     var onResign: (() -> Void)?
+    var onMenu: ((NSEvent, NSView) -> Void)?
     var onDropClick: ((Int) -> Void)?
     var onDropMenu: ((Int, NSEvent, NSView) -> Void)?
     /// The teardrops: their HUDs' numbers and centers in the drops' panel, for clicks.
@@ -147,6 +150,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
         view.wantsLayer = true
         view.onClick = { [weak self] in self?.onClick?() }
         view.onKey = { [weak self] e in self?.onKey?(e) }
+        view.onMenu = { [weak self] e, v in self?.onMenu?(e, v) }
         panel.contentView = view
         let dropsView = DropsView()
         dropsView.wantsLayer = true
@@ -679,11 +683,11 @@ final class PrefixTaps {
     }
 
     /// A key pressed and let go with no modifiers, as a person would, for the round.
-    static func key(_ code: Int) {
+    static func key(_ code: Int, flags: CGEventFlags = []) {
         let source = CGEventSource(stateID: .hidSystemState)
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
-            e?.flags = []
+            e?.flags = flags
             e?.post(tap: .cghidEventTap)
             usleep(30_000)
         }
@@ -721,6 +725,12 @@ final class HudManager {
             self.toggle(n)
         }
         window.onDropMenu = { [weak self] n, event, view in self?.edgeMenu(n, event: event, in: view) }
+        window.onMenu = { [weak self] event, view in
+            guard let self else { return }
+            if self.window.active { self.close(giveFocusBack: true) }
+            self.note("HUD window: its menu")
+            NSMenu.popUpContextMenu(self.hudWindowMenu(), with: event, for: view)
+        }
         taps.fired = { [weak self] which in
             self?.note("prefix: \(which), \(which)")
             if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
@@ -771,7 +781,13 @@ final class HudManager {
 
     private func key(_ e: NSEvent) {
         let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
-        if e.keyCode == UInt16(kVK_Escape) {
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mods == .command, chars == "q" {
+            close(giveFocusBack: true)
+            quit()
+        } else if !mods.isEmpty {
+            note("key \(chars) with \(mods.rawValue) does nothing")
+        } else if e.keyCode == UInt16(kVK_Escape) {
             close(giveFocusBack: true)
         } else if let n = Int(chars), (1...9).contains(n) {
             close(giveFocusBack: false)
@@ -843,6 +859,29 @@ final class HudManager {
 
     /// Every HUD back in view, as quitting must (R7.3).
     func restoreAll() { huds.forEach { $0.restore() } }
+
+    /// Quitting (R7.3, R10.4): what main gives it (every HUD back in view, then exit); the round
+    /// counts it instead.
+    var onQuit: (() -> Void)?
+    private(set) var quitsAsked = 0
+    func quit() {
+        quitsAsked += 1
+        note("quit")
+        onQuit?()
+    }
+
+    /// The HUD window's own menu, on a right click (R10.1): Quit HudKata.
+    private var hudMenuActions: [MenuAction] = []
+    func hudWindowMenu() -> NSMenu {
+        let menu = NSMenu(title: "HudKata")
+        let action = MenuAction { [weak self] in self?.quit() }
+        hudMenuActions = [action]
+        let item = NSMenuItem(title: "Quit HudKata", action: #selector(MenuAction.go), keyEquivalent: "q")
+        item.keyEquivalentModifierMask = .command
+        item.target = action
+        menu.addItem(item)
+        return menu
+    }
 
     var modeOpen: Bool { window.active }
     var dropCount: Int { window.dropCount }
