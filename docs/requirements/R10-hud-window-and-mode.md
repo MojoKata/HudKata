@@ -28,7 +28,8 @@ R10.4. **The keys in HUD mode.**
 | Key | Does |
 |---|---|
 | 1–9 | Slides that HUD in or out (R3.2); a number with no HUD does nothing |
-| H | Makes the remembered window a HUD (R2.2); if it is a HUD already, gives it back (R2.5) |
+| H | Makes the remembered window a HUD (R2.2), on the top edge; if it is a HUD already, gives it back (R2.5) |
+| ↑ ↓ ← → | Makes the remembered window a HUD on that edge: top, bottom, left or right (R4.1); if it is a HUD already, moves it there |
 | Esc | Closes HUD mode |
 | Cmd+Q | Quits HudKata, every HUD back in view first (R7.3) |
 
