@@ -367,7 +367,9 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let side = drops.frame.width
         // The HUD window's center in the drops' panel (y up from its bottom, at the HUD window's bottom right).
         let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
-        let size: CGFloat = 28, radius: CGFloat = 116, gap: CGFloat = 92
+        // The longer taper (issue #22): the first rank 16 points farther out, so the tips stay as clear
+        // of the HUD window, and the ranks 122 points apart, so a tip doesn't reach the rank inside it.
+        let size: CGFloat = 28, radius: CGFloat = 132, gap: CGFloat = 122
         let lo: CGFloat = 94, hi: CGFloat = 176
         var placed = 0, rank = 0
         while placed < huds.count {
@@ -409,11 +411,12 @@ final class HudWindow: NSObject, NSWindowDelegate {
 
     private func drop(for hud: Hud, size: CGFloat, toward hub: CGPoint, at: CGPoint) -> CALayer {
         let container = CALayer()
-        container.bounds = CGRect(x: -size * 2, y: -size * 2, width: size * 4, height: size * 4)
+        container.bounds = CGRect(x: -size * 2.5, y: -size * 2.5, width: size * 5, height: size * 5)
         container.position = at
         let phi = atan2(hub.y - at.y, hub.x - at.x)
         let shape = CAShapeLayer()
-        shape.path = Shapes.drop(size: size, reach: size * 1.8, phi: phi)
+        // The taper 2.35 times the round end's radius, to hold the number (issue #22).
+        shape.path = Shapes.drop(size: size, reach: size * 2.35, phi: phi)
         shape.fillColor = Palette.muted(hud.color).cgColor
         shape.strokeColor = hud.color.cgColor
         shape.lineWidth = 4
@@ -423,19 +426,24 @@ final class HudWindow: NSObject, NSWindowDelegate {
         shape.shadowRadius = 6
         shape.shadowOffset = CGSize(width: 0, height: -3)
         container.addSublayer(shape)
+        // The number, upright, in the taper toward the HUD window (issue #22): 16 points, its center
+        // 1.29 times the round end's radius out, where the taper holds it at every angle of the fan.
         let number = CATextLayer()
         number.string = "\(hud.number)"
-        number.font = NSFont.boldSystemFont(ofSize: 18)
-        number.fontSize = 18
+        number.font = NSFont.boldSystemFont(ofSize: 16)
+        number.fontSize = 16
         number.foregroundColor = hud.color.cgColor
         number.alignmentMode = .center
         number.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        number.frame = CGRect(x: -16, y: 0, width: 32, height: 22)
+        let n = CGPoint(x: cos(phi) * size * 1.29, y: sin(phi) * size * 1.29)
+        number.frame = CGRect(x: n.x - 14, y: n.y - 10.5, width: 28, height: 20)
         container.addSublayer(number)
+        // The app's icon, filling the round end.
         let icon = CALayer()
         icon.contents = NSRunningApplication(processIdentifier: hud.pid)?.icon
         icon.contentsGravity = .resizeAspect
-        icon.frame = CGRect(x: -10, y: -20, width: 20, height: 20)
+        let iconSide = (size * 1.15).rounded()
+        icon.frame = CGRect(x: -iconSide / 2, y: -iconSide / 2, width: iconSide, height: iconSide)
         container.addSublayer(icon)
         return container
     }

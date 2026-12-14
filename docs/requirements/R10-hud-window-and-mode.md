@@ -15,8 +15,9 @@ from the display's corner; the HUDs pop out of it (R10.3); and it takes the keyb
 the focus from the app in front any further than the keys (R10.4).
 
 R10.3. **The HUDs as teardrops.** Each HUD is a teardrop with its tip at the HUD window: filled with a
-muted shade of the HUD's color, a thick border and its number in the bright one, and a small version
-of its app's icon. They fan out over the quarter of the display the HUD window opens onto, in
+muted shade of the HUD's color, a thick border in the bright one, its app's icon filling the round
+end, and its number, in the bright color, in the tapered end toward the HUD window
+(`docs/mockups/hud-mode`, 5). They fan out over the quarter of the display the HUD window opens onto, in
 number order; when an arc is full, the next HUDs go on one farther out (`docs/mockups/hud-mode`, 2
 and 3). They spring out as HUD mode opens and fall back into the HUD window as it closes. A click on
 a teardrop slides its HUD in or out, as its number does (R10.4); a right click opens the HUD's menu,
