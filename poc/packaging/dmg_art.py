@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 WINDOW = (640, 440)
 ICON = 112
 APP_AT, APPS_AT = (160, 160), (480, 160)
-HELP_AT, LICENSE_AT = (250, 340), (390, 340)
+HELP_AT, LICENSE_AT = (250, 322), (390, 322)
 GREY = (236, 234, 230)
 ORANGE = (255, 140, 26)
 ORANGE_DARK = (178, 84, 0)  # 3:1 and more on GREY
@@ -104,7 +104,7 @@ def background(scale):
     d.polygon([(x1, y), (x1 - 24 * scale, y - 14 * scale), (x1 - 24 * scale, y + 14 * scale)], fill=ORANGE_DARK)
     d.text(((x0 + x1) / 2, y - 24 * scale), "Drag", font=font(18 * scale), fill=ORANGE_DARK, anchor="mm")
     # a line between the two rows
-    d.line([(60 * scale, 262 * scale), ((WINDOW[0] - 60) * scale, 262 * scale)], fill=(214, 211, 205), width=scale)
+    d.line([(60 * scale, 250 * scale), ((WINDOW[0] - 60) * scale, 250 * scale)], fill=(214, 211, 205), width=scale)
     return img
 
 

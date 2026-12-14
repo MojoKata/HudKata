@@ -24,6 +24,6 @@ text_size = 13
 icon_locations = {
     "HudKata.app": (160, 160),
     "Applications": (480, 160),
-    "Fix Mac won't open.txt": (250, 340),
-    "LICENSE.txt": (390, 340),
+    "Fix Mac won't open.txt": (250, 322),
+    "LICENSE.txt": (390, 322),
 }
