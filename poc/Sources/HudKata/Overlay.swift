@@ -17,6 +17,10 @@ final class Overlay {
     let displayWidth: CGFloat
     let displayHeight: CGFloat
     let panelHeight: CGFloat
+    /// The display's top left and bottom, in Accessibility's coordinates: any display, not only the main.
+    let originX: CGFloat
+    let bottomY: CGFloat
+    let display: Display
     /// Where the window is in the picture, in points from the picture's top left: the picture may
     /// hold the window's shadow around it.
     private var windowInPicture = CGRect.zero
@@ -30,12 +34,15 @@ final class Overlay {
     private(set) var shadowShown = true
 
     init(display d: Display) {
+        display = d
         displayWidth = d.width
         displayHeight = d.height
         panelHeight = d.height - d.menuBar
+        originX = d.originX
+        bottomY = d.originY + d.height
         // Below the menu bar, so a picture slides out from under it (R4.2.2), and its top edge clips;
         // and below the Dock, as the real windows are (round 3: a picture over the Dock's edge showed).
-        let frame = NSRect(x: 0, y: 0, width: d.width, height: panelHeight)
+        let frame = NSRect(x: d.originX, y: NSScreen.screens[0].frame.height - (d.originY + d.height), width: d.width, height: panelHeight)
         panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
         panel.isOpaque = false
@@ -43,6 +50,7 @@ final class Overlay {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.setFrame(frame, display: false)
         let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
         view.wantsLayer = true
         view.layer?.masksToBounds = true
@@ -59,8 +67,8 @@ final class Overlay {
     /// The picture's origin in the panel when the window it holds is at `axFrame`.
     func position(of axFrame: CGRect) -> CGPoint {
         let size = picture.bounds.size
-        return CGPoint(x: axFrame.minX - windowInPicture.minX,
-                       y: displayHeight - axFrame.maxY - (size.height - windowInPicture.maxY))
+        return CGPoint(x: axFrame.minX - originX - windowInPicture.minX,
+                       y: bottomY - axFrame.maxY - (size.height - windowInPicture.maxY))
     }
 
     /// Where the picture rests fully beyond `edge`, shadow and all, moving straight from `axFrame`.
@@ -165,7 +173,7 @@ final class Overlay {
         cover.contents = image
         cover.contentsScale = scale
         cover.bounds = CGRect(origin: .zero, size: axRect.size)
-        cover.position = CGPoint(x: axRect.minX, y: displayHeight - axRect.maxY)
+        cover.position = CGPoint(x: axRect.minX - originX, y: bottomY - axRect.maxY)
         cover.isHidden = false
         CATransaction.commit()
         panel.orderFrontRegardless()

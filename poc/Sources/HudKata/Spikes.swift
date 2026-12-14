@@ -14,19 +14,40 @@ struct Display {
     let height: CGFloat
     let menuBar: CGFloat
     let scale: CGFloat
-    /// The display less the menu bar and the Dock, in Accessibility's coordinates: its top is `menuBar`.
+    /// The display less the menu bar and the Dock, in Accessibility's coordinates: its top is
+    /// `visibleTop` (`menuBar` on the main display).
     var visibleLeft: CGFloat = 0
     var visibleRight: CGFloat = 0
     var visibleBottom: CGFloat = 0
+    /// Where the display's top left is, in Accessibility's coordinates (the main display's is 0, 0).
+    var originX: CGFloat = 0
+    var originY: CGFloat = 0
+    var visibleTop: CGFloat { originY + menuBar }
+    var frameAX: CGRect { CGRect(x: originX, y: originY, width: width, height: height) }
 
-    static var main: Display {
-        let s = NSScreen.screens[0]
+    static var main: Display { of(NSScreen.screens[0]) }
+
+    static func of(_ s: NSScreen) -> Display {
+        let mainHeight = NSScreen.screens[0].frame.height
         var d = Display(width: s.frame.width, height: s.frame.height,
                         menuBar: s.frame.maxY - s.visibleFrame.maxY, scale: s.backingScaleFactor)
+        d.originX = s.frame.minX
+        d.originY = mainHeight - s.frame.maxY
         d.visibleLeft = s.visibleFrame.minX
         d.visibleRight = s.visibleFrame.maxX
-        d.visibleBottom = s.frame.height - s.visibleFrame.minY
+        d.visibleBottom = mainHeight - s.visibleFrame.minY
         return d
+    }
+
+    /// The display a HUD on `edge` slides on: the main display for the top and the bottom; the
+    /// left-most display for the left, the right-most for the right, the edges of the whole desktop.
+    static func forEdge(_ edge: Edge) -> Display {
+        let screens = NSScreen.screens
+        switch edge {
+        case .top, .bottom: return .main
+        case .left: return of(screens.min { $0.frame.minX < $1.frame.minX } ?? screens[0])
+        case .right: return of(screens.max { $0.frame.maxX < $1.frame.maxX } ?? screens[0])
+        }
     }
 }
 
