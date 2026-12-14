@@ -187,12 +187,16 @@ A2.10. **The HUD window and HUD mode** (R10).
 
 A2.11. **The frame** (R4.9). Four small panels at the overlay's level: one over each of the window's
 three free edges, straddling it where macOS's resize zones are, so the window's own edges can't be
-dragged; and the tab, whose drag sets the window's size through Accessibility (away from the tab's
+dragged; and the tab, whose right click pops up the HUD's menu, as its teardrop's, and whose drag
+sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
 so its rounded corners are never cut where strips meet. The strips are 1% opaque: macOS passes a click on a
 window's fully clear pixels through to the window under it, and a clear strip let the window be
 resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
 out. Being above every app's windows, they go too the moment the window loses the focus (its app's
-focused-window, deactivated and activated notifications), so another app's window never shows under
+focused-window, deactivated and activated notifications; and, while the HUD is in view, a look four
+times a second at the app Accessibility's system-wide element says has the keyboard, since another
+app's non-activating panel, such as iTerm2's hotkey window, takes it with no notification from the
+HUD's app; HudKata's own panels don't count), so another app's window never shows under
 a frame that isn't its own, nor has its clicks taken by the strips; they come back with the focus.

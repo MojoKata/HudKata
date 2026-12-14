@@ -230,6 +230,10 @@ enum Round11 {
         ] as [String: Any]
         out["edges"] = edges
 
+        // The frame's tab has the HUD's menu, its teardrop's (popping it up here would hold the round).
+        out["tabMenu"] = ["wired": hud.onTabMenu != nil,
+                          "items": manager.edgeMenu(for: 1)?.items.map { "\($0.title)\($0.state == .on ? " *" : "")" } ?? []] as [String: Any]
+
         // Out, parked (TextEdit has another window); then moved, as macOS sometimes does: put back.
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_1)
@@ -281,6 +285,41 @@ enum Round11 {
         if let w = hud.window { AX.raise(w) }
         _ = Round6.waitFocused(text.app.processIdentifier)
         pump(0.5)
+
+        // Another app's panel takes the keyboard without making its app active, as iTerm2's hotkey
+        // window does: HUD 1 slides out, though TextEdit stays the frontmost app.
+        if hud.shown, let exe = Bundle.main.executablePath {
+            let helper = Process()
+            helper.executableURL = URL(fileURLWithPath: exe)
+            helper.arguments = ["--key-panel", "5"]
+            helper.standardOutput = FileHandle.nullDevice
+            helper.standardError = FileHandle.nullDevice
+            var keyPanel: [String: Any] = ["shownBefore": hud.shown]
+            do {
+                try helper.run()
+                await pause(2.0)
+                keyPanel["helper"] = Int(helper.processIdentifier)
+                keyPanel["keyboard"] = Int(Hud.keyboardApp() ?? -1)
+                keyPanel["frontmostIsTextEdit"] = NSWorkspace.shared.frontmostApplication?.processIdentifier == text.app.processIdentifier
+                keyPanel["shownAfter"] = hud.shown
+            } catch {
+                keyPanel["error"] = "\(error)"
+            }
+            if helper.isRunning { helper.terminate() }
+            await pause(0.8)
+            out["keyPanel"] = keyPanel
+            // HUD 1 back in, with the focus, for H.
+            if !hud.shown {
+                await cmdCmd()
+                PrefixTaps.key(kVK_ANSI_1)
+                await pause(1.5)
+            }
+            text.app.activate()
+            if let w = hud.window { AX.raise(w) }
+            _ = Round6.waitFocused(text.app.processIdentifier)
+            pump(0.5)
+        }
+
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_H)
         await pause(1.0)

@@ -13,6 +13,22 @@ if args.count == 4 && args[1] == "--set-icon" {
     }
     exit(ok ? 0 : 1)
 }
+// HudKata --key-panel SECONDS: for round 11, a panel that takes the keyboard without making its app
+// the active one, as iTerm2's hotkey window does; gone after SECONDS.
+if args.count == 3 && args[1] == "--key-panel" {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let panel = KeyPanel(contentRect: NSRect(x: 180, y: 300, width: 420, height: 180),
+                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "A panel that takes the keyboard"
+        panel.level = .floating
+        panel.makeKeyAndOrderFront(nil)
+        keepPanel = panel
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(args[2]) ?? 3)) { exit(0) }
+        NSApp.run()
+    }
+}
 let results = URL(fileURLWithPath: args.count > 1 ? args[1] : "results", isDirectory: true)
 let round = args.count > 2 ? args[2] : "11"
 /// The HUD for a person: `HudKata hud` in a terminal, or HudKata.app opened (no arguments in a bundle).
@@ -26,6 +42,7 @@ if !interactive { DispatchQueue.global().asyncAfter(deadline: .now() + 600) {
     exit(2)
 } }
 
+@MainActor var keepPanel: NSPanel?
 var report: [String: Any] = [:]
 /// What must live as long as the process: the hotkey, the Ctrl+C handler.
 var keep: [Any] = []

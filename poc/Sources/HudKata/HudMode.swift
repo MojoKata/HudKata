@@ -506,6 +506,8 @@ final class MenuAction: NSObject {
 /// so the window can't be resized by its own edges.
 final class StripView: NSView {
     var onDrag: ((CGSize) -> Void)?
+    var onMenu: ((NSEvent, NSView) -> Void)?
+    override func rightMouseDown(with event: NSEvent) { onMenu?(event, self) }
     private var last: NSPoint?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
@@ -529,6 +531,8 @@ final class Decoration {
     private var lines: [CAShapeLayer] = []
     private let tabNumber = CATextLayer()
     var resize: ((CGSize) -> Void)?
+    /// A right click on the tab: its HUD's menu, as its teardrop's (R4.9, R10.3).
+    var menu: ((NSEvent, NSView) -> Void)?
     private(set) var tabScreenRect = CGRect.zero
 
     init() {
@@ -543,7 +547,10 @@ final class Decoration {
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             let v = StripView()
             v.wantsLayer = true
-            if i == 3 { v.onDrag = { [weak self] by in self?.resize?(by) } }
+            if i == 3 {
+                v.onDrag = { [weak self] by in self?.resize?(by) }
+                v.onMenu = { [weak self] e, view in self?.menu?(e, view) }
+            }
             p.contentView = v
             let line = CAShapeLayer()
             line.fillColor = nil
@@ -763,7 +770,7 @@ final class HudManager {
             self.close(giveFocusBack: false)
             self.toggle(n)
         }
-        window.onDropMenu = { [weak self] n, event, view in self?.edgeMenu(n, event: event, in: view) }
+        window.onDropMenu = { [weak self] n, event, view in self?.popEdgeMenu(n, event: event, in: view, from: "teardrop") }
         window.onMenu = { [weak self] event, view in
             guard let self else { return }
             if self.window.active { self.close(giveFocusBack: true) }
@@ -866,15 +873,26 @@ final class HudManager {
         hud.number = n
         hud.color = Palette.colors[(n - 1) % Palette.colors.count]
         let did = hud.bind(window: r.window, pid: r.pid)
+        hud.onTabMenu = { [weak self, weak hud] event, view in
+            guard let self, let hud else { return }
+            self.popEdgeMenu(hud.number, event: event, in: view, from: "tab")
+        }
         huds.append(hud)
         huds.sort { $0.number < $1.number }
         note("H: HUD \(n): \(did)")
     }
 
-    /// A right click on teardrop `n`: Left, Top, Right, Bottom, its edge checked; a choice moves it there.
+    /// HUD `n`'s menu, on a right click on its teardrop or its frame's tab: Left, Top, Right, Bottom,
+    /// its edge checked; a choice moves it there.
     private var menuActions: [MenuAction] = []
-    private func edgeMenu(_ n: Int, event: NSEvent, in view: NSView) {
-        guard let hud = huds.first(where: { $0.number == n }) else { return }
+    private func popEdgeMenu(_ n: Int, event: NSEvent, in view: NSView, from: String) {
+        guard let menu = edgeMenu(for: n) else { return }
+        note("\(from) \(n): its menu")
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    func edgeMenu(for n: Int) -> NSMenu? {
+        guard let hud = huds.first(where: { $0.number == n }) else { return nil }
         let menu = NSMenu(title: "HUD \(n)")
         menuActions = []
         for (title, e) in [("Left", Edge.left), ("Top", .top), ("Right", .right), ("Bottom", .bottom)] {
@@ -885,8 +903,7 @@ final class HudManager {
             item.state = hud.edge == e ? .on : .off
             menu.addItem(item)
         }
-        note("teardrop \(n): its edge menu")
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        return menu
     }
 
     /// HUD `n` to `edge`, on that edge's display, capped to 90% of it (R4.1).
