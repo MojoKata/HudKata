@@ -50,9 +50,10 @@ A2.3. **Out of sight** (R5.2).
   bottom-right corner of the right-most display (where no display joins), and macOS holds it short
   on both axes at once: on the runners' 1024 × 768 display at (984, 681), 40 × 87 points of it on
   screen. The app isn't hidden, so its other windows stay as they are. The HUD window, a panel at the
-  overlay's level, covers that corner and its shadow, reaching up to clear the Dock (which lies over
-  it, above the HUD window as above windows), and takes the clicks there; it accepts the first
-  click, since HudKata is never the active app. Coming back, the window is put at its frame under
+  overlay's level, covers that corner and its shadow (or, where the Dock lies over the corner, sits
+  beside the Dock: A2.10), and takes the clicks there; it accepts the first click, since HudKata is
+  never the active app. macOS sometimes moves a parked window: the HUD hears it, as it hears a shown
+  one move (A2.8), and once the window has been still 400 ms puts it back at its parked frame. Coming back, the window is put at its frame under
   the picture, size as well as position (on a real Mac a parked window came back shorter): position,
   size, then position again. The window server's bounds say when it is there.
 - **Not minimized.** Minimized while its app is hidden, a window plays no animation in the virtual
@@ -155,7 +156,13 @@ A2.10. **The HUD window and HUD mode** (R10).
 - **Two panels** at the overlay's level, on every Space: the HUD window (`NSPanel`, non-activating,
   its `canBecomeKey` true), 20% larger than its idle tab so the tab can pop up into it, from the
   tab's bottom right (its layers' anchor); and, over the quarter of the display it opens onto, the
-  teardrops' panel, which ignores the mouse.
+  teardrops' panel. That panel takes clicks only on a teardrop (its view's `hitTest` answers only
+  within a teardrop's reach, so clicks elsewhere pass through), accepts the first click, and, being
+  borderless, never takes the keyboard. A click there slides that HUD; a right click pops up an
+  `NSMenu` of the four edges.
+- **Another edge** (R4.1): the HUD's display follows its edge (the main display for the top and the
+  bottom, the left-most or right-most for the sides), and so does its overlay, which covers that
+  display; its window's size is capped to 90% of that display before it docks there.
 - **The HUD window's place:** a fixed 64 × 108 points (a parked window's 87 points and shadow) in the
   bottom-right corner of the right-most display, unless the Dock lies over that spot. The Dock is
   found through Accessibility, as its bar, the Dock app's list (`AXList`), with its place and size,

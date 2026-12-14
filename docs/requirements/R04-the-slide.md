@@ -1,7 +1,10 @@
 # R4. The slide
 
-R4.1. **The edge.** Each HUD slides from one edge of its display: the top by default, or the bottom,
-left or right.
+R4.1. **The edge.** Each HUD slides from one edge of the desktop: the top by default, or the bottom,
+left or right. The top and the bottom are the main display's; the left is the left-most display's,
+the right the right-most's. A right click on its teardrop in HUD mode (R10.3) picks the edge; moving
+there, a HUD that's out slides in first, and its window is made no more than 90% of that display's
+width and height (never larger), then docked on the new edge.
 
 R4.2. **The path.** Sliding in, the window moves straight from just beyond its edge to its shown
 frame (R4.4), along the line square to the edge, and sliding out it goes back the same way. It

@@ -199,6 +199,12 @@ final class Hud {
         }
     }
 
+    /// `size`, no more than 90% of `display` either way; never larger (R4.1).
+    static func capped(_ size: CGSize, to display: Display) -> CGSize {
+        CGSize(width: min(size.width, (display.width * 0.9).rounded(.down)),
+               height: min(size.height, (display.height * 0.9).rounded(.down)))
+    }
+
     /// Moves the HUD to `newEdge` (R4.1): on that edge's display (Display.forEdge), its window no more
     /// than 90% of that display either way (it never grows), docked there. Out, it slides in first.
     func setEdge(_ newEdge: Edge) async -> String {
@@ -208,12 +214,9 @@ final class Hud {
         busy = true
         defer { busy = false }
         edge = newEdge
-        if var size = AX.size(w) {
-            let cap = CGSize(width: (display.width * 0.9).rounded(.down), height: (display.height * 0.9).rounded(.down))
-            if size.width > cap.width || size.height > cap.height {
-                size = CGSize(width: min(size.width, cap.width), height: min(size.height, cap.height))
-                AX.setSize(w, size)
-            }
+        if let size = AX.size(w) {
+            let capped = Self.capped(size, to: display)
+            if capped != size { AX.setSize(w, capped) }
         }
         dock()
         busy = false

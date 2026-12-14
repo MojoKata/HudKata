@@ -205,6 +205,14 @@ enum Round11 {
                 edges[e.rawValue] = ["frame": rect(AX.frame(w)), "edge": hud.edge.rawValue, "shown": hud.shown] as [String: Any]
             }
         }
+        // The cap itself: macOS kept TextEdit inside the display's visible part, under the cap, so the
+        // moves above didn't reach it.
+        edges["cap"] = [
+            "display": ["w": d.width, "h": d.height],
+            "2000x1500": rect(CGRect(origin: .zero, size: Hud.capped(CGSize(width: 2000, height: 1500), to: d))),
+            "1000x500": rect(CGRect(origin: .zero, size: Hud.capped(CGSize(width: 1000, height: 500), to: d))),
+            "500x400": rect(CGRect(origin: .zero, size: Hud.capped(CGSize(width: 500, height: 400), to: d))),
+        ] as [String: Any]
         out["edges"] = edges
 
         // Out, parked (TextEdit has another window); then moved, as macOS sometimes does: put back.
