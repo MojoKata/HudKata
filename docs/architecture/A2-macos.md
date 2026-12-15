@@ -116,9 +116,19 @@ runners' 60 Hz display.
   not the HUD's to hide.
 
 A2.6. **Spaces and full screen.** There is no public way to move another app's window to the Space
-the user is on, and the private one no longer works for apps other than the Dock. What a HUD does
-when its window is on another Space (R6.3), or when the user is in a full-screen app (R6.4), is for
+the user is on, and the private one no longer works for apps other than the Dock. So a HUD's window
+stays on its own Space (R6.3.1). What a HUD does when the user is in a full-screen app (R6.4) is for
 the final look on a Mac to find: the overlay can show there, but the real window might not.
+
+- **Whether a window is on the user's Space:** it is in the window server's on-screen list
+  (`CGWindowListCopyWindowInfo`), by its number, or else by its app and frame. A press slides a shown
+  HUD out only then. Otherwise it raises the window and activates its app, and macOS goes to its
+  Space. Sliding in from another Space does the same, the picture staying over the display (the
+  overlay is on every Space) until the window is on the screen under it.
+- **Going to another Space** (`activeSpaceDidChangeNotification`): the frame, whose panels are on every
+  Space, is hidden while its window isn't on this one, and the focus is judged again (R4.7).
+- **Closing HUD mode** gives the focus back only to a window on the user's Space, as activating its app
+  would go to another.
 
 A2.7. **Signing.** macOS ties a grant of Accessibility or Screen Recording to the app's signature.
 An ad-hoc signature changes with each build, so each update would lose the grants; HudKata is signed
@@ -185,7 +195,8 @@ A2.10. **The HUD window and HUD mode** (R10).
   (`makeKeyAndOrderFront`); being non-activating, it takes the keys without making HudKata the active
   app, so the app in front stays in front. It closes when it stops being key (a click elsewhere), and
   gives the focus back to the window remembered at Cmd, Cmd (Accessibility's focused window of the
-  focused app).
+  focused app). A press on the HUD window gives it the keyboard before HUD mode opens, so there the
+  window is the frontmost app's focused one.
 - **Drawing:** the mark, the quarter-disc and the sectors are Core Animation shape layers
   (`CAShapeLayer`) with paths, so their curves are smooth at any scale; a sector is two arcs round the
   corner, filled, with a 1-point black stroke that neighbors share. The pop, the mark moving into the

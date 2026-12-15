@@ -106,15 +106,37 @@ extension Round11 {
         guard await Spaces.go(1) else { return out.merging(["error": "couldn't go to Space 2"]) { a, _ in a } }
         await pause(1.5)
         step("2 on Space 2", hud)
+        // HUD mode opened and closed there leaves the user there.
+        await Mouse.click(at: manager.window.center)
+        await pause(1.0)
+        await Mouse.click(at: manager.window.center)
+        await pause(2.0)
+        step("2b HUD mode opened and closed there", hud)
         await sector()
         step("3 sector clicked there", hud)
         await sector()
         step("4 sector clicked again", hud)
         await sector()
         step("5 and again", hud)
-        _ = await Spaces.go(0)
+        // Out on Space 1, then its sector clicked on Space 2: in, on Space 1.
+        await sector()
+        step("6 out, on Space 1", hud)
+        _ = await Spaces.go(1)
         await pause(1.5)
-        step("6 back on Space 1", hud)
+        step("7 out, the user on Space 2", hud)
+        await sector()
+        step("8 sector clicked there", hud)
+        let want: [(String, Bool?, Bool)] = [  // the step, whether it's shown (nil: either), whether it's on this Space
+            ("1 in, on Space 1", true, true), ("2 on Space 2", nil, false), ("2b HUD mode opened and closed there", nil, false),
+            ("3 sector clicked there", true, true), ("4 sector clicked again", false, true), ("5 and again", true, true),
+            ("6 out, on Space 1", false, true), ("7 out, the user on Space 2", false, false), ("8 sector clicked there", true, true)]
+        let wrong = want.filter { w in
+            let f = out[w.0] as? [String: Any]
+            return (w.1 != nil && f?["shown"] as? Bool != w.1) || f?["onThisSpace"] as? Bool != w.2
+        }.map(\.0)
+        out["wrong"] = wrong
+        log("spaces: \(wrong.isEmpty ? "all as wanted" : "WRONG at \(wrong)")")
+        _ = await Spaces.go(0)
         out["hudEvents"] = hud.events.suffix(8).map { $0 }
         manager.giveBack(hud.number)
         await pause(1.0)
