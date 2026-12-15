@@ -427,14 +427,21 @@ enum Round11 {
         // HUD mode with 1 to 9 teardrops, pictures for the pull request: the arc's radius, and the
         // closest two centers (a drop's round end with its border is 60 points across).
         var arcs: [[String: Any]] = []
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.icon != nil }
+        // Calculator, quit just before, may still be moving the focus: let it settle first.
+        await pause(1.5)
         for n in 1...9 {
+            // Apps still running, so every drop has an icon.
+            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.icon != nil }
             let previews = (1...n).map { k in
                 Hud.preview(number: k, color: Palette.colors[(k - 1) % Palette.colors.count],
                             pid: apps.isEmpty ? 0 : apps[(k - 1) % apps.count].processIdentifier)
             }
             manager.window.activate(huds: previews)
             await pause(1.2)
+            if !manager.window.active {  // closed by a focus change: open it again
+                manager.window.activate(huds: previews)
+                await pause(1.2)
+            }
             let r = manager.window.dropsOnDisplay
             let shot = Process()
             shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
