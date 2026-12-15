@@ -197,7 +197,9 @@ dragged; and the tab, whose right click pops up the HUD's menu, as its teardrop'
 sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
-so its rounded corners are never cut where strips meet. Cursor rects work only in the active app's
+so its rounded corners are never cut where strips meet. The tab is round: its panel is clear, its
+layer masked (even-odd) by the window's rounded rect, so it seems to lie under the window, and its
+view takes clicks only inside the circle and outside the window. Cursor rects work only in the active app's
 key window, and HudKata is never the active app, so the cursor (a hand on the tab, grabbing as it
 drags; the arrow over a strip) is set by a tracking area that works always, as the mouse enters and
 moves. The window server ignores a cursor set by an app that isn't the active one unless its

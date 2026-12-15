@@ -605,7 +605,18 @@ final class StripView: NSView {
     override func rightMouseDown(with event: NSEvent) { onMenu?(event, self) }
     private var last: NSPoint?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    /// The tab's: a circle filling the view, less where the window lies over it (`cut`, the view's
+    /// coordinates); nil for a strip, which takes all of itself.
+    var round: (cut: CGRect, radius: CGFloat)?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        guard let round else { return self }
+        let p = convert(point, from: superview)
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        if hypot(p.x - c.x, p.y - c.y) > bounds.width / 2 { return nil }
+        if CGPath(roundedRect: round.cut, cornerWidth: round.radius, cornerHeight: round.radius, transform: nil).contains(p) { return nil }
+        return self
+    }
     /// The cursor over it: a hand that grabs on the tab (it drags), the arrow over a strip (not macOS's
     /// resize cursor for the window's edge, which doesn't resize). HudKata is never the active app, and
     /// cursor rects work only in the active app's key window, so a tracking area that works always sets
@@ -693,6 +704,9 @@ final class Decoration {
             let v = StripView()
             v.wantsLayer = true
             if i == 3 {
+                // The round tab takes clicks only where it's drawn (StripView.round); its clear rest,
+                // where the window cuts it, passes them on.
+                p.backgroundColor = .clear
                 v.onDrag = { [weak self] by in self?.resize?(by) }
                 v.onMenu = { [weak self] e, view in self?.menu?(e, view) }
             }
@@ -704,8 +718,8 @@ final class Decoration {
             panels.append(p)
             lines.append(line)
         }
-        tabNumber.fontSize = 17
-        tabNumber.font = NSFont.boldSystemFont(ofSize: 17)
+        tabNumber.fontSize = 18
+        tabNumber.font = NSFont.boldSystemFont(ofSize: 18)
         tabNumber.foregroundColor = NSColor.white.cgColor
         tabNumber.alignmentMode = .center
         tabNumber.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -754,10 +768,17 @@ final class Decoration {
         if edge != .right { sides.append(CGRect(x: line.maxX - h, y: line.minY - h, width: strip, height: line.height + strip)) }
         if edge != .top { sides.append(CGRect(x: line.minX - h, y: line.minY - h, width: line.width + strip, height: strip)) }
         if edge != .bottom { sides.append(CGRect(x: line.minX - h, y: line.maxY - h, width: line.width + strip, height: strip)) }
-        let tabW: CGFloat = 60, tabH: CGFloat = 26  // 30% larger than the mockup's 46 x 20 (the owner, Dec 14)
+        // The tab: a teardrop's round end (the owner, Dec 14, mockup 6): 38 points across, 45 degrees out
+        // from the line's corner, its center half its radius past the corner curve's midpoint, so the
+        // curve runs into its border; under the window, which cuts its corner out of it.
+        let tabR: CGFloat = 19
         let corner = Self.tabCorner(edge)
-        let tab = CGRect(x: corner.right ? line.maxX + h - tabW : line.minX - h,
-                         y: corner.below ? line.maxY : line.minY - tabH, width: tabW, height: tabH)
+        let out = CGPoint(x: corner.right ? 1 : -1, y: corner.below ? 1 : -1)  // away from the window (y down)
+        let square = CGPoint(x: corner.right ? line.maxX : line.minX, y: corner.below ? line.maxY : line.minY)
+        let k = CGFloat(0.5).squareRoot()
+        let mid = CGPoint(x: square.x - out.x * radius + out.x * radius * k, y: square.y - out.y * radius + out.y * radius * k)
+        let tabCenter = CGPoint(x: mid.x + out.x * tabR * 0.5 * k, y: mid.y + out.y * tabR * 0.5 * k)
+        let tab = CGRect(x: tabCenter.x - tabR, y: tabCenter.y - tabR, width: tabR * 2, height: tabR * 2)
         tabScreenRect = tab
         let rects = sides + [tab]
         CATransaction.begin()
@@ -774,15 +795,25 @@ final class Decoration {
                 lines[i].path = path.copy(using: &t)
             }
         }
-        // The tab: half height, rounded away from the line, square where it meets it, with the number.
-        let t = CGMutablePath()
-        t.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: tabW, height: tabH), cornerWidth: 10, cornerHeight: 10, transform: nil))
-        t.addRect(CGRect(x: 0, y: corner.below ? tabH - 10 : 0, width: tabW, height: 10))
-        lines[3].path = t
-        lines[3].fillColor = color.cgColor
-        lines[3].strokeColor = nil
+        // The tab: the muted fill, a 4-point border in the bright color, the number in it; masked
+        // where the window lies over it (the window's rect, in the tab's coordinates, y up).
+        lines[3].path = CGPath(ellipseIn: CGRect(x: 2, y: 2, width: tabR * 2 - 4, height: tabR * 2 - 4), transform: nil)
+        lines[3].fillColor = Palette.muted(color).cgColor
+        lines[3].strokeColor = color.cgColor
+        lines[3].lineWidth = 4
+        let cut = CGRect(x: f.minX - tab.minX, y: tab.maxY - f.maxY, width: f.width, height: f.height)
+        let windowRadius: CGFloat = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 16 : 10
+        let mask = CAShapeLayer()
+        let m = CGMutablePath()
+        m.addRect(CGRect(x: 0, y: 0, width: tabR * 2, height: tabR * 2))
+        m.addPath(CGPath(roundedRect: cut, cornerWidth: windowRadius, cornerHeight: windowRadius, transform: nil))
+        mask.path = m
+        mask.fillRule = .evenOdd
+        panels[3].contentView?.layer?.mask = mask
+        (panels[3].contentView as? StripView)?.round = (cut, windowRadius)
         tabNumber.string = "\(number)"
-        tabNumber.frame = CGRect(x: 0, y: corner.below ? 2 : 4, width: tabW, height: tabH - 6)
+        tabNumber.foregroundColor = color.cgColor
+        tabNumber.frame = CGRect(x: 0, y: tabR - 12, width: tabR * 2, height: 22)
         CATransaction.commit()
         for p in panels {
             p.invalidateCursorRects(for: p.contentView!)
