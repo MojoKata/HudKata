@@ -214,7 +214,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
         dropsView.onMenu = { [weak self] n, e, v in self?.onDropMenu?(n, e, v) }
         drops.contentView = dropsView
         body.shadowColor = NSColor.black.cgColor
-        body.shadowOpacity = 0.45
+        body.shadowOpacity = Self.idleShadow
         body.shadowRadius = 10
         body.shadowOffset = CGSize(width: -2, height: 0)
         markLayer.fillColor = nil
@@ -228,6 +228,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
     /// Its size, fixed: over what macOS keeps on screen of a window parked in the corner (87 points tall
     /// at the bottom, 40 wide at the side) and its shadow (R10.1).
     static let size = CGSize(width: 64, height: 108)
+    private static let idleShadow: Float = 0.45
     /// Where it is (Accessibility's coordinates), and where the Dock was when it was placed.
     private(set) var spot = CGRect.zero
     private(set) var dockSeen: CGRect?
@@ -363,6 +364,9 @@ final class HudWindow: NSObject, NSWindowDelegate {
         CATransaction.setDisableActions(true)
         body.path = active ? activeBody : idleBody
         body.fillColor = (active ? Palette.navy : Palette.idle).cgColor
+        // No shadow in HUD mode, as in its mockups: the panel ends where the quarter-disc does, and cut
+        // the shadow off in a straight line over the first ring.
+        body.shadowOpacity = active ? 0 : Self.idleShadow
         body.strokeColor = active ? nil : NSColor(white: 1, alpha: 0.18).cgColor
         body.lineWidth = 1
         markLayer.strokeColor = Palette.orange.cgColor
