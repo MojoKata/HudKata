@@ -18,7 +18,10 @@ hidden, or (on macOS) its app hidden. On macOS, a window that isn't its app's on
 far beyond the bottom-right corner of the right-most display as the system lets it go, with its app
 and other windows left as they are; what the system keeps of it on the display is under the HUD window
 (R5.6). If the system moves or resizes a parked window, HudKata puts it back where and as it was
-parked once it is still. A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
+parked once it is still. While another app's panel holds the keyboard without that app being the
+active one (iTerm2's hotkey window), an only window is parked too, its app hidden only once the panel
+lets the keyboard go: hiding the active app would make the system activate another, and the panel,
+losing the keyboard, would close. A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
 platform uses.
 
 R5.3. **The handover.** A picture slide hands over to the real window without a visible step:
