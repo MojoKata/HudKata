@@ -130,10 +130,79 @@ final class Hud {
         defer { busy = false }
         let t0 = now()
         let what: String
-        if window == nil { what = bindFocused() } else if shown { what = await slideOut() } else { what = await slideIn() }
+        if window == nil {
+            what = bindFocused()
+        } else if !shown {
+            what = await slideIn()
+        } else if inView {
+            what = await slideOut()
+        } else {
+            what = goToIt()
+        }
         let event: [String: Any] = ["did": what, "ms": round2(ms(since: t0)), "frame": rect(window.flatMap(AX.frame))]
         events.append(event)
         log("hud: \(event)")
+    }
+
+    /// Out, as the focus left it (R4.7): never in, nor to another Space, as a press would go.
+    private func collapse() async {
+        guard !busy, shown, inView else { return }
+        await toggle()
+    }
+
+    // MARK: The Space it's on (R6.3, A2.6)
+
+    /// The window server's number for `w`, a window of `pid`, if it is on the screen, so on the Space
+    /// the user is on: by its frame, the front one of those with the same.
+    static func onScreen(_ w: AXUIElement, pid: pid_t) -> CGWindowID? {
+        guard let f = AX.frame(w) else { return nil }
+        return windowsOnScreen(pid).first { i in
+            guard let b = i[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
+            return abs(r.minX - f.minX) < 2 && abs(r.minY - f.minY) < 2 && abs(r.width - f.width) < 2 && abs(r.height - f.height) < 2
+        }.flatMap { ($0[kCGWindowNumber as String] as? Int).map { CGWindowID($0) } }
+    }
+
+    private static func windowsOnScreen(_ pid: pid_t) -> [[String: Any]] {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }
+    }
+
+    /// The window's number while it is on the screen: the one it had, or, if that one isn't there (an
+    /// app may show another for it), the one at its frame.
+    private func numberOnScreen() -> CGWindowID? {
+        guard let w = window else { return nil }
+        if windowNumber != 0, Self.windowsOnScreen(pid).contains(where: { ($0[kCGWindowNumber as String] as? Int) == Int(windowNumber) }) {
+            return windowNumber
+        }
+        return Self.onScreen(w, pid: pid)
+    }
+
+    /// Whether the window is on the Space the user is on. A shown HUD's isn't, once the user goes to
+    /// another Space (or hides its app).
+    var inView: Bool { numberOnScreen() != nil }
+
+    private func waitInView(seconds: Double) -> Bool {
+        let t0 = now()
+        while !inView {
+            guard ms(since: t0) < seconds * 1000 else { return false }
+            pump(0.02)
+        }
+        return true
+    }
+
+    /// A shown HUD on another Space: the user goes to it (the owner, Dec 15), as macOS can't bring
+    /// another app's window here (A2.6).
+    private func goToIt() -> String {
+        guard let w = window else { return "go: no window" }
+        if (AX.attribute(axApp, kAXHiddenAttribute) as? Bool) == true { setHidden(false) }
+        if AX.minimized(w) == true { AX.setMinimized(w, false) }
+        AX.raise(w)
+        NSRunningApplication(processIdentifier: pid)?.activate()
+        let there = waitInView(seconds: 2.5)
+        lastSlideEnd = now()
+        busy = false
+        decorate()
+        return "to its Space (\(there ? "in view" : "not in view after 2.5 s"))"
     }
 
     // MARK: Binding and docking (R2.2, R4.4)
@@ -156,6 +225,7 @@ final class Hud {
         pid = p
         shown = true
         originalFrame = AX.frame(w)
+        windowNumber = Self.onScreen(w, pid: p) ?? 0
         dock()
         observe(w)
         decorate()
@@ -204,11 +274,13 @@ final class Hud {
         AX.setSize(w, fitted)
         AX.setPosition(w, dockedOrigin(for: AX.size(w) ?? fitted))
         frame = AX.frame(w) ?? frame
-        decorate()
+        decorate(dragging: true)
     }
 
-    private func decorate() {
-        guard window != nil, shown, !busy else { return decoration.hide() }
+    /// The frame, on every Space as HudKata's panels are, so only while the window is on this one (a
+    /// drag of its tab needn't look).
+    private func decorate(dragging: Bool = false) {
+        guard window != nil, shown, !busy, dragging || inView else { return decoration.hide() }
         decoration.show(around: frame, edge: edge, number: number, color: color, mainHeight: Hud.mainHeight)
     }
 
@@ -330,21 +402,30 @@ final class Hud {
     /// when the focus leaves (another app's window would cover the window but not the frame above it,
     /// and its strips would take that window's clicks), and comes back with the focus. Once the focus
     /// has settled (a quarter second, and not just after a slide in, which moves the focus itself), a
-    /// shown HUD whose window hasn't the focus slides out (R4.7).
+    /// shown HUD whose window hasn't the focus slides out (R4.7). While HudKata has the keyboard (HUD
+    /// mode, or the HUD window pressed) the focus hasn't left: it is judged once that's over. A HUD
+    /// the user left on another Space is put away there, with no slide (R6.3.2).
     private func focusMoved() {
         guard shown, !busy, window != nil else { return }
         let early = ms(since: lastSlideEnd) <= 600
-        if !early, !hasFocus() { decoration.hide() }
+        if !inView || (!early && !hudKataHasKeyboard() && !hasFocus()) { decoration.hide() }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            repeat { try? await Task.sleep(nanoseconds: 250_000_000) } while hudKataHasKeyboard()
             guard shown, !busy, window != nil else { return }
+            guard inView else { return await putAway() }
             if hasFocus() { return decorate() }
             decoration.hide()
             guard collapseOnFocusLoss, !early else { return }
             log("hud \(number): the focus left it; sliding out")
-            await toggle()
+            await collapse()
         }
     }
+
+    /// Whether HudKata's own HUD window has the keyboard: HUD mode's manager says.
+    var hudKataHasKeyboard: () -> Bool = { false }
+
+    /// The user went to another Space: the frame goes with its window, and the focus is judged anew.
+    func spaceChanged() { focusMoved() }
 
     /// A parked window macOS moved or resized (the owner's Mac: it does, now and then): once it has
     /// been still 400 ms, back to where and how it was parked (R5.2).
@@ -452,11 +533,12 @@ final class Hud {
     /// The picture over the window, the window out of sight under it, then the picture out past the edge.
     private func slideOut() async -> String {
         guard let w = window, let current = AX.frame(w) else { return "out: no window" }
+        guard let id = numberOnScreen() else { return "out: not on this Space" }
         frame = current
+        windowNumber = id
         do {
             let t0 = now()
-            guard let sc = try await Capture.scWindow(pid: pid, near: frame) else { return "out: no picture" }
-            windowNumber = sc.windowID
+            guard let sc = try await Capture.scWindow(id: id), sc.isOnScreen else { return "out: no picture" }
             let listed = ms(since: t0)
             let still: (image: CGImage, window: CGRect)
             do { still = try await Capture.stillWithShadow(sc, frame: frame, scale: display.scale) } catch {
@@ -512,23 +594,65 @@ final class Hud {
         return "out of the \(edge.rawValue) (\(away), \(others) other windows; gone from its frame after \(goneMs) ms; parked at \(rect(parkedAt)))"
     }
 
-    /// The picture in from past the edge, the window back under it, then the picture gone.
+    /// Out of sight with no slide, the user having gone to another Space and left it there (the owner,
+    /// Dec 15: there is no seeing it slide). Parked, even an app's only window: Accessibility lists an
+    /// app's windows on this Space alone, so its others aren't known, and hiding it would hide them. An
+    /// app the user hid is out of sight already; a window the user minimized stays so.
+    private func putAway() async {
+        guard shown, !busy, let w = window, AX.minimized(w) != true else { return decoration.hide() }
+        busy = true
+        defer { busy = false }
+        decoration.hide()
+        frame = AX.frame(w) ?? frame
+        // A picture for the next slide in, of the window alone: a window on another Space is in no
+        // picture of the display. Without one, the last slide's if it's the window's size, or none.
+        do {
+            guard let sc = try await Capture.scWindow(id: windowNumber) else { throw TimedOut(seconds: 0) }
+            picture = try await Capture.still(sc, scale: display.scale, shadow: false, timeout: 1)
+            pictureWindow = CGRect(origin: .zero, size: frame.size)
+        } catch {
+            log("hud \(number): no picture on another Space: \(error)")
+            if abs(pictureWindow.width - frame.width) > 1 || abs(pictureWindow.height - frame.height) > 1 { picture = nil }
+        }
+        hideWhenFree = nil
+        hiddenWhileParked = false
+        if (AX.attribute(axApp, kAXHiddenAttribute) as? Bool) == true {
+            away = "appHidden"
+        } else {
+            away = "parked"
+            sizeAtPark = AX.size(w)
+            AX.setPosition(w, Hud.parkingCorner())
+            parkedAt = AX.frame(w)
+        }
+        shown = false
+        let event: [String: Any] = ["did": "put away on another Space (\(away))", "frame": rect(frame), "parked": rect(parkedAt)]
+        events.append(event)
+        log("hud \(number): \(event)")
+    }
+
+    /// The picture in from past the edge, the window back under it, then the picture gone. Without a
+    /// picture (putAway had none), the window alone, with no slide.
     private func slideIn() async -> String {
-        guard let w = window, let picture else { return "in: no window" }
+        guard let w = window else { return "in: no window" }
         await beforeSlide?()
-        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, beyond: edge)
-        pump(0.02)
-        overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
-        log("hud slide in: \(overlay.lastSlide)")
+        if let picture {
+            overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, beyond: edge)
+            pump(0.02)
+            overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
+            log("hud slide in: \(overlay.lastSlide)")
+        }
+        // On another Space, the window doesn't come onto the screen here: macOS goes to its Space as its
+        // app is activated, the picture staying where it is meanwhile (the overlay is on every Space).
         if away == "parked" {
             hideWhenFree = nil
             if hiddenWhileParked {
                 setHidden(false)
-                _ = waitOnScreen(true)
+                _ = waitOnScreen(true, seconds: 0.5)
                 hiddenWhileParked = false
             }
+            let here = inView
             setFrame(w, frame)
-            _ = waitMoved(to: frame.origin)
+            if here { _ = waitMoved(to: frame.origin) }
             let back = AX.frame(w)
             if let back, abs(back.height - frame.height) > 0.5 || abs(back.width - frame.width) > 0.5 { setFrame(w, frame) }
             parkedSize = ["atPark": sizeAtPark.map { ["w": $0.width, "h": $0.height] } ?? NSNull(),
@@ -537,10 +661,12 @@ final class Hud {
             parkedAt = nil
         } else {
             setHidden(false)
-            _ = waitOnScreen(true)
+            _ = waitOnScreen(true, seconds: 0.5)
         }
+        let here = inView
         AX.raise(w)
         NSRunningApplication(processIdentifier: pid)?.activate()
+        let there = here || waitInView(seconds: 2.5)
         // The window's own shadow is back: the picture's goes, then the picture.
         overlay.setShadow(false)
         pump(0.1)
@@ -549,7 +675,7 @@ final class Hud {
         lastSlideEnd = now()
         busy = false
         decorate()
-        return "in from the \(edge.rawValue) (\(away))"
+        return "in from the \(edge.rawValue) (\(away)\(here ? "" : there ? ", on its Space" : ", not in view"))"
     }
 
     // MARK: Parking (R5.2, A2.3)
@@ -594,12 +720,12 @@ final class Hud {
         return round2(ms(since: t0))
     }
 
-    /// Waits up to 1 s for the HUD's window to be on the screen (`on`) or off it, by its number in the
+    /// Waits up to `seconds` for the HUD's window to be on the screen (`on`) or off it, by its number in the
     /// window server, and says how long. (Round 7 looked for any of the app's windows over the HUD's
     /// frame, and TextEdit's other window, overlapping it, kept every wait at its full second.)
-    private func waitOnScreen(_ on: Bool) -> Double {
+    private func waitOnScreen(_ on: Bool, seconds: Double = 1) -> Double {
         let t0 = now()
-        while ms(since: t0) < 1000 {
+        while ms(since: t0) < seconds * 1000 {
             let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
             let shown = list.contains { ($0[kCGWindowNumber as String] as? Int) == Int(windowNumber) }
             if shown == on { break }

@@ -424,6 +424,8 @@ final class HudWindow: NSObject, NSWindowDelegate {
     }
 
     var isKey: Bool { panel.isKeyWindow }
+    /// HUD mode, or the HUD window pressed, which takes the keyboard before the click that opens HUD mode.
+    var hasKeyboard: Bool { active || panel.isKeyWindow }
 
     nonisolated func windowDidResignKey(_ notification: Notification) {
         MainActor.assumeIsolated { onResign?() }
@@ -922,6 +924,14 @@ final class HudManager {
             self?.note("prefix: \(which), \(which)")
             if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.note("another Space")
+                self.huds.forEach { $0.spaceChanged() }
+            }
+        }
     }
 
     private func note(_ s: String) {
@@ -929,16 +939,19 @@ final class HudManager {
         log("hud mode: \(s)")
     }
 
+    /// The focused window of the app that has the keyboard, if it is on this Space. A click on the HUD
+    /// window gives HudKata the keyboard before HUD mode opens: then it's the frontmost app's, which
+    /// HudKata never is.
     private func rememberFocused() {
-        let system = AXUIElementCreateSystemWide()
-        guard let app = AX.attribute(system, kAXFocusedApplicationAttribute).map({ $0 as! AXUIElement }),
-              let w = AX.attribute(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else {
-            remembered = nil
-            return
-        }
-        var p: pid_t = 0
-        AXUIElementGetPid(app, &p)
-        remembered = p == getpid() ? remembered : (p, w)
+        let ours = ProcessInfo.processInfo.processIdentifier
+        remembered = nil
+        var holder = Hud.keyboardApp()
+        if holder == nil || holder == ours { holder = NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        guard let p = holder, p != ours else { return }
+        let app = AXUIElementCreateApplication(p)
+        guard let w = (AX.attribute(app, kAXFocusedWindowAttribute) ?? AX.attribute(app, kAXMainWindowAttribute)).map({ $0 as! AXUIElement }),
+              Hud.onScreen(w, pid: p) != nil else { return }
+        remembered = (p, w)
     }
 
     /// The prefix (or a click on the HUD window, its equal): HUD mode.
@@ -959,7 +972,8 @@ final class HudManager {
         closeTimer?.invalidate()
         guard window.active else { return }
         window.deactivate()
-        if giveFocusBack, let r = remembered {
+        // Not to a window on another Space, if the user went to this one meanwhile: macOS would go back.
+        if giveFocusBack, let r = remembered, Hud.onScreen(r.window, pid: r.pid) != nil {
             AX.raise(r.window)
             NSRunningApplication(processIdentifier: r.pid)?.activate()
         }
@@ -991,14 +1005,15 @@ final class HudManager {
         }
     }
 
-    /// HUD `n` in or out; when it goes out, the focus goes back to the window that had it.
+    /// HUD `n` in or out, or, shown on another Space, the user to it (R6.3); when it goes out, the focus goes back to the window that had it.
     func toggle(_ n: Int) {
         guard let hud = huds.first(where: { $0.number == n }) else { return note("no HUD \(n)") }
         Task { @MainActor in
             let wasShown = hud.shown
             await hud.toggle()
-            note("HUD \(n) \(wasShown ? "out" : "in")")
-            if wasShown, let r = remembered, hud.window.map({ !CFEqual($0, r.window) }) ?? true {
+            let out = wasShown && !hud.shown
+            note("HUD \(n) \(out ? "out" : "in")")
+            if out, let r = remembered, hud.window.map({ !CFEqual($0, r.window) }) ?? true {
                 NSRunningApplication(processIdentifier: r.pid)?.activate()
             }
         }
@@ -1020,6 +1035,7 @@ final class HudManager {
         hud.number = n
         hud.color = Palette.colors[(n - 1) % Palette.colors.count]
         hud.edge = edge
+        hud.hudKataHasKeyboard = { [weak self] in self?.window.hasKeyboard ?? false }
         let did = hud.bind(window: r.window, pid: r.pid)
         hud.onTabMenu = { [weak self, weak hud] event, view in
             guard let self, let hud else { return }

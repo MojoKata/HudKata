@@ -424,6 +424,11 @@ enum Round11 {
         }
         out["onlyWindow"] = only
 
+        // HUD mode by the mouse alone: the HUD window clicked, then a sector.
+        if let finder { out["clicks"] = await Round11.clicks(manager, finder: finder, note: target, text: text.app) }
+        // A second Space: a HUD left in view on the first, its sector clicked on the second.
+        if let finder { out["spaces"] = await Round11.spaces(manager, finder: finder, note: target, text: text.app, results: results) }
+
         // HUD mode's rings with 1 to 9 HUDs, and 12, 20 and 35 (a to z past 9), pictures for the pull
         // request; how many each ring held.
         var rings: [[String: Any]] = []

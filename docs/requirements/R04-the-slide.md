@@ -35,7 +35,8 @@ the time that is left in proportion to the distance.
 R4.7. **Sliding out when the focus leaves.** A shown HUD slides out when the focus leaves its window,
 for another of its app's windows or another app, once the focus has settled (a quarter second). That
 includes another app's panel taking the keyboard without that app becoming the active one, as
-iTerm2's hotkey window does. HUD mode taking the keyboard doesn't count. **Slide out when the focus leaves** turns it off for a HUD.
+iTerm2's hotkey window does. The HUD window pressed, or HUD mode, taking the keyboard doesn't count:
+the HUD stays in view until HUD mode closes, and the focus is judged then. **Slide out when the focus leaves** turns it off for a HUD.
 
 R4.8. **A picture looks like the window.** When a picture slides (R5.1), it has the window's size,
 corners and shadow, so the user can't tell it from the window.
