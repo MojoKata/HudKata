@@ -121,6 +121,11 @@ final class HudWindow: NSObject, NSWindowDelegate {
     /// across at its middle (4, 6, 8, 10, 11, ...), the rest going outward; a ring is split evenly among
     /// its HUDs, the first nearest 12 o'clock. Each sector: a ring's index, its radii and its angles (y up).
     static let quarter: CGFloat = 108, band: CGFloat = 64, leastArc: CGFloat = 52
+    /// A sector's icon (the owner, Dec 15): its image's side, as a share of the sector's depth or of its
+    /// arc at the middle, whichever is less; and how far out from the sector's middle it sits, away from
+    /// the number. An icon drawn as macOS's are, in the middle 80% of its image, is then about 4 points
+    /// clear of the sector's edges and of the number, however many HUDs there are.
+    static let iconShare: CGFloat = 0.7, iconOut: CGFloat = 4
     static func rings(count n: Int) -> [(ring: Int, r0: CGFloat, r1: CGFloat, a0: CGFloat, a1: CGFloat)] {
         var out: [(ring: Int, r0: CGFloat, r1: CGFloat, a0: CGFloat, a1: CGFloat)] = []
         var left = n, k = 0
@@ -468,7 +473,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
     }
 
     /// A HUD's sector: its color, a 1-point black line round it (2 pixels; neighbors share theirs), its
-    /// app's icon centered in it, and its number (1 to 9, then a to z) on the inner edge in the corner
+    /// app's icon in it (iconShare, iconOut), and its number (1 to 9, then a to z) on the inner edge in the corner
     /// nearest 9 o'clock, in navy.
     private func sector(for hud: Hud, _ r0: CGFloat, _ r1: CGFloat, _ a0: CGFloat, _ a1: CGFloat, center c: CGPoint) -> CALayer {
         let container = CALayer()
@@ -486,11 +491,12 @@ final class HudWindow: NSObject, NSWindowDelegate {
         shape.lineWidth = 1
         container.addSublayer(shape)
         let rm = (r0 + r1) / 2, am = (a0 + a1) / 2
-        let side = min(Self.band * 0.5, (a1 - a0) * rm * 0.5).rounded()
+        let side = min(Self.band * Self.iconShare, (a1 - a0) * rm * Self.iconShare).rounded()
+        let ri = rm + Self.iconOut
         let icon = CALayer()
         icon.contents = NSRunningApplication(processIdentifier: hud.pid)?.icon
         icon.contentsGravity = .resizeAspect
-        icon.frame = CGRect(x: c.x + rm * cos(am) - side / 2, y: c.y + rm * sin(am) - side / 2, width: side, height: side)
+        icon.frame = CGRect(x: c.x + ri * cos(am) - side / 2, y: c.y + ri * sin(am) - side / 2, width: side, height: side)
         container.addSublayer(icon)
         let number = CATextLayer()
         number.string = Hud.label(hud.number)

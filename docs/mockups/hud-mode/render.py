@@ -129,7 +129,8 @@ def rings(n):
 def lcars(img, corner, n):
     """HUD mode's rings (the owner, Dec 14): quarter-circles from 12 to 9 o'clock round the corner,
     touching, each split evenly among its HUDs; each sector in its HUD's color, a 2-pixel black line
-    between, the app's icon centered, the name in navy on the inner edge nearest 9 o'clock."""
+    between, the app's icon a little out from its middle, the name in navy on the inner edge nearest 9
+    o'clock."""
     cx, cy = corner
     d = ImageDraw.Draw(img)
     counts = rings(n)
@@ -144,8 +145,9 @@ def lcars(img, corner, n):
             color = PALETTE[hud % len(PALETTE)]
             d.polygon(pts, fill=color, outline=(0, 0, 0), width=S // 2)
             rm, am = (r0 + r1) / 2, (a0 + a1) / 2
-            side = min(BAND * 0.5, (a1 - a0) * rm * 0.5)
-            ix, iy = cx + rm * math.cos(am), cy - rm * math.sin(am)
+            # the icon's image 70% of the sector, 4 points out; macOS's icons draw the middle 824/1024 of it
+            side = min(BAND * 0.7, (a1 - a0) * rm * 0.7) * 824 / 1024
+            ix, iy = cx + (rm + 4) * math.cos(am), cy - (rm + 4) * math.sin(am)
             d.rounded_rectangle([(ix - side / 2) * S, (iy - side / 2) * S, (ix + side / 2) * S, (iy + side / 2) * S],
                                 radius=side * 0.22 * S, fill=(255, 255, 255))
             d.text((ix * S, iy * S), APPS[hud % len(APPS)], font=font(int(side * 0.55), "Bold"), fill=NAVY, anchor="mm")

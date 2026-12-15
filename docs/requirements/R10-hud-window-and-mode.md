@@ -21,7 +21,8 @@ starting at the quarter-disc's edge and each 64 points deep, touching, so they l
 circle reaching the display's edges (or the Dock's). A ring holds as many HUDs as keep their sectors
 52 points across at its middle (4, then 6, 8, 10, 11), the rest going to the next ring out, and is
 split evenly among them, in name order from 12 o'clock. A HUD's sector is in its color (R2.2), with a
-2-pixel black line between sectors and rings, its app's icon centered in it, and its name, in navy,
+2-pixel black line between sectors and rings, its app's icon in it, 70% of its depth or
+width, whichever is less, and 4 points out from its middle, clear of its name, and its name, in navy,
 on its inner edge in the corner nearest 9 o'clock. They spring out as HUD mode opens and fade back
 as it closes. A click on a sector slides its HUD in or out, as its name does (R10.4), going to
 its Space if that's another (R6.3.1); a right click
