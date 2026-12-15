@@ -302,20 +302,29 @@ def framed_hud():
 
 
 
-def round_tab(d, corner, out, color, number, r=19):
+def round_tab(img, corner, out, color, number, window_box, r=19):
     """The frame's tab as a teardrop's round end (the owner, Dec 14): a circle, a bold border in the
     bright color, the muted fill, the number; 45 degrees out from the frame's corner, over the corner's
-    curve so there's no gap. `corner` is the frame line's square corner, `out` the diagonal away from
-    the window (each part +1 or -1)."""
+    curve so there's no gap, and behind the window: the bit of it over the window is cut away.
+    `corner` is the frame line's square corner, `out` the diagonal away from the window (each part +1
+    or -1), `window_box` the window (x0, y0, x1, y1), its corners rounded as window() draws them."""
     k = math.sqrt(0.5)
     radius = 14  # the frame line's corner
     cx, cy = corner[0] - out[0] * radius, corner[1] - out[1] * radius  # the corner curve's center
     mx, my = cx + out[0] * radius * k, cy + out[1] * radius * k  # the curve's midpoint
     tx, ty = mx + out[0] * r * 0.5 * k, my + out[1] * r * 0.5 * k  # the tab's center: half its radius out
+    layer = Image.new("RGBA", img.size)
+    d = ImageDraw.Draw(layer)
     d.ellipse([(tx - r) * S, (ty - r) * S, (tx + r) * S, (ty + r) * S], fill=color + (255,))
     inner = r - 4
     d.ellipse([(tx - inner) * S, (ty - inner) * S, (tx + inner) * S, (ty + inner) * S], fill=muted(color))
     d.text((tx * S, (ty - 1) * S), str(number), font=font(18, "Bold"), fill=color, anchor="mm")
+    # the window cuts its corner out of the tab
+    cut = Image.new("L", img.size, 0)
+    ImageDraw.Draw(cut).rounded_rectangle([v * S for v in window_box], radius=11 * S, fill=255)
+    alpha = layer.getchannel("A")
+    layer.putalpha(Image.composite(Image.new("L", img.size, 0), alpha, cut))
+    img.alpha_composite(layer)
     return tx, ty
 
 
@@ -355,12 +364,13 @@ def frame_tabs():
         # the line's square corner at the tab's corner: its middle, `pad` out from the window
         corner = (x + ww + pad - lw / 2 if out[0] > 0 else x - pad + lw / 2,
                   y + wh + pad - lw / 2 if out[1] > 0 else y - pad + lw / 2)
-        round_tab(d, corner, out, color, 1)
+        round_tab(img, corner, out, color, 1, (x, y, x + ww, y + wh))
     return img
 
 
 def tab_closeup():
-    """The tab at the top edge's corner, four times its size: the curve runs into its border."""
+    """The tab at the top edge's corner, four times its size: the curve runs into its border, and the
+    window cuts its corner out of it."""
     img = frame_tabs()
     # the top case's bottom-right corner: panel 0
     pw, gap, top, ww, wh = 560, 28, 64, 300, 200
