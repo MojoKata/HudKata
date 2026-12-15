@@ -553,7 +553,8 @@ final class Hud {
         decoration.hide()
         let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
         await beforeSlide?()
-        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false)
+        // Where the window is among the others: what covers it covers its slide (R4.2.3).
+        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false, above: id)
         pump(0.03)
         var goneMs = 0.0
         // Another app's panel holding the keyboard while this app stays the active one (iTerm2's hotkey

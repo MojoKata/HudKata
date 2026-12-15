@@ -32,6 +32,8 @@ final class Overlay {
     private var full = CGRect.zero
     private var scale: CGFloat = 1
     private(set) var shadowShown = true
+    /// Above every app's windows, below the Dock and the menu bar.
+    static let top = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
 
     init(display d: Display) {
         display = d
@@ -44,7 +46,7 @@ final class Overlay {
         // and below the Dock, as the real windows are (round 3: a picture over the Dock's edge showed).
         let frame = NSRect(x: d.originX, y: NSScreen.screens[0].frame.height - (d.originY + d.height), width: d.width, height: panelHeight)
         panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+        panel.level = Self.top
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -83,9 +85,11 @@ final class Overlay {
     }
 
     /// Shows `image` with the window at `axFrame`, at once, or, given `beyond`, with the picture fully
-    /// past that edge. `window` is where the window is in the picture (all of it, if not given).
+    /// past that edge. `window` is where the window is in the picture (all of it, if not given). Given
+    /// `above`, a window's number, the picture goes just above that window, under whatever covers it;
+    /// otherwise above every app's windows.
     func show(_ image: CGImage, window: CGRect? = nil, at axFrame: CGRect, scale: CGFloat, beyond edge: Edge? = nil,
-              shadow: Bool = true) {
+              shadow: Bool = true, above: CGWindowID? = nil) {
         self.scale = scale
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         full = window ?? CGRect(origin: .zero, size: size)
@@ -99,7 +103,13 @@ final class Overlay {
         picture.position = edge.map { beyond($0, of: axFrame) } ?? position(of: axFrame)
         picture.isHidden = false
         CATransaction.commit()
-        panel.orderFrontRegardless()
+        if let above {
+            panel.level = .normal
+            panel.order(.above, relativeTo: Int(above))
+        } else {
+            panel.level = Self.top
+            panel.orderFrontRegardless()
+        }
         CATransaction.flush()
     }
 

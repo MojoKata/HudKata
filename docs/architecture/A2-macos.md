@@ -97,7 +97,9 @@ every Space and over full-screen apps (`canJoinAllSpaces`, `fullScreenAuxiliary`
 display below the menu bar, at the level just below the Dock's: above other windows, below the menu
 bar and the Dock, as a real window is. (Above the Dock, a picture covered the Dock's edge where the
 real window lies under it.) Its content view's layer clips to the panel, so a picture slides out
-from under the menu bar (R4.2.2) and under the Dock. The picture is a `CALayer`, and the slide a Core
+from under the menu bar (R4.2.2) and under the Dock. Sliding out (R4.2.3), the panel is at the normal
+level instead, ordered just above the HUD's window by its number (`order(.above, relativeTo:)`, which
+takes another app's window), so it lies under whatever covers that window. The picture is a `CALayer`, and the slide a Core
 Animation animation of its position, run by the window server: about 60 frames a second on the
 runners' 60 Hz display.
 

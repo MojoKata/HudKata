@@ -16,6 +16,9 @@ display beside it, even where that display shares the edge (R6.2).
 R4.2.2. At the top edge of a display with a menu bar, the window slides from under the menu bar,
 which stays in front of it.
 
+R4.2.3. A HUD slides in over every app's windows, and out from where its window is among them: a window
+that covers the HUD covers its slide out too.
+
 R4.3. **Duration and easing.** A slide takes 200 ms by default, and the user can set 0 to 1000 ms
 for each HUD; 0 shows and hides it at once. Sliding in eases out (fast, then settling); sliding out
 eases in.
