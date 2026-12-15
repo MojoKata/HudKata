@@ -133,20 +133,31 @@ final class HudWindow: NSObject, NSWindowDelegate {
             if n <= 4 {
                 let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
                 let r = inner(step)
-                return (0..<n).map { (n > 1 ? lo + step * CGFloat($0) : (lo + hi) / 2, r) }
+                var out: [(angle: CGFloat, radius: CGFloat)] = []
+                for k in 0..<n { out.append((n > 1 ? lo + step * CGFloat(k) : (lo + hi) / 2, r)) }
+                return out
             }
             let part = (hi - lo) / 4
             let r1 = inner(part)
             let r2 = outerRadius(inner: r1, half: part / 2, size: size, reach: reach)
             let m = n - 4
-            let slots = m == 1 ? [2] : (0..<m).map { Int((CGFloat($0) * 4 / CGFloat(m - 1)).rounded()) }
-            return (0..<4).map { (lo + part * (CGFloat($0) + 0.5), r1) } + slots.map { (lo + part * CGFloat($0), r2) }
+            var slots: [Int] = [2]
+            if m > 1 { slots = (0..<m).map { k -> Int in Int((CGFloat(k) * 4 / CGFloat(m - 1)).rounded()) } }
+            var out: [(angle: CGFloat, radius: CGFloat)] = []
+            for k in 0..<4 { out.append((lo + part * (CGFloat(k) + 0.5), r1)) }
+            for k in slots { out.append((lo + part * CGFloat(k), r2)) }
+            return out
         }
         var hi: CGFloat = 178 * .pi / 180
         var placed = spots(hi)
         if let dockTop {
             let lowest = dockTop + size + 8  // a drop's center no lower than this
-            while hi > lo + 20 * .pi / 180, (placed.map { hub.y + $0.radius * sin($0.angle) }.min() ?? lowest) < lowest {
+            func lowestCenter(_ spots: [(angle: CGFloat, radius: CGFloat)]) -> CGFloat {
+                var y = CGFloat.infinity
+                for s in spots { y = min(y, hub.y + s.radius * sin(s.angle)) }
+                return y
+            }
+            while hi > lo + 20 * .pi / 180, lowestCenter(placed) < lowest {
                 hi -= 1 * .pi / 180
                 placed = spots(hi)
             }
