@@ -442,8 +442,7 @@ enum Round11 {
                               results.appendingPathComponent("drops-\(n).png").path]
             try? shot.run()
             shot.waitUntilExit()
-            arcs.append(["n": n, "radius": Double(manager.window.arcRadius),
-                         "ends": [Double(manager.window.arcEnds.0 * 180 / .pi), Double(manager.window.arcEnds.1 * 180 / .pi)],
+            arcs.append(["n": n, "radii": manager.window.arcRadii.map { Double($0) },
                          "closest": n > 1 ? Double(manager.window.closestDrops) : 0, "shot": shot.terminationStatus])
             manager.window.deactivate()
             await pause(0.6)
@@ -452,9 +451,10 @@ enum Round11 {
         // A Dock along the bottom, its top 70 points above the HUD window's center (as on a Mac whose
         // Dock doesn't reach the corner): the arc's low end rises to keep the drops above it.
         out["arcOverDock"] = [4, 9].map { n -> [String: Any] in
-            let a = HudWindow.arc(count: n, size: 28, hub: CGPoint(x: 588, y: 54), dockTop: 124)
-            let lowest = a.angles.map { 54 + a.radius * sin($0) }.min() ?? 0
-            return ["n": n, "radius": Double(a.radius), "to": Double(a.to * 180 / .pi), "lowestCenter": Double(lowest)]
+            let placed = HudWindow.layout(count: n, size: 28, hub: CGPoint(x: 588, y: 54), dockTop: 124)
+            let lowest = placed.map { 54 + $0.radius * sin($0.angle) }.min() ?? 0
+            return ["n": n, "lowestCenter": Double(lowest), "needed": 124 + 28 + 8,
+                    "lowEnd": Double((placed.map(\.angle).max() ?? 0) * 180 / .pi)]
         }
         out["events"] = manager.events
         out["hudEvents"] = hud.events

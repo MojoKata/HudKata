@@ -114,37 +114,74 @@ final class HudWindow: NSObject, NSWindowDelegate {
     var onMenu: ((NSEvent, NSView) -> Void)?
     var onDropClick: ((Int) -> Void)?
     var onDropMenu: ((Int, NSEvent, NSView) -> Void)?
-    /// One arc, 12 to 9 o'clock round the HUD window, `count` drops evenly along it and close together
-    /// (the owner, Dec 14): its radius as small as lets neighbors' borders keep 6 points apart (each
-    /// border reaches 2 points past the round end), and never so small that a tip reaches the HUD
-    /// window popped (76 points above its center). Its low end rises, if it must, so the drops stay
-    /// above a Dock along the bottom (`dockTop`, y up in the drops' panel), which draws over them.
-    static func arc(count n: Int, size: CGFloat, hub: CGPoint, dockTop: CGFloat?) -> (radius: CGFloat, from: CGFloat, to: CGFloat, angles: [CGFloat]) {
-        let reach = size * 2.35
+    /// Where the drops go round the HUD window, 12 to 9 o'clock (the owner, Dec 14), each an angle (y
+    /// up) and a radius from the HUD window's center:
+    /// - up to 4: one arc, evenly from end to end;
+    /// - 5 to 9: 4 on an inner arc, and the rest on an outer one, each tip in a gap of the inner arc
+    ///   (or at an end): the inner drops at the middles of four equal parts of the arc, the outer at
+    ///   their bounds, 5 at most.
+    /// The inner radius is as small as keeps neighbors' borders 4 points apart and a tip 4 points clear
+    /// of the HUD window popped (76 points above its center); the outer, as small as keeps its tapers 2
+    /// points clear of the inner drops. The low end rises, if it must, so the drops stay above a Dock
+    /// along the bottom (`dockTop`, y up in the drops' panel), which draws over them.
+    static func layout(count n: Int, size: CGFloat, hub: CGPoint, dockTop: CGFloat?) -> [(angle: CGFloat, radius: CGFloat)] {
+        let reach = size * 2.35, rim = size + 2  // a round end with its border
         let lo: CGFloat = 92 * .pi / 180  // just in from 12 and 9, so the end drops stay on the display
-        var hi: CGFloat = 178 * .pi / 180
-        var r = reach + 76 + 10
-        for _ in 0..<6 {
-            let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
-            r = max(reach + 76 + 10, n > 1 ? (size * 2 + 4 + 6) / (2 * sin(step / 2)) : 0)
-            guard let dockTop else { break }
-            let lowest = dockTop + size + 8  // a drop's center no lower than this
-            let rise = (lowest - hub.y) / r
-            guard rise > -1 else { break }
-            hi = max(lo + 20 * .pi / 180, min(178 * .pi / 180, .pi - asin(min(1, max(-1, rise)))))
+        let clearOfWindow = reach + 76 + 4
+        func inner(_ step: CGFloat) -> CGFloat { max(clearOfWindow, step > 0 ? (rim * 2 + 4) / (2 * sin(step / 2)) : 0) }
+        func spots(_ hi: CGFloat) -> [(angle: CGFloat, radius: CGFloat)] {
+            if n <= 4 {
+                let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
+                let r = inner(step)
+                return (0..<n).map { (n > 1 ? lo + step * CGFloat($0) : (lo + hi) / 2, r) }
+            }
+            let part = (hi - lo) / 4
+            let r1 = inner(part)
+            let r2 = outerRadius(inner: r1, half: part / 2, size: size, reach: reach)
+            let m = n - 4
+            let slots = m == 1 ? [2] : (0..<m).map { Int((CGFloat($0) * 4 / CGFloat(m - 1)).rounded()) }
+            return (0..<4).map { (lo + part * (CGFloat($0) + 0.5), r1) } + slots.map { (lo + part * CGFloat($0), r2) }
         }
-        // The radius again for the last end: no smaller than the neighbors need (a larger one only lifts
-        // the low end further).
-        let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
-        r = max(r, n > 1 ? (size * 2 + 4 + 6) / (2 * sin(step / 2)) : 0)
-        let angles = (0..<n).map { n > 1 ? lo + step * CGFloat($0) : (lo + hi) / 2 }
-        return (r, lo, hi, angles)
+        var hi: CGFloat = 178 * .pi / 180
+        var placed = spots(hi)
+        if let dockTop {
+            let lowest = dockTop + size + 8  // a drop's center no lower than this
+            while hi > lo + 20 * .pi / 180, (placed.map { hub.y + $0.radius * sin($0.angle) }.min() ?? lowest) < lowest {
+                hi -= 1 * .pi / 180
+                placed = spots(hi)
+            }
+        }
+        return placed
     }
 
-    /// The arc's radius and ends the teardrops were last laid on, the closest two centers, and the
+    /// The outer arc's radius: the smallest at which a drop there, `half` (radians) from the inner drops
+    /// either side, keeps its round end 4 points and its taper 2 points clear of them.
+    static func outerRadius(inner r1: CGFloat, half: CGFloat, size: CGFloat, reach: CGFloat) -> CGFloat {
+        let rim = size + 2
+        let alpha = acos(size / reach)  // where the taper's sides touch the round end
+        let neighbors = [CGPoint(x: r1 * cos(half), y: r1 * sin(half)), CGPoint(x: r1 * cos(half), y: -r1 * sin(half))]
+        var r2 = r1 + rim
+        while r2 < r1 + 400 {
+            // The drop on the x axis, its tip toward the HUD window (the origin).
+            let tip = CGPoint(x: r2 - reach, y: 0)
+            var clear = neighbors.allSatisfy { hypot($0.x - r2, $0.y) >= rim * 2 + 4 }
+            for side in [CGFloat(1), -1] where clear {
+                let touch = CGPoint(x: r2 - size * cos(alpha), y: side * size * sin(alpha))
+                for k in 0...24 {
+                    let t = CGFloat(k) / 24
+                    let p = CGPoint(x: tip.x + (touch.x - tip.x) * t, y: tip.y + (touch.y - tip.y) * t)
+                    if neighbors.contains(where: { hypot($0.x - p.x, $0.y - p.y) < rim + 2 + 2 }) { clear = false; break }
+                }
+            }
+            if clear { return r2 }
+            r2 += 1
+        }
+        return r2
+    }
+
+    /// The arcs' radii the teardrops were last laid on, the closest two centers, and the
     /// drops' panel on the display (Accessibility's coordinates), for the round.
-    private(set) var arcRadius: CGFloat = 0
-    private(set) var arcEnds: (CGFloat, CGFloat) = (0, 0)
+    private(set) var arcRadii: [CGFloat] = []
     var closestDrops: CGFloat {
         var best = CGFloat.infinity
         for (i, a) in dropSpots.enumerated() { for b in dropSpots[(i + 1)...] { best = min(best, hypot(a.at.x - b.at.x, a.at.y - b.at.y)) } }
@@ -415,12 +452,11 @@ final class HudWindow: NSObject, NSWindowDelegate {
         if let dock = Self.dockRect(), dock.width >= dock.height, dock.maxX > panelAX.minX, dock.minY < panelAX.maxY {
             dockTop = panelAX.maxY - dock.minY
         }
-        let arc = Self.arc(count: huds.count, size: size, hub: hub, dockTop: dockTop)
-        arcRadius = arc.radius
-        arcEnds = (arc.from, arc.to)
+        let placed = Self.layout(count: huds.count, size: size, hub: hub, dockTop: dockTop)
+        arcRadii = Array(Set(placed.map(\.radius))).sorted()
         for (i, hud) in huds.enumerated() {
-            let a = arc.angles[i]
-            let r = arc.radius
+            let a = placed[i].angle
+            let r = placed[i].radius
             let at = CGPoint(x: hub.x + r * cos(a), y: hub.y + r * sin(a))
             let layer = drop(for: hud, size: size, toward: hub, at: at)
             dropSpots.append((hud.number, at))

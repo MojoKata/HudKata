@@ -102,29 +102,76 @@ PALETTE = [(48, 125, 246), (52, 199, 89), (175, 82, 222), (255, 59, 48), (0, 186
 APPS = ["T", "S", "N", "M", "C", "X", "F", "P", "K", "V", "R", "Z"]
 
 
+def outer_radius(r1, half, size, reach):
+    """The outer arc's radius: the smallest at which a drop there, `half` (radians) from the inner drops
+    either side, keeps its round end 4 points and its taper 2 points clear of them. As HudWindow's."""
+    rim = size + 2
+    alpha = math.acos(size / reach)
+    neighbors = [(r1 * math.cos(half), r1 * math.sin(half)), (r1 * math.cos(half), -r1 * math.sin(half))]
+    r2 = r1 + rim
+    while r2 < r1 + 400:
+        tip = (r2 - reach, 0)
+        clear = all(math.hypot(nx - r2, ny) >= rim * 2 + 4 for nx, ny in neighbors)
+        for side in (1, -1):
+            if not clear:
+                break
+            touch = (r2 - size * math.cos(alpha), side * size * math.sin(alpha))
+            for k in range(25):
+                t = k / 24
+                px, py = tip[0] + (touch[0] - tip[0]) * t, tip[1] + (touch[1] - tip[1]) * t
+                if any(math.hypot(nx - px, ny - py) < rim + 4 for nx, ny in neighbors):
+                    clear = False
+                    break
+        if clear:
+            return r2
+        r2 += 1
+    return r2
+
+
+def layout(n, size, dock_top=None):
+    """Where the drops go round the HUD window (angle, radius), as HudWindow.layout: up to 4 on one arc,
+    12 to 9 o'clock; 5 to 9, 4 inner and the rest outer, each outer tip in a gap of the inner arc."""
+    reach, rim = size * 2.35, size + 2
+    lo = math.radians(92)
+    clear_of_window = reach + 76 + 4
+
+    def inner(step):
+        return max(clear_of_window, (rim * 2 + 4) / (2 * math.sin(step / 2)) if step > 0 else 0)
+
+    def spots(hi):
+        if n <= 4:
+            step = (hi - lo) / (n - 1) if n > 1 else 0
+            r = inner(step)
+            return [(lo + step * i if n > 1 else (lo + hi) / 2, r) for i in range(n)]
+        part = (hi - lo) / 4
+        r1 = inner(part)
+        r2 = outer_radius(r1, part / 2, size, reach)
+        m = n - 4
+        slots = [2] if m == 1 else [round(i * 4 / (m - 1)) for i in range(m)]
+        return [(lo + part * (i + 0.5), r1) for i in range(4)] + [(lo + part * k, r2) for k in slots]
+
+    hi = math.radians(178)
+    placed = spots(hi)
+    if dock_top is not None:
+        lowest = dock_top + size + 8
+        while hi > lo + math.radians(20) and min(r * math.sin(a) for a, r in placed) < lowest:
+            hi -= math.radians(1)
+            placed = spots(hi)
+    return placed
+
+
 def drops(img, center, n):
-    """The HUDs as teardrops on one arc round the HUD window, 12 to 9 o'clock, evenly spread and close
-    together (the owner, Dec 14): the arc as wide as they need, its tips clear of the HUD window, and
-    its low end raised as needed to keep them above the Dock, which draws over them. As HudWindow.arc."""
+    """The HUDs as teardrops round the HUD window, 12 to 9 o'clock (the owner, Dec 14): up to 4 on one
+    arc; 5 to 9, 4 on an inner arc and the rest outer, their tips in its gaps; close to the HUD window,
+    and above the Dock, which draws over them."""
     cx, cy = center
     size = 28
-    reach = size * 2.35
-    lo, hi = math.radians(92), math.radians(178)
     dock_x1 = (W + 760) // 2  # the Dock's right end (desktop())
     dock_top = cy - (H - DOCK_H - 6)  # its top, in points above the HUD window's center
-    r = reach + 76 + 10
-    for _ in range(6):
-        step = (hi - lo) / (n - 1) if n > 1 else 0
-        r = max(reach + 76 + 10, (size * 2 + 4 + 6) / (2 * math.sin(step / 2)) if n > 1 else 0)
-        if cx - r - size > dock_x1:  # the arc doesn't reach over the Dock
-            break
-        rise = (dock_top + size + 8) / r
-        hi = max(lo + math.radians(20), min(math.radians(178), math.pi - math.asin(max(-1, min(1, rise)))))
-    step = (hi - lo) / (n - 1) if n > 1 else 0
-    if n > 1:
-        r = max(r, (size * 2 + 4 + 6) / (2 * math.sin(step / 2)))
-    for i in range(n):
-        a = lo + step * i if n > 1 else (lo + hi) / 2
+    placed = layout(n, size)
+    if cx - max(r for _, r in placed) - size < dock_x1:  # the drops reach over the Dock
+        placed = layout(n, size, dock_top)
+    for i, (a, r) in enumerate(placed):
         px, py = cx + r * math.cos(a), cy - r * math.sin(a)
         teardrop(img, (px, py), (cx, cy), size, PALETTE[i % len(PALETTE)], i + 1, APPS[i % len(APPS)])
 
@@ -338,7 +385,7 @@ save(img, "2-active-4.png")
 img = desktop()
 c = hud_window(img, True)
 drops(img, c, 9)
-caption(img, "3. Nine HUDs, the most there can be: one wider arc, close together, clear of the Dock")
+caption(img, "3. Nine HUDs, the most there can be: four inner, five outer with their tips in the gaps")
 save(img, "3-active-9.png")
 
 save(framed_hud(), "4-framed.png")
