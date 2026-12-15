@@ -254,6 +254,76 @@ def framed_hud():
     return img
 
 
+
+def round_tab(d, corner, out, color, number, r=19):
+    """The frame's tab as a teardrop's round end (the owner, Dec 14): a circle, a bold border in the
+    bright color, the muted fill, the number; 45 degrees out from the frame's corner, over the corner's
+    curve so there's no gap. `corner` is the frame line's square corner, `out` the diagonal away from
+    the window (each part +1 or -1)."""
+    k = math.sqrt(0.5)
+    radius = 14  # the frame line's corner
+    cx, cy = corner[0] - out[0] * radius, corner[1] - out[1] * radius  # the corner curve's center
+    mx, my = cx + out[0] * radius * k, cy + out[1] * radius * k  # the curve's midpoint
+    tx, ty = mx + out[0] * r * 0.5 * k, my + out[1] * r * 0.5 * k  # the tab's center: half its radius out
+    d.ellipse([(tx - r) * S, (ty - r) * S, (tx + r) * S, (ty + r) * S], fill=color + (255,))
+    inner = r - 4
+    d.ellipse([(tx - inner) * S, (ty - inner) * S, (tx + inner) * S, (ty + inner) * S], fill=muted(color))
+    d.text((tx * S, (ty - 1) * S), str(number), font=font(18, "Bold"), fill=color, anchor="mm")
+    return tx, ty
+
+
+def frame_tabs():
+    """A HUD in its frame on each edge, the tab a round end at the far corner: top and left, bottom
+    right; right, bottom left; bottom, top right."""
+    pw, ph, gap, top = 560, 360, 28, 64
+    w_img, h_img = pw * 2 + gap * 3, top + (ph + 54) * 2 + gap
+    img = Image.new("RGBA", (w_img * S, h_img * S), (26, 30, 52, 255))
+    d = ImageDraw.Draw(img)
+    d.text((gap * S, 20 * S), "The frame's tab as a teardrop's round end, 45 degrees out from its corner",
+           font=font(22, "Bold"), fill=(255, 255, 255))
+    color, pad, lw, ww, wh = PALETTE[0], 3, 3, 300, 200
+    cases = [("top", "Top: the bottom-right corner", (1, 1)), ("left", "Left: the bottom-right corner", (1, 1)),
+             ("right", "Right: the bottom-left corner", (-1, 1)), ("bottom", "Bottom: the top-right corner", (1, -1))]
+    for i, (edge, label, out) in enumerate(cases):
+        ox, oy = gap + (i % 2) * (pw + gap), top + (i // 2) * (ph + 54 + gap)
+        d = ImageDraw.Draw(img)
+        d.text((ox * S, oy * S), label, font=font(16, "Medium"), fill=(220, 224, 240))
+        oy += 30
+        # the display: the panel; its edge the side the HUD docks to, drawn brighter
+        d.rectangle([ox * S, oy * S, (ox + pw) * S, (oy + ph) * S], fill=(48, 56, 96, 255))
+        edge_line = {"top": [ox, oy, ox + pw, oy + 3], "bottom": [ox, oy + ph - 3, ox + pw, oy + ph],
+                     "left": [ox, oy, ox + 3, oy + ph], "right": [ox + pw - 3, oy, ox + pw, oy + ph]}[edge]
+        d.rectangle([v * S for v in edge_line], fill=(150, 160, 200))
+        x = ox + {"left": 0, "right": pw - ww}.get(edge, (pw - ww) / 2)
+        y = oy + {"top": 0, "bottom": ph - wh}.get(edge, (ph - wh) / 2)
+        window(d, x, y, ww, wh, "Terminal — HUD 1", (250, 250, 250))
+        # the frame: one rounded outline `pad` out, open on the docked side (drawn past it, then cut)
+        ext = {"top": (0, -40, 0, 0), "bottom": (0, 0, 0, 40), "left": (-40, 0, 0, 0), "right": (0, 0, 40, 0)}[edge]
+        box = [x - pad + ext[0], y - pad + ext[1], x + ww + pad + ext[2], y + wh + pad + ext[3]]
+        layer = Image.new("RGBA", img.size)
+        ImageDraw.Draw(layer).rounded_rectangle([v * S for v in box], radius=14 * S, outline=color + (255,), width=lw * S)
+        panel = (ox * S, oy * S, (ox + pw) * S, (oy + ph) * S)
+        img.alpha_composite(layer.crop(panel), (ox * S, oy * S))
+        d = ImageDraw.Draw(img)
+        # the line's square corner at the tab's corner: its middle, `pad` out from the window
+        corner = (x + ww + pad - lw / 2 if out[0] > 0 else x - pad + lw / 2,
+                  y + wh + pad - lw / 2 if out[1] > 0 else y - pad + lw / 2)
+        round_tab(d, corner, out, color, 1)
+    return img
+
+
+def tab_closeup():
+    """The tab at the top edge's corner, four times its size: the curve runs into its border."""
+    img = frame_tabs()
+    # the top case's bottom-right corner: panel 0
+    pw, gap, top, ww, wh = 560, 28, 64, 300, 200
+    x = gap + (pw - ww) / 2
+    y = top + 30
+    cx, cy = x + ww + 3, y + wh + 3
+    box = (int((cx - 60) * S), int((cy - 50) * S), int((cx + 40) * S), int((cy + 40) * S))
+    return img.crop(box)
+
+
 img = desktop()
 hud_window(img, False)
 caption(img, "1. Idle: the HUD window, HudKata's mark, in the right-most display's corner")
@@ -274,3 +344,5 @@ save(img, "3-active-9.png")
 save(framed_hud(), "4-framed.png")
 compare().resize((1200, 640), Image.LANCZOS).convert("RGB").save(OUT / "5-teardrop-before-after.png")
 print("wrote", sorted(p.name for p in OUT.glob("*.png")))
+frame_tabs().resize(((560 * 2 + 28 * 3), (64 + (360 + 54) * 2 + 28)), Image.LANCZOS).convert("RGB").save(OUT / "6-frame-tab.png")
+tab_closeup().convert("RGB").save(OUT / "6-frame-tab-closeup.png")
