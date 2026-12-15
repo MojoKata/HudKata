@@ -1,11 +1,10 @@
-// HUD mode (the owner's design, Dec 13; mockups approved in #12): the HUD window, always in the corner
-// of the right-most display with HudKata's mark; the prefix (Cmd, Cmd; or Ctrl, Ctrl or Option, Option),
-// or a click on it, brightens it to orange and pops it up 20%,
-// the HUDs pop out of it as teardrops (number and app icon), and it takes the keyboard: 1–9 slide that
-// HUD in or out, H makes the window that had the focus a HUD (or gives it back), Esc, a click
-// elsewhere or a pause closes it. Every key of HudKata's follows the prefix, as tmux's do. A HUD in
-// view has a frame on its three free sides, and a tab at its bottom right, with its number, that alone
-// resizes it.
+// HUD mode (the owner's design, Dec 13; LCARS, Dec 14): the HUD window, always in the corner of the
+// right-most display with HudKata's mark; the prefix (Cmd, Cmd; or Ctrl, Ctrl or Option, Option), or a
+// click on it, turns it into a navy quarter-disc, the HUDs on LCARS rings round it (name and app icon),
+// and it takes the keyboard: 1–9 and a–z slide that HUD in or out, an arrow makes the window that had
+// the focus a HUD on that edge (or moves it there), ⌫ gives it back, Esc, a click elsewhere or a
+// pause closes it. Every key of HudKata's follows the prefix, as tmux's do. A HUD in view has a frame
+// on its three free sides, and a round tab at a far corner, with its name, that alone resizes it.
 import AppKit
 import Carbon
 import QuartzCore
@@ -25,17 +24,6 @@ enum Shapes {
         p.move(to: CGPoint(x: -r * 0.3, y: -r * 0.78))
         p.addLine(to: CGPoint(x: 0, y: -r * 0.55))
         p.addLine(to: CGPoint(x: r * 0.3, y: -r * 0.78))
-        return p
-    }
-
-    /// A teardrop: a circle of `size` round (0, 0), drawn out to a point `reach` away toward `phi`
-    /// (y up), its sides tangent to the circle, so the curve runs smooth into the point.
-    static func drop(size: CGFloat, reach: CGFloat, phi: CGFloat) -> CGPath {
-        let alpha = acos(size / reach)
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: cos(phi) * reach, y: sin(phi) * reach))
-        p.addArc(center: .zero, radius: size, startAngle: phi + alpha, endAngle: phi - alpha + 2 * .pi, clockwise: false)
-        p.closeSubpath()
         return p
     }
 
@@ -65,13 +53,16 @@ enum Palette {
         hex(0x718DA8),  // grey-blue (lcars.png)
     ]
 
+    /// HUD mode's HudKata window, and the sectors' numbers: lcars.png's navy.
+    static let navy = hex(0x192137)
+
     static func hex(_ v: Int) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
                 blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
     static let orange = NSColor(srgbRed: 1.0, green: 0.55, blue: 0.10, alpha: 1)
     static let idle = NSColor(srgbRed: 0.10, green: 0.106, blue: 0.13, alpha: 0.94)
-    /// The color, darkened toward the night: a teardrop's fill.
+    /// The color, darkened toward the night: the round tab's fill.
     static func muted(_ c: NSColor) -> NSColor {
         let n = c.usingColorSpace(.sRGB) ?? c
         let dark = (r: 0.086, g: 0.094, b: 0.157)
@@ -116,112 +107,68 @@ final class HudWindow: NSObject, NSWindowDelegate {
     private(set) var center = CGPoint.zero
     private(set) var screenRect = CGRect.zero
     private(set) var active = false
+    /// The body and the mark, idle (the tab) and in HUD mode (a quarter-disc on the corner), set by layOut.
+    private var idleBody: CGPath?, activeBody: CGPath?, idleMark: CGPath?, activeMark: CGPath?
     var onClick: (() -> Void)?
     var onKey: ((NSEvent) -> Void)?
     var onResign: (() -> Void)?
     var onMenu: ((NSEvent, NSView) -> Void)?
     var onDropClick: ((Int) -> Void)?
     var onDropMenu: ((Int, NSEvent, NSView) -> Void)?
-    /// Where the drops go round the HUD window, 12 to 9 o'clock (the owner, Dec 14), each an angle (y
-    /// up) and a radius from the HUD window's center:
-    /// - up to 4: one arc, evenly from end to end;
-    /// - 5 to 9: 4 on an inner arc, and the rest on an outer one, each tip in a gap of the inner arc
-    ///   (or at an end): the inner drops at the middles of four equal parts of the arc, the outer at
-    ///   their bounds, 5 at most.
-    /// The inner radius is as small as keeps neighbors' borders 4 points apart and a tip 4 points clear
-    /// of the HUD window popped (76 points above its center); the outer, as small as keeps its tapers 2
-    /// points clear of the inner drops. The low end rises, if it must, so the drops stay above a Dock
-    /// along the bottom (`dockTop`, y up in the drops' panel), which draws over them.
-    static func layout(count n: Int, size: CGFloat, hub: CGPoint, dockTop: CGFloat?) -> [(angle: CGFloat, radius: CGFloat)] {
-        let reach = size * 2.35, rim = size + 2  // a round end with its border
-        let lo: CGFloat = 92 * .pi / 180  // just in from 12 and 9, so the end drops stay on the display
-        let clearOfWindow = reach + 76 + 4
-        func inner(_ step: CGFloat) -> CGFloat { max(clearOfWindow, step > 0 ? (rim * 2 + 4) / (2 * sin(step / 2)) : 0) }
-        func spots(_ hi: CGFloat) -> [(angle: CGFloat, radius: CGFloat)] {
-            if n <= 4 {
-                let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
-                let r = inner(step)
-                var out: [(angle: CGFloat, radius: CGFloat)] = []
-                for k in 0..<n { out.append((n > 1 ? lo + step * CGFloat(k) : (lo + hi) / 2, r)) }
-                return out
+    /// HUD mode's rings (the owner, Dec 14, LCARS; mockup 2): quarter-circles from 12 to 9 o'clock
+    /// round the HUD window's bottom-right corner, the first starting at the HUD window's quarter-disc
+    /// (108 points), each 64 deep, touching; each holds as many HUDs as keep their sectors 52 points
+    /// across at its middle (4, 6, 8, 10, 11, ...), the rest going outward; a ring is split evenly among
+    /// its HUDs, the first nearest 12 o'clock. Each sector: a ring's index, its radii and its angles (y up).
+    static let quarter: CGFloat = 108, band: CGFloat = 64, leastArc: CGFloat = 52
+    static func rings(count n: Int) -> [(ring: Int, r0: CGFloat, r1: CGFloat, a0: CGFloat, a1: CGFloat)] {
+        var out: [(ring: Int, r0: CGFloat, r1: CGFloat, a0: CGFloat, a1: CGFloat)] = []
+        var left = n, k = 0
+        while left > 0 {
+            let r0 = quarter + CGFloat(k) * band, r1 = r0 + band
+            let fit = max(1, Int((.pi / 2) * (r0 + r1) / 2 / leastArc))
+            let here = min(fit, left)
+            let part = (.pi / 2) / CGFloat(here)
+            for j in 0..<here {
+                let a0 = .pi / 2 + part * CGFloat(j)
+                out.append((k, r0, r1, a0, a0 + part))
             }
-            let part = (hi - lo) / 4
-            let r1 = inner(part)
-            let r2 = outerRadius(inner: r1, half: part / 2, size: size, reach: reach)
-            let m = n - 4
-            var slots: [Int] = [2]
-            if m > 1 { slots = (0..<m).map { k -> Int in Int((CGFloat(k) * 4 / CGFloat(m - 1)).rounded()) } }
-            var out: [(angle: CGFloat, radius: CGFloat)] = []
-            for k in 0..<4 { out.append((lo + part * (CGFloat(k) + 0.5), r1)) }
-            for k in slots { out.append((lo + part * CGFloat(k), r2)) }
-            return out
+            left -= here
+            k += 1
         }
-        var hi: CGFloat = 178 * .pi / 180
-        var placed = spots(hi)
-        if let dockTop {
-            let lowest = dockTop + size + 8  // a drop's center no lower than this
-            func lowestCenter(_ spots: [(angle: CGFloat, radius: CGFloat)]) -> CGFloat {
-                var y = CGFloat.infinity
-                for s in spots { y = min(y, hub.y + s.radius * sin(s.angle)) }
-                return y
-            }
-            while hi > lo + 20 * .pi / 180, lowestCenter(placed) < lowest {
-                hi -= 1 * .pi / 180
-                placed = spots(hi)
-            }
-        }
-        return placed
+        return out
     }
 
-    /// The outer arc's radius: the smallest at which a drop there, `half` (radians) from the inner drops
-    /// either side, keeps its round end 4 points and its taper 2 points clear of them.
-    static func outerRadius(inner r1: CGFloat, half: CGFloat, size: CGFloat, reach: CGFloat) -> CGFloat {
-        let rim = size + 2
-        let alpha = acos(size / reach)  // where the taper's sides touch the round end
-        let neighbors = [CGPoint(x: r1 * cos(half), y: r1 * sin(half)), CGPoint(x: r1 * cos(half), y: -r1 * sin(half))]
-        var r2 = r1 + rim
-        while r2 < r1 + 400 {
-            // The drop on the x axis, its tip toward the HUD window (the origin).
-            let tip = CGPoint(x: r2 - reach, y: 0)
-            var clear = neighbors.allSatisfy { hypot($0.x - r2, $0.y) >= rim * 2 + 4 }
-            for side in [CGFloat(1), -1] where clear {
-                let touch = CGPoint(x: r2 - size * cos(alpha), y: side * size * sin(alpha))
-                for k in 0...24 {
-                    let t = CGFloat(k) / 24
-                    let p = CGPoint(x: tip.x + (touch.x - tip.x) * t, y: tip.y + (touch.y - tip.y) * t)
-                    if neighbors.contains(where: { hypot($0.x - p.x, $0.y - p.y) < rim + 2 + 2 }) { clear = false; break }
-                }
-            }
-            if clear { return r2 }
-            r2 += 1
-        }
-        return r2
+    /// The sectors last laid out: their HUDs' numbers and places, for clicks and the round.
+    private var sectors: [(number: Int, r0: CGFloat, r1: CGFloat, a0: CGFloat, a1: CGFloat)] = []
+    /// How many HUDs each ring held, last time, for the round.
+    var ringCounts: [Int] {
+        var counts: [Int: Int] = [:]
+        for s in sectors { counts[Int(((s.r0 - Self.quarter) / Self.band).rounded()), default: 0] += 1 }
+        return counts.keys.sorted().map { counts[$0]! }
     }
-
-    /// The arcs' radii the teardrops were last laid on, the closest two centers, and the
-    /// drops' panel on the display (Accessibility's coordinates), for the round.
-    private(set) var arcRadii: [CGFloat] = []
-    var closestDrops: CGFloat {
-        var best = CGFloat.infinity
-        for (i, a) in dropSpots.enumerated() { for b in dropSpots[(i + 1)...] { best = min(best, hypot(a.at.x - b.at.x, a.at.y - b.at.y)) } }
-        return best
-    }
+    /// The rings' center in their panel: its bottom right, the HUD window's bottom-right corner (y up).
+    private var ringCenter: CGPoint { CGPoint(x: drops.frame.width, y: 0) }
     var dropsOnDisplay: CGRect {
         let f = drops.frame
         return CGRect(x: f.minX, y: Hud.mainHeight - f.maxY, width: f.width, height: f.height)
     }
-    /// The teardrops: their HUDs' numbers and centers in the drops' panel, for clicks.
-    private var dropSpots: [(number: Int, at: CGPoint)] = []
 
     private func dropAt(_ p: CGPoint) -> Int? {
-        dropSpots.first { hypot($0.at.x - p.x, $0.at.y - p.y) < 34 }?.number
+        let c = ringCenter
+        let r = hypot(p.x - c.x, p.y - c.y)
+        var a = atan2(p.y - c.y, p.x - c.x)
+        if a < 0 { a += 2 * .pi }
+        return sectors.first { r >= $0.r0 && r < $0.r1 && a >= $0.a0 && a < $0.a1 }?.number
     }
 
-    /// Teardrop `n`'s center on the display (Accessibility's coordinates), for the round's clicks.
+    /// HUD `n`'s sector's middle on the display (Accessibility's coordinates), for the round's clicks.
     func dropOnScreen(_ n: Int) -> CGPoint? {
-        guard let spot = dropSpots.first(where: { $0.number == n }) else { return nil }
+        guard let s = sectors.first(where: { $0.number == n }) else { return nil }
+        let rm = (s.r0 + s.r1) / 2, am = (s.a0 + s.a1) / 2
         let f = drops.frame
-        return CGPoint(x: f.minX + spot.at.x, y: Hud.mainHeight - (f.minY + spot.at.y))
+        let c = ringCenter
+        return CGPoint(x: f.minX + c.x + rm * cos(am), y: Hud.mainHeight - (f.minY + c.y + rm * sin(am)))
     }
 
     override init() {
@@ -356,12 +303,28 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let corner = Hud.parkingCorner()
         let flush = abs(s.maxX - corner.x) < 0.5 && abs(s.maxY - corner.y) < 0.5
         let w = s.width, h = s.height
-        // The panel is 20% larger, for the pop; the tab sits in its bottom-right corner.
-        let pw = w * 1.25, ph = h * 1.25
+        // In HUD mode the HUD window is a quarter-disc on its bottom-right corner, as deep as the tab is
+        // tall (108 points), under the rings (R10.2); the panel is that square, the tab in its corner.
+        let q = Self.quarter
+        let pw = max(w, q), ph = max(h, q)
         view.frame = NSRect(x: 0, y: 0, width: pw, height: ph)
         fitPanel(popped: active)
         tabRect = CGRect(x: pw - w, y: 0, width: w, height: h)
-        let markCenter = CGPoint(x: tabRect.midX, y: h / 2)
+        // The mark: idle, in the tab's middle; in HUD mode, on the center of the largest circle in the
+        // quarter-disc, q / (1 + root 2) from both edges, and larger. Its drawing reaches 0.9 r above
+        // its origin and 0.78 r below, so it goes 0.06 r lower to look centered.
+        let markCenter = CGPoint(x: tabRect.midX, y: h / 2 - 18 * 0.06)
+        let inset = q / (1 + CGFloat(2).squareRoot())
+        var ti = CGAffineTransform(translationX: markCenter.x, y: markCenter.y)
+        var ta = CGAffineTransform(translationX: pw - inset, y: inset - 24 * 0.06)
+        idleMark = Shapes.mark(18).copy(using: &ti)
+        activeMark = Shapes.mark(24).copy(using: &ta)
+        let disc = CGMutablePath()
+        disc.move(to: CGPoint(x: pw, y: 0))
+        disc.addLine(to: CGPoint(x: pw - q, y: 0))
+        disc.addArc(center: CGPoint(x: pw, y: 0), radius: q, startAngle: .pi, endAngle: .pi / 2, clockwise: true)
+        disc.closeSubpath()
+        activeBody = disc
         center = CGPoint(x: s.midX, y: s.midY)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -371,16 +334,16 @@ final class HudWindow: NSObject, NSWindowDelegate {
         body.position = CGPoint(x: view.bounds.maxX, y: 0)
         body.bounds = view.bounds
         // Flush with the display's corner, rounded on its open side; elsewhere (by the Dock), all round.
-        body.path = flush ? Shapes.tab(tabRect, radius: 14)
-                          : CGPath(roundedRect: tabRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        idleBody = flush ? Shapes.tab(tabRect, radius: 14)
+                         : CGPath(roundedRect: tabRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        body.path = active ? activeBody : idleBody
         markLayer.frame = view.bounds
         markLayer.anchorPoint = CGPoint(x: 1, y: 0)
         markLayer.position = CGPoint(x: view.bounds.maxX, y: 0)
         markLayer.bounds = view.bounds
-        var t = CGAffineTransform(translationX: markCenter.x, y: markCenter.y)
-        markLayer.path = Shapes.mark(18).copy(using: &t)
+        markLayer.path = active ? activeMark : idleMark
         CATransaction.commit()
-        look(active: false, animated: false)
+        look(active: active, animated: false)
         // The drops' panel: the quarter of the display the HUD window opens onto, from its bottom right.
         let side: CGFloat = 620
         drops.setFrame(NSRect(x: s.maxX - side, y: Hud.mainHeight - s.maxY, width: side, height: side), display: false)
@@ -388,25 +351,36 @@ final class HudWindow: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
+    /// Idle: the dark tab. HUD mode: the navy quarter-disc, popping out from the corner. The mark is
+    /// orange in both (the owner, Dec 14), moving to the disc's middle.
     private func look(active: Bool, animated: Bool) {
         CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
-        CATransaction.setAnimationDuration(0.22)
-        body.fillColor = (active ? Palette.orange : Palette.idle).cgColor
-        body.strokeColor = (active ? NSColor(srgbRed: 1, green: 0.77, blue: 0.47, alpha: 1) : NSColor(white: 1, alpha: 0.18)).cgColor
+        CATransaction.setDisableActions(true)
+        body.path = active ? activeBody : idleBody
+        body.fillColor = (active ? Palette.navy : Palette.idle).cgColor
+        body.strokeColor = active ? nil : NSColor(white: 1, alpha: 0.18).cgColor
         body.lineWidth = 1
-        markLayer.strokeColor = (active ? NSColor.white : Palette.orange).cgColor
+        markLayer.strokeColor = Palette.orange.cgColor
+        let from = markLayer.presentation()?.path ?? markLayer.path
+        markLayer.path = active ? activeMark : idleMark
+        for layer in [body, markLayer] { layer.setValue(1.0, forKeyPath: "transform.scale") }
         CATransaction.commit()
-        let scale: CGFloat = active ? 1.2 : 1.0
-        for layer in [body, markLayer] {
+        guard animated else { return }
+        let move = CASpringAnimation(keyPath: "path")
+        move.fromValue = from
+        move.toValue = markLayer.path
+        move.damping = 16
+        move.stiffness = 260
+        move.duration = move.settlingDuration
+        markLayer.add(move, forKey: "move")
+        if active {
             let pop = CASpringAnimation(keyPath: "transform.scale")
-            pop.fromValue = layer.presentation()?.value(forKeyPath: "transform.scale") ?? (active ? 1.0 : 1.2)
-            pop.toValue = scale
-            pop.damping = 12
-            pop.stiffness = 220
-            pop.duration = animated ? pop.settlingDuration : 0
-            layer.setValue(scale, forKeyPath: "transform.scale")
-            if animated { layer.add(pop, forKey: "pop") }
+            pop.fromValue = 0.8
+            pop.toValue = 1
+            pop.damping = 13
+            pop.stiffness = 240
+            pop.duration = pop.settlingDuration
+            body.add(pop, forKey: "pop")
         }
     }
 
@@ -425,7 +399,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
     var panelFrame: CGRect { panel.frame }
     var dropsOnScreen: Bool { drops.isVisible }
 
-    /// Cmd, Cmd: orange, 20% larger, the HUDs out as teardrops, and the keyboard.
+    /// The prefix: the navy quarter-disc, the HUDs out on the rings round it, and the keyboard.
     func activate(huds: [Hud]) {
         active = true
         fitPanel(popped: true)
@@ -455,102 +429,86 @@ final class HudWindow: NSObject, NSWindowDelegate {
         MainActor.assumeIsolated { onResign?() }
     }
 
-    // MARK: Teardrops
+    // MARK: The rings
 
     private func showDrops(_ huds: [Hud]) {
         hideDrops(animated: false)
         guard let root = drops.contentView?.layer else { return }
-        let side = drops.frame.width
-        // The HUD window's center in the drops' panel (y up from its bottom, at the HUD window's bottom right).
-        let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
-        // The Dock along the bottom, reaching in left of the HUD window: how high its top is in the
-        // drops' panel (y up), since it draws over them.
-        let size: CGFloat = 28
-        let panelAX = dropsOnDisplay
-        var dockTop: CGFloat?
-        if let dock = Self.dockRect(), dock.width >= dock.height, dock.maxX > panelAX.minX, dock.minY < panelAX.maxY {
-            dockTop = panelAX.maxY - dock.minY
-        }
-        let placed = Self.layout(count: huds.count, size: size, hub: hub, dockTop: dockTop)
-        arcRadii = Array(Set(placed.map(\.radius))).sorted()
+        let c = ringCenter
+        let laid = Self.rings(count: huds.count)
         for (i, hud) in huds.enumerated() {
-            let a = placed[i].angle
-            let r = placed[i].radius
-            let at = CGPoint(x: hub.x + r * cos(a), y: hub.y + r * sin(a))
-            let layer = drop(for: hud, size: size, toward: hub, at: at)
-            dropSpots.append((hud.number, at))
+            let s = laid[i]
+            sectors.append((hud.number, s.r0, s.r1, s.a0, s.a1))
+            let layer = sector(for: hud, s.r0, s.r1, s.a0, s.a1, center: c)
             root.addSublayer(layer)
             dropLayers.append(layer)
-            // Out of the HUD window: from its center, small, to its place.
-            let spring = CASpringAnimation(keyPath: "position")
-            spring.fromValue = NSValue(point: hub)
-            spring.toValue = NSValue(point: at)
-            spring.damping = 13
-            spring.stiffness = 240
-            spring.duration = spring.settlingDuration
-            spring.beginTime = CACurrentMediaTime() + Double(i) * 0.025
-            spring.fillMode = .backwards
-            layer.add(spring, forKey: "out")
-            let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = 0.2
+            // Out from the HUD window: each ring a moment after the one inside it.
+            let grow = CASpringAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.6
             grow.toValue = 1
-            grow.duration = 0.22
-            grow.beginTime = spring.beginTime
+            grow.damping = 16
+            grow.stiffness = 260
+            grow.duration = grow.settlingDuration
+            grow.beginTime = CACurrentMediaTime() + Double(s.ring) * 0.05
             grow.fillMode = .backwards
             layer.add(grow, forKey: "grow")
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.16
+            fade.beginTime = grow.beginTime
+            fade.fillMode = .backwards
+            layer.add(fade, forKey: "fade")
         }
         drops.ignoresMouseEvents = false
         drops.orderFrontRegardless()
         panel.orderFrontRegardless()
     }
 
-    private func drop(for hud: Hud, size: CGFloat, toward hub: CGPoint, at: CGPoint) -> CALayer {
+    /// A HUD's sector: its color, a 1-point black line round it (2 pixels; neighbors share theirs), its
+    /// app's icon centered in it, and its number (1 to 9, then a to z) on the inner edge in the corner
+    /// nearest 9 o'clock, in navy.
+    private func sector(for hud: Hud, _ r0: CGFloat, _ r1: CGFloat, _ a0: CGFloat, _ a1: CGFloat, center c: CGPoint) -> CALayer {
         let container = CALayer()
-        container.bounds = CGRect(x: -size * 2.5, y: -size * 2.5, width: size * 5, height: size * 5)
-        container.position = at
-        let phi = atan2(hub.y - at.y, hub.x - at.x)
+        container.frame = drops.contentView?.bounds ?? .zero
+        container.anchorPoint = CGPoint(x: c.x / max(1, container.bounds.width), y: 0)
+        container.position = c
         let shape = CAShapeLayer()
-        // The taper 2.35 times the round end's radius, to hold the number (issue #22).
-        shape.path = Shapes.drop(size: size, reach: size * 2.35, phi: phi)
-        shape.fillColor = Palette.muted(hud.color).cgColor
-        shape.strokeColor = hud.color.cgColor
-        shape.lineWidth = 4
-        shape.lineJoin = .round
-        shape.shadowColor = NSColor.black.cgColor
-        shape.shadowOpacity = 0.4
-        shape.shadowRadius = 6
-        shape.shadowOffset = CGSize(width: 0, height: -3)
+        let path = CGMutablePath()
+        path.addArc(center: c, radius: r1, startAngle: a0, endAngle: a1, clockwise: false)
+        path.addArc(center: c, radius: r0, startAngle: a1, endAngle: a0, clockwise: true)
+        path.closeSubpath()
+        shape.path = path
+        shape.fillColor = hud.color.cgColor
+        shape.strokeColor = NSColor.black.cgColor
+        shape.lineWidth = 1
         container.addSublayer(shape)
-        // The number, upright, in the taper toward the HUD window (issue #22): 16 points, its center
-        // 1.29 times the round end's radius out, where the taper holds it at every angle of the fan.
-        let number = CATextLayer()
-        number.string = "\(hud.number)"
-        number.font = NSFont.boldSystemFont(ofSize: 16)
-        number.fontSize = 16
-        number.foregroundColor = hud.color.cgColor
-        number.alignmentMode = .center
-        number.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        let n = CGPoint(x: cos(phi) * size * 1.29, y: sin(phi) * size * 1.29)
-        number.frame = CGRect(x: n.x - 14, y: n.y - 10.5, width: 28, height: 20)
-        container.addSublayer(number)
-        // The app's icon, filling the round end.
+        let rm = (r0 + r1) / 2, am = (a0 + a1) / 2
+        let side = min(Self.band * 0.5, (a1 - a0) * rm * 0.5).rounded()
         let icon = CALayer()
         icon.contents = NSRunningApplication(processIdentifier: hud.pid)?.icon
         icon.contentsGravity = .resizeAspect
-        let iconSide = (size * 1.15).rounded()
-        icon.frame = CGRect(x: -iconSide / 2, y: -iconSide / 2, width: iconSide, height: iconSide)
+        icon.frame = CGRect(x: c.x + rm * cos(am) - side / 2, y: c.y + rm * sin(am) - side / 2, width: side, height: side)
         container.addSublayer(icon)
+        let number = CATextLayer()
+        number.string = Hud.label(hud.number)
+        number.font = NSFont.boldSystemFont(ofSize: 14)
+        number.fontSize = 14
+        number.foregroundColor = Palette.navy.cgColor
+        number.alignmentMode = .center
+        number.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        let rn = r0 + 10, an = a1 - 9 / rn
+        number.frame = CGRect(x: c.x + rn * cos(an) - 10, y: c.y + rn * sin(an) - 9, width: 20, height: 18)
+        container.addSublayer(number)
         return container
     }
 
     private func hideDrops(animated: Bool = true) {
-        let side = drops.frame.width
-        let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
         let leaving = dropLayers
         dropLayers = []
-        dropSpots = []
+        sectors = []
         drops.ignoresMouseEvents = true
-        // Off the screen once they've fallen back, unless HUD mode opened again meanwhile.
+        // Off the screen once they've gone, unless HUD mode opened again meanwhile.
         let offScreen = { [weak self] in
             guard let self, !self.active else { return }
             self.drops.orderOut(nil)
@@ -561,16 +519,15 @@ final class HudWindow: NSObject, NSWindowDelegate {
             return
         }
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setAnimationDuration(0.15)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeIn))
         CATransaction.setCompletionBlock {
             leaving.forEach { $0.removeFromSuperlayer() }
             MainActor.assumeIsolated { offScreen() }
         }
         for layer in leaving {
-            layer.position = hub
             layer.opacity = 0
-            layer.setValue(0.2, forKeyPath: "transform.scale")
+            layer.setValue(0.6, forKeyPath: "transform.scale")
         }
         CATransaction.commit()
     }
@@ -819,7 +776,7 @@ final class Decoration {
         mask.fillRule = .evenOdd
         panels[3].contentView?.layer?.mask = mask
         (panels[3].contentView as? StripView)?.round = (cut, windowRadius)
-        tabNumber.string = "\(number)"
+        tabNumber.string = Hud.label(number)
         tabNumber.foregroundColor = color.cgColor
         tabNumber.frame = CGRect(x: 0, y: tabR - 12, width: tabR * 2, height: 22)
         CATransaction.commit()
@@ -1019,12 +976,12 @@ final class HudManager {
             note("key \(chars) with \(mods.rawValue) does nothing")
         } else if e.keyCode == UInt16(kVK_Escape) {
             close(giveFocusBack: true)
-        } else if let n = Int(chars), (1...9).contains(n) {
+        } else if let n = Hud.number(ofLabel: chars) {
             close(giveFocusBack: false)
             toggle(n)
-        } else if chars == "h" {
+        } else if e.keyCode == UInt16(kVK_Delete) || e.keyCode == UInt16(kVK_ForwardDelete) {
             close(giveFocusBack: false)
-            bindOrGiveBack()
+            giveBackRemembered()
         } else if let edge = [kVK_UpArrow: Edge.top, kVK_DownArrow: .bottom, kVK_LeftArrow: .left,
                               kVK_RightArrow: .right][Int(e.keyCode)] {
             close(giveFocusBack: false)
@@ -1050,23 +1007,15 @@ final class HudManager {
     /// H: the remembered window becomes a HUD, or, a HUD already, is given back as it was.
     /// An arrow in HUD mode (R10.4): the remembered window a HUD on that edge, or, if it is one
     /// already, moved there.
+    /// An arrow in HUD mode (R10.4): the remembered window a HUD on that edge, or, if it is one
+    /// already, moved there.
     func bindOnEdge(_ edge: Edge) {
         guard let r = remembered else { return note("\(edge.rawValue): no window") }
         if let hud = huds.first(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) {
             return moveHud(hud.number, to: edge)
         }
-        bindOrGiveBack(edge: edge)
-    }
-
-    func bindOrGiveBack(edge: Edge = .top) {
-        guard let r = remembered else { return note("H: no window") }
-        if let i = huds.firstIndex(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) {
-            let hud = huds.remove(at: i)
-            note("H: HUD \(hud.number) given back: \(hud.unbind())")
-            return
-        }
         let used = Set(huds.map(\.number))
-        guard let n = (1...9).first(where: { !used.contains($0) }) else { return note("H: nine HUDs already") }
+        guard let n = (1...Hud.most).first(where: { !used.contains($0) }) else { return note("\(Hud.most) HUDs already") }
         let hud = Hud(display: display)
         hud.number = n
         hud.color = Palette.colors[(n - 1) % Palette.colors.count]
@@ -1078,11 +1027,28 @@ final class HudManager {
         }
         huds.append(hud)
         huds.sort { $0.number < $1.number }
-        note("H: HUD \(n) (\(edge.rawValue)): \(did)")
+        note("HUD \(Hud.label(n)) (\(edge.rawValue)): \(did)")
     }
 
-    /// HUD `n`'s menu, on a right click on its teardrop or its frame's tab: Left, Top, Right, Bottom,
-    /// its edge checked; a choice moves it there.
+    /// ⌫ in HUD mode (R2.5, R10.4): the remembered window's HUD given back.
+    func giveBackRemembered() {
+        guard let r = remembered else { return note("give back: no window") }
+        guard let hud = huds.first(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) else {
+            return note("give back: not a HUD")
+        }
+        giveBack(hud.number)
+    }
+
+    /// HUD `n` given back (R2.5): its window back as it was, its number free again.
+    func giveBack(_ n: Int) {
+        guard let i = huds.firstIndex(where: { $0.number == n }) else { return }
+        close(giveFocusBack: false)
+        let hud = huds.remove(at: i)
+        note("HUD \(Hud.label(n)) given back: \(hud.unbind())")
+    }
+
+    /// HUD `n`'s menu, on a right click on its sector or its frame's tab: Left, Top, Right, Bottom, its
+    /// edge checked, a choice moving it there; and Remove from HUD, giving it back.
     private var menuActions: [MenuAction] = []
     private func popEdgeMenu(_ n: Int, event: NSEvent, in view: NSView, from: String) {
         guard let menu = edgeMenu(for: n) else { return }
@@ -1092,7 +1058,7 @@ final class HudManager {
 
     func edgeMenu(for n: Int) -> NSMenu? {
         guard let hud = huds.first(where: { $0.number == n }) else { return nil }
-        let menu = NSMenu(title: "HUD \(n)")
+        let menu = NSMenu(title: "HUD \(Hud.label(n))")
         menuActions = []
         for (title, e) in [("Left", Edge.left), ("Top", .top), ("Right", .right), ("Bottom", .bottom)] {
             let action = MenuAction { [weak self] in self?.moveHud(n, to: e) }
@@ -1102,6 +1068,13 @@ final class HudManager {
             item.state = hud.edge == e ? .on : .off
             menu.addItem(item)
         }
+        // Giving it back (R2.5; the owner, Dec 14, 11:37 PM).
+        menu.addItem(.separator())
+        let remove = MenuAction { [weak self] in self?.giveBack(n) }
+        menuActions.append(remove)
+        let item = NSMenuItem(title: "Remove from HUD", action: #selector(MenuAction.go), keyEquivalent: "")
+        item.target = remove
+        menu.addItem(item)
         return menu
     }
 

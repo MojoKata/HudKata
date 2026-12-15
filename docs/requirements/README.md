@@ -64,4 +64,4 @@ These hold everywhere, and a section that seems to break one is wrong.
 | **R7** | [Menu, settings and quitting](R07-menu-settings-quitting.md) | The menu bar or tray item, the Settings window, quitting |
 | **R8** | [Permissions and privacy](R08-permissions-and-privacy.md) | What each platform asks the user for, and where pictures go |
 | **R9** | [Accessibility](R09-accessibility.md) | Reduced motion, the keyboard and screen readers |
-| **R10** | [The HUD window and HUD mode](R10-hud-window-and-mode.md) | The HUD window in the corner, Cmd, Cmd, the HUDs as teardrops, the keys, closing |
+| **R10** | [The HUD window and HUD mode](R10-hud-window-and-mode.md) | The HUD window in the corner, Cmd, Cmd, the HUDs on LCARS rings, the keys, closing |

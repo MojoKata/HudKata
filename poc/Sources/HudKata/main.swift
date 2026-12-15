@@ -88,7 +88,7 @@ func runMain() async {
             exit(0)
         }
         quit.resume()
-        log("The prefix (Cmd, Cmd; or Ctrl, Ctrl; or Option, Option), or a click on the HUD window, opens HUD mode: H makes the focused window a HUD (or gives it back), 1-9 slide one in or out, Esc closes. Ctrl+C quits, bringing the windows back.")
+        log("The prefix (Cmd, Cmd; or Ctrl, Ctrl; or Option, Option), or a click on the HUD window, opens HUD mode: an arrow makes the focused window a HUD on that edge, ⌫ gives it back, 1-9 and a-z slide one in or out, Esc closes. Ctrl+C quits, bringing the windows back.")
         manager.onQuit = {
             manager.restoreAll()
             log("brought the windows back; bye")

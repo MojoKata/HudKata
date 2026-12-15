@@ -160,12 +160,12 @@ runs.
 A2.10. **The HUD window and HUD mode** (R10).
 
 - **Two panels** at the overlay's level, on every Space: the HUD window (`NSPanel`, non-activating,
-  its `canBecomeKey` true), 20% larger than its idle tab so the tab can pop up into it, from the
-  tab's bottom right (its layers' anchor); and, over the quarter of the display it opens onto, the
-  teardrops' panel. That panel takes clicks only on a teardrop (its view's `hitTest` answers only
-  within a teardrop's reach, so clicks elsewhere pass through), accepts the first click, and, being
-  borderless, never takes the keyboard. A click there slides that HUD; a right click pops up an
-  `NSMenu` of the four edges.
+  its `canBecomeKey` true), a square as deep as the tab is tall in HUD mode, so the tab can become
+  its quarter-disc, from the tab's bottom right (its layers' anchor); and, over the quarter of the
+  display it opens onto, the rings' panel. That panel takes clicks only on a sector (its view's
+  `hitTest` finds the sector by radius and angle from the corner, so clicks elsewhere pass through),
+  accepts the first click, and, being borderless, never takes the keyboard. A click there slides that
+  HUD; a right click pops up an `NSMenu` of the four edges and Remove from HUD.
 - **Quitting:** HudKata is never the active app, so its menu's Cmd+Q never reaches it; HUD mode's
   panel, holding the keyboard, takes Cmd+Q itself, and quits as the menu does (every HUD back in
   view, R7.3). A right click on the HUD window pops up an `NSMenu` with Quit HudKata.
@@ -186,14 +186,15 @@ A2.10. **The HUD window and HUD mode** (R10).
   app, so the app in front stays in front. It closes when it stops being key (a click elsewhere), and
   gives the focus back to the window remembered at Cmd, Cmd (Accessibility's focused window of the
   focused app).
-- **Drawing:** the mark and the teardrops are Core Animation shape layers (`CAShapeLayer`) with
-  paths, so their curves are smooth at any scale; a teardrop is a circle whose sides run tangent into
-  the point. The pop, and the teardrops springing out, are `CASpringAnimation`s; falling back, an
-  ease-in. The app's icon is `NSRunningApplication.icon`.
+- **Drawing:** the mark, the quarter-disc and the sectors are Core Animation shape layers
+  (`CAShapeLayer`) with paths, so their curves are smooth at any scale; a sector is two arcs round the
+  corner, filled, with a 1-point black stroke that neighbors share. The pop, the mark moving into the
+  disc (its path animated: the same path, moved and scaled), and the rings springing out are
+  `CASpringAnimation`s; going back, an ease-in fade. The app's icon is `NSRunningApplication.icon`.
 
 A2.11. **The frame** (R4.9). Four small panels at the overlay's level: one over each of the window's
 three free edges, straddling it where macOS's resize zones are, so the window's own edges can't be
-dragged; and the tab, whose right click pops up the HUD's menu, as its teardrop's, and whose drag
+dragged; and the tab, whose right click pops up the HUD's menu, as its sector's, and whose drag
 sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,

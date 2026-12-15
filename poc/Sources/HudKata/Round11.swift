@@ -82,7 +82,7 @@ enum Round11 {
         pump(0.5)
         await record("open-empty", seconds: 0.6) { await cmdCmd() }
         out["openEmpty"] = ["open": manager.modeOpen, "drops": manager.dropCount] as [String: Any]
-        PrefixTaps.key(kVK_ANSI_H)
+        PrefixTaps.key(kVK_UpArrow)
         await pause(1.0)
         out["afterH"] = ["huds": manager.huds.count, "open": manager.modeOpen,
                          "frame": rect(manager.huds.first?.window.flatMap(AX.frame)), "original": rect(original)] as [String: Any]
@@ -136,7 +136,7 @@ enum Round11 {
             _ = Round6.waitFocused(finder.app.processIdentifier)
             pump(0.5)
             await cmdCmd()
-            PrefixTaps.key(kVK_ANSI_H)
+            PrefixTaps.key(kVK_UpArrow)
             await pause(1.0)
             if let two = manager.huds.first(where: { $0.number == 2 }) {
                 let docked = two.window.flatMap(AX.frame)
@@ -321,7 +321,7 @@ enum Round11 {
         }
 
         await cmdCmd()
-        PrefixTaps.key(kVK_ANSI_H)
+        PrefixTaps.key(kVK_Delete)
         await pause(1.0)
         out["givenBack"] = ["huds": manager.huds.map(\.number), "frame": rect(AX.frame(target)), "original": rect(original)] as [String: Any]
         // The prefix, then an arrow (R10.4): the note, given back, a HUD again, on the bottom; then the
@@ -377,7 +377,7 @@ enum Round11 {
             pump(0.5)
             let original = AX.frame(cw)
             await cmdCmd()
-            PrefixTaps.key(kVK_ANSI_H)
+            PrefixTaps.key(kVK_UpArrow)
             await pause(1.5)
             calc.app.activate()
             AX.raise(cw)
@@ -411,7 +411,7 @@ enum Round11 {
                     _ = Round6.waitFocused(calc.app.processIdentifier)
                     pump(0.3)
                     await cmdCmd()
-                    PrefixTaps.key(kVK_ANSI_H)
+                    PrefixTaps.key(kVK_Delete)
                     await pause(1.0)
                 }
                 if helper.isRunning { helper.terminate() }
@@ -424,13 +424,13 @@ enum Round11 {
         }
         out["onlyWindow"] = only
 
-        // HUD mode with 1 to 9 teardrops, pictures for the pull request: the arc's radius, and the
-        // closest two centers (a drop's round end with its border is 60 points across).
-        var arcs: [[String: Any]] = []
+        // HUD mode's rings with 1 to 9 HUDs, and 12, 20 and 35 (a to z past 9), pictures for the pull
+        // request; how many each ring held.
+        var rings: [[String: Any]] = []
         // Calculator, quit just before, may still be moving the focus: let it settle first.
         await pause(1.5)
-        for n in 1...9 {
-            // Apps still running, so every drop has an icon.
+        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 20, 35] {
+            // Apps still running, so every sector has an icon.
             let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.icon != nil }
             let previews = (1...n).map { k in
                 Hud.preview(number: k, color: Palette.colors[(k - 1) % Palette.colors.count],
@@ -446,23 +446,17 @@ enum Round11 {
             let shot = Process()
             shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             shot.arguments = ["-x", "-R", "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))",
-                              results.appendingPathComponent("drops-\(n).png").path]
+                              results.appendingPathComponent("rings-\(n).png").path]
             try? shot.run()
             shot.waitUntilExit()
-            arcs.append(["n": n, "radii": manager.window.arcRadii.map { Double($0) },
-                         "closest": n > 1 ? Double(manager.window.closestDrops) : 0, "shot": shot.terminationStatus])
+            rings.append(["n": n, "rings": manager.window.ringCounts, "shot": shot.terminationStatus])
             manager.window.deactivate()
             await pause(0.6)
         }
-        out["arcs"] = arcs
-        // A Dock along the bottom, its top 70 points above the HUD window's center (as on a Mac whose
-        // Dock doesn't reach the corner): the arc's low end rises to keep the drops above it.
-        out["arcOverDock"] = [4, 9].map { n -> [String: Any] in
-            let placed = HudWindow.layout(count: n, size: 28, hub: CGPoint(x: 588, y: 54), dockTop: 124)
-            let lowest = placed.map { 54 + $0.radius * sin($0.angle) }.min() ?? 0
-            return ["n": n, "lowestCenter": Double(lowest), "needed": 124 + 28 + 8,
-                    "lowEnd": Double((placed.map(\.angle).max() ?? 0) * 180 / .pi)]
-        }
+        out["rings"] = rings
+        out["labels"] = ["1": Hud.label(1), "9": Hud.label(9), "10": Hud.label(10), "35": Hud.label(35),
+                         "a": Hud.number(ofLabel: "a") ?? -1, "h": Hud.number(ofLabel: "h") ?? -1,
+                         "z": Hud.number(ofLabel: "z") ?? -1, "0": Hud.number(ofLabel: "0") ?? -1] as [String: Any]
         out["events"] = manager.events
         out["hudEvents"] = hud.events
         manager.restoreAll()
