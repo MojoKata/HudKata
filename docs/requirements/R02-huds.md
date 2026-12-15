@@ -3,8 +3,10 @@
 R2.1. A **HUD** is one window bound to a hotkey (R3), an edge (R4.1) and a display (R6.1). The user
 has as many HUDs as they like, each with its own hotkey. A window is in one HUD at most.
 
-R2.2. **Binding.** The user binds the window that has the focus: in HUD mode, by **H** (R10.4). It takes the next free number, 1 to 9, and a color of its own, and
-slides to its docked place on the HUD's edge (R4.4), and stays shown.
+R2.2. **Binding.** The user binds the window that has the focus: in HUD mode, by **H** (R10.4). It takes the next free number, 1 to 9, and its number's color, and
+slides to its docked place on the HUD's edge (R4.4), and stays shown. The colors are six from the
+LCARS palette, HUD *n* taking color (*n* − 1) mod 6, the same in HUD mode, on the frame and on its tab:
+blue #5F94D5, amber #E2B149, pale blue #8EB4C8, slate #65809E, rose #BC6D68, grey-blue #718DA8.
 
 R2.3. **Knowing the window again.** While the window lives, HudKata follows it by the system's own
 id for it. Once it has gone (its app quit, or HudKata restarted), the HUD finds it again by its app

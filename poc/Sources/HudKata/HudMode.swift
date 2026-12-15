@@ -54,13 +54,21 @@ enum Shapes {
 }
 
 enum Palette {
+    /// A HUD's color, by its number, round the six (HUD n takes color (n - 1) mod 6): the LCARS palette
+    /// the owner settled on (Dec 14, 11:30 PM), for HUD mode, the frame and its round tab alike.
     static let colors: [NSColor] = [
-        NSColor(srgbRed: 0.19, green: 0.49, blue: 0.96, alpha: 1), NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1),
-        NSColor(srgbRed: 0.69, green: 0.32, blue: 0.87, alpha: 1), NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1),
-        NSColor(srgbRed: 0.0, green: 0.73, blue: 0.78, alpha: 1), NSColor(srgbRed: 1.0, green: 0.8, blue: 0.0, alpha: 1),
-        NSColor(srgbRed: 0.35, green: 0.34, blue: 0.84, alpha: 1), NSColor(srgbRed: 1.0, green: 0.18, blue: 0.33, alpha: 1),
-        NSColor(srgbRed: 0.64, green: 0.52, blue: 0.37, alpha: 1),
+        hex(0x5F94D5),  // blue (lcars.png)
+        hex(0xE2B149),  // amber (lcars.png's gold, moved toward amber)
+        hex(0x8EB4C8),  // pale blue (lcars.png's, darkened 20%)
+        hex(0x65809E),  // slate (lcars.png)
+        hex(0xBC6D68),  // rose (lcars-swatch.png)
+        hex(0x718DA8),  // grey-blue (lcars.png)
     ]
+
+    static func hex(_ v: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
+                blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
     static let orange = NSColor(srgbRed: 1.0, green: 0.55, blue: 0.10, alpha: 1)
     static let idle = NSColor(srgbRed: 0.10, green: 0.106, blue: 0.13, alpha: 0.94)
     /// The color, darkened toward the night: a teardrop's fill.
