@@ -891,6 +891,7 @@ final class HudManager {
     private(set) var huds: [Hud] = []
     let window = HudWindow()
     private let taps = PrefixTaps()
+    private var presses: Any?
     /// The window that had the focus when HUD mode opened, and its app.
     private var remembered: (pid: pid_t, window: AXUIElement)?
     private var closeTimer: Timer?
@@ -923,6 +924,11 @@ final class HudManager {
         taps.fired = { [weak self] which in
             self?.note("prefix: \(which), \(which)")
             if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
+        }
+        // Presses that go to other apps, for the HUDs' frames (R4.9).
+        presses = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            let p = NSEvent.mouseLocation
+            MainActor.assumeIsolated { self?.huds.forEach { $0.pressed(at: CGPoint(x: p.x, y: Hud.mainHeight - p.y)) } }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
                                                           queue: .main) { [weak self] _ in

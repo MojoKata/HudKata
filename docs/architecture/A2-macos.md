@@ -214,7 +214,11 @@ dragged; and the tab, whose right click pops up the HUD's menu, as its sector's,
 sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
-so its rounded corners are never cut where strips meet. The tab is round: its panel is clear, its
+so its rounded corners are never cut where strips meet. It is above every window, not
+only the HUD's: macOS attaches a window to another only within one app, and an order just above
+another app's window lasts until that window is next brought forward. So it has to go before another
+window is in front: a global monitor of mouse presses hides it when the front window under the
+pointer is neither the HUD's, a sheet or menu of its app, the menu bar nor the Dock. The tab is round: its panel is clear, its
 layer masked (even-odd) by the window's rounded rect, so it seems to lie under the window, and its
 view takes clicks only inside the circle and outside the window. Cursor rects work only in the active app's
 key window, and HudKata is never the active app, so the cursor (a hand on the tab, grabbing as it
