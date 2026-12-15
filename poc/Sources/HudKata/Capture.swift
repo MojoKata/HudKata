@@ -29,14 +29,14 @@ enum Capture {
     }
 
     /// A still of `window`, with its shadow unless `shadow` is false.
-    static func still(_ window: SCWindow, scale: CGFloat, shadow: Bool = true) async throws -> CGImage {
+    static func still(_ window: SCWindow, scale: CGFloat, shadow: Bool = true, timeout: Double = 5) async throws -> CGImage {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
         config.width = Int(filter.contentRect.width * scale)
         config.height = Int(filter.contentRect.height * scale)
         config.ignoreShadowsSingleWindow = !shadow
         config.showsCursor = false
-        return try await withTimeout(5) {
+        return try await withTimeout(timeout) {
             try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         }
     }

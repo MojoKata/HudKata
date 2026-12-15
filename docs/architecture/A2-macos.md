@@ -125,8 +125,11 @@ the final look on a Mac to find: the overlay can show there, but the real window
   HUD out only then. Otherwise it raises the window and activates its app, and macOS goes to its
   Space. Sliding in from another Space does the same, the picture staying over the display (the
   overlay is on every Space) until the window is on the screen under it.
-- **Going to another Space** (`activeSpaceDidChangeNotification`): the frame, whose panels are on every
-  Space, is hidden while its window isn't on this one, and the focus is judged again (R4.7).
+- **Going to another Space** (`activeSpaceDidChangeNotification`), a shown HUD's window no longer on the
+  screen: its frame, whose panels are on every Space, is hidden, and the window is parked on its own
+  Space (A2.3) with no slide (R6.3.2). It is parked even as its app's only window: Accessibility lists
+  an app's windows on the user's Space alone, so whether it has others isn't known, and hiding the app
+  would hide them. The picture for its next slide in is of the window alone, without its shadow.
 - **Closing HUD mode** gives the focus back only to a window on the user's Space, as activating its app
   would go to another.
 

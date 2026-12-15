@@ -404,7 +404,7 @@ final class Hud {
     /// has settled (a quarter second, and not just after a slide in, which moves the focus itself), a
     /// shown HUD whose window hasn't the focus slides out (R4.7). While HudKata has the keyboard (HUD
     /// mode, or the HUD window pressed) the focus hasn't left: it is judged once that's over. A HUD
-    /// left on another Space stays as it is there (R6.3), and is judged when the user is back.
+    /// the user left on another Space is put away there, with no slide (R6.3.2).
     private func focusMoved() {
         guard shown, !busy, window != nil else { return }
         let early = ms(since: lastSlideEnd) <= 600
@@ -412,7 +412,7 @@ final class Hud {
         Task { @MainActor in
             repeat { try? await Task.sleep(nanoseconds: 250_000_000) } while hudKataHasKeyboard()
             guard shown, !busy, window != nil else { return }
-            guard inView else { return decoration.hide() }
+            guard inView else { return await putAway() }
             if hasFocus() { return decorate() }
             decoration.hide()
             guard collapseOnFocusLoss, !early else { return }
@@ -594,14 +594,53 @@ final class Hud {
         return "out of the \(edge.rawValue) (\(away), \(others) other windows; gone from its frame after \(goneMs) ms; parked at \(rect(parkedAt)))"
     }
 
-    /// The picture in from past the edge, the window back under it, then the picture gone.
+    /// Out of sight with no slide, the user having gone to another Space and left it there (the owner,
+    /// Dec 15: there is no seeing it slide). Parked, even an app's only window: Accessibility lists an
+    /// app's windows on this Space alone, so its others aren't known, and hiding it would hide them. An
+    /// app the user hid is out of sight already; a window the user minimized stays so.
+    private func putAway() async {
+        guard shown, !busy, let w = window, AX.minimized(w) != true else { return decoration.hide() }
+        busy = true
+        defer { busy = false }
+        decoration.hide()
+        frame = AX.frame(w) ?? frame
+        // A picture for the next slide in, of the window alone: a window on another Space is in no
+        // picture of the display. Without one, the last slide's if it's the window's size, or none.
+        do {
+            guard let sc = try await Capture.scWindow(id: windowNumber) else { throw TimedOut(seconds: 0) }
+            picture = try await Capture.still(sc, scale: display.scale, shadow: false, timeout: 1)
+            pictureWindow = CGRect(origin: .zero, size: frame.size)
+        } catch {
+            log("hud \(number): no picture on another Space: \(error)")
+            if abs(pictureWindow.width - frame.width) > 1 || abs(pictureWindow.height - frame.height) > 1 { picture = nil }
+        }
+        hideWhenFree = nil
+        hiddenWhileParked = false
+        if (AX.attribute(axApp, kAXHiddenAttribute) as? Bool) == true {
+            away = "appHidden"
+        } else {
+            away = "parked"
+            sizeAtPark = AX.size(w)
+            AX.setPosition(w, Hud.parkingCorner())
+            parkedAt = AX.frame(w)
+        }
+        shown = false
+        let event: [String: Any] = ["did": "put away on another Space (\(away))", "frame": rect(frame), "parked": rect(parkedAt)]
+        events.append(event)
+        log("hud \(number): \(event)")
+    }
+
+    /// The picture in from past the edge, the window back under it, then the picture gone. Without a
+    /// picture (putAway had none), the window alone, with no slide.
     private func slideIn() async -> String {
-        guard let w = window, let picture else { return "in: no window" }
+        guard let w = window else { return "in: no window" }
         await beforeSlide?()
-        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, beyond: edge)
-        pump(0.02)
-        overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
-        log("hud slide in: \(overlay.lastSlide)")
+        if let picture {
+            overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, beyond: edge)
+            pump(0.02)
+            overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
+            log("hud slide in: \(overlay.lastSlide)")
+        }
         // On another Space, the window doesn't come onto the screen here: macOS goes to its Space as its
         // app is activated, the picture staying where it is meanwhile (the overlay is on every Space).
         if away == "parked" {

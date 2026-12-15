@@ -1,6 +1,7 @@
 // Round 11, Spaces (R6.3, A2.6): a second Space made and gone to through Mission Control, whose buttons
 // the Dock shows to Accessibility; then a HUD in view on the first Space, the user on the second, and
-// its sector clicked there.
+// its sector clicked there. Left on the first Space, it is put away (R6.3.2); its sector slides it in and
+// takes the user to it (R6.3.1).
 import AppKit
 import Carbon
 
@@ -126,13 +127,13 @@ extension Round11 {
         step("7 out, the user on Space 2", hud)
         await sector()
         step("8 sector clicked there", hud)
-        let want: [(String, Bool?, Bool)] = [  // the step, whether it's shown (nil: either), whether it's on this Space
-            ("1 in, on Space 1", true, true), ("2 on Space 2", nil, false), ("2b HUD mode opened and closed there", nil, false),
+        let want: [(String, Bool, Bool)] = [  // the step, whether it's shown, whether it's on this Space
+            ("1 in, on Space 1", true, true), ("2 on Space 2", false, false), ("2b HUD mode opened and closed there", false, false),
             ("3 sector clicked there", true, true), ("4 sector clicked again", false, true), ("5 and again", true, true),
             ("6 out, on Space 1", false, true), ("7 out, the user on Space 2", false, false), ("8 sector clicked there", true, true)]
         let wrong = want.filter { w in
             let f = out[w.0] as? [String: Any]
-            return (w.1 != nil && f?["shown"] as? Bool != w.1) || f?["onThisSpace"] as? Bool != w.2
+            return f?["shown"] as? Bool != w.1 || f?["onThisSpace"] as? Bool != w.2
         }.map(\.0)
         out["wrong"] = wrong
         log("spaces: \(wrong.isEmpty ? "all as wanted" : "WRONG at \(wrong)")")

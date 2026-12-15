@@ -12,11 +12,10 @@ R6.3. **Spaces and virtual desktops.** A HUD slides in on the Space (macOS) or v
 (Windows, Linux) the user is on, and the user stays there. A2.6 says what macOS allows.
 
 R6.3.1. On macOS, a HUD's window stays on its own Space. Sliding in from another Space takes the user
-to it, and so does the key or the sector (R10.3) of a HUD left in view on another Space; pressed again
-there, it slides out.
+to it; pressed again there, it slides out.
 
-R6.3.2. A HUD in view when the user goes to another Space stays in view on its own, its frame (R4.9)
-hidden meanwhile; R4.7 applies again once the user is back.
+R6.3.2. A HUD in view when the user goes to another Space is put away there: out of sight at once, with
+no slide, as there's no seeing one.
 
 R6.4. **Full-screen apps.** A HUD slides in over an app in full screen, on the display that app fills,
 where the platform allows; where it doesn't, the HUD's hotkey shows a short notice instead.
