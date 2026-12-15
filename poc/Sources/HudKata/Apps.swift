@@ -12,7 +12,7 @@ enum Apps {
     static func open(name: String, bundleID: String, argument: String, timeout: Double = 30) -> TestApp? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-b", bundleID, argument]
+        task.arguments = ["-b", bundleID] + (argument.isEmpty ? [] : [argument])
         do { try task.run() } catch {
             log("\(name): open failed: \(error)")
             return nil

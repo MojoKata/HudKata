@@ -363,6 +363,66 @@ enum Round11 {
             arrows["error"] = "no HUD for the note"
         }
         out["arrows"] = arrows
+
+        // An only window (Calculator's) as a HUD, in view, when another app's panel takes the keyboard
+        // (as iTerm2's hotkey window does): it slides out parked, its app not hidden, so the panel keeps
+        // the keyboard; once the panel goes, its app is hidden. Then in again, at its frame.
+        var only: [String: Any] = [:]
+        if let calc = Apps.open(name: "Calculator", bundleID: "com.apple.calculator", argument: ""),
+           let exe = Bundle.main.executablePath {
+            let cw = calc.window
+            calc.app.activate()
+            AX.raise(cw)
+            _ = Round6.waitFocused(calc.app.processIdentifier)
+            pump(0.5)
+            let original = AX.frame(cw)
+            await cmdCmd()
+            PrefixTaps.key(kVK_ANSI_H)
+            await pause(1.5)
+            calc.app.activate()
+            AX.raise(cw)
+            _ = Round6.waitFocused(calc.app.processIdentifier)
+            await pause(1.0)
+            if let ch = manager.huds.first(where: { $0.window.map { CFEqual($0, cw) } ?? false }) {
+                only["bound"] = ["number": ch.number, "shown": ch.shown, "frame": rect(AX.frame(cw))] as [String: Any]
+                let helper = Process()
+                helper.executableURL = URL(fileURLWithPath: exe)
+                helper.arguments = ["--key-panel", "8"]
+                helper.standardOutput = FileHandle.nullDevice
+                helper.standardError = FileHandle.nullDevice
+                if (try? helper.run()) != nil {
+                    await pause(2.5)
+                    only["panelUp"] = ["shown": ch.shown, "keyboardIsPanel": Hud.keyboardApp() == helper.processIdentifier,
+                                       "calcHidden": calc.app.isHidden, "frame": rect(AX.frame(cw)),
+                                       "hideWhenFree": ch.hideWhenFree.map { Int($0) } ?? -1] as [String: Any]
+                    await record("only-window-panel", seconds: 0.3) {}
+                    helper.terminate()
+                    await pause(1.5)
+                    only["panelGone"] = ["calcHidden": calc.app.isHidden, "hiddenWhileParked": ch.hiddenWhileParked] as [String: Any]
+                    // In again with its number: shown, at its frame; then given back.
+                    let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+                    await cmdCmd()
+                    PrefixTaps.key(digits[ch.number - 1])
+                    await pause(2.0)
+                    only["back"] = ["shown": ch.shown, "calcHidden": calc.app.isHidden, "frame": rect(AX.frame(cw)),
+                                    "original": rect(original)] as [String: Any]
+                    calc.app.activate()
+                    AX.raise(cw)
+                    _ = Round6.waitFocused(calc.app.processIdentifier)
+                    pump(0.3)
+                    await cmdCmd()
+                    PrefixTaps.key(kVK_ANSI_H)
+                    await pause(1.0)
+                }
+                if helper.isRunning { helper.terminate() }
+                calc.app.terminate()
+            } else {
+                only["error"] = "no HUD for Calculator"
+            }
+        } else {
+            only["error"] = "no Calculator"
+        }
+        out["onlyWindow"] = only
         out["events"] = manager.events
         out["hudEvents"] = hud.events
         manager.restoreAll()

@@ -46,6 +46,12 @@ A2.3. **Out of sight** (R5.2).
   exactly where it was. `NSRunningApplication.hide()` is refused for another app (it returns false).
   The app's hidden attribute turns true before its window has left the screen (an Electron window
   stayed a few frames), so HudKata waits for the window itself to leave the window list.
+- **An only window while another app's panel holds the keyboard: parked, its app hidden later.** A
+  non-activating panel (iTerm2's hotkey window) takes the keyboard while the HUD's app stays the
+  active one; hiding the active app makes macOS activate another, the panel loses the keyboard, and
+  iTerm2 closes its hotkey window then. So the window is parked as one of several is, and its app
+  hidden once the watch on the keyboard (A2.11) sees the panel let it go; coming back, the app is
+  shown and the window put back at its frame.
 - **One window of several: parked in a corner,** under the HUD window (R5.6, R10.1). Its top-left goes to the
   bottom-right corner of the right-most display (where no display joins), and macOS holds it short
   on both axes at once: on the runners' 1024 × 768 display at (984, 681), 40 × 87 points of it on

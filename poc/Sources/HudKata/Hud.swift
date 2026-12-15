@@ -263,14 +263,28 @@ final class Hud {
         }
     }
 
+    /// An only window parked while another app's panel held the keyboard (slideOut): the panel's app,
+    /// until it lets the keyboard go; then this app is hidden, as an only window's app is (R5.2).
+    private(set) var hideWhenFree: pid_t?
+    private(set) var hiddenWhileParked = false
+
     private func keyboardTick() {
-        guard shown, window != nil else {
+        guard (shown || hideWhenFree != nil), window != nil else {
             keyboardWatch?.invalidate()
             keyboardWatch = nil
             return
         }
         guard let k = Self.keyboardApp(), k != keyboardHadIt else { return }
         keyboardHadIt = k
+        if !shown {
+            guard let holder = hideWhenFree, k != holder, k != ProcessInfo.processInfo.processIdentifier, !busy else { return }
+            hideWhenFree = nil
+            setHidden(true)
+            hiddenWhileParked = true
+            log("hud \(number): the panel let the keyboard go (to pid \(k)); its app hidden")
+            events.append(["did": "hidden once the panel let go", "keyboard": Int(k)])
+            return
+        }
         if k != pid && k != ProcessInfo.processInfo.processIdentifier {
             log("hud \(number): the keyboard went to pid \(k)")
             focusMoved()
@@ -435,7 +449,17 @@ final class Hud {
         overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false)
         pump(0.03)
         var goneMs = 0.0
-        if others > 0 {
+        // Another app's panel holding the keyboard while this app stays the active one (iTerm2's hotkey
+        // window): hiding this app would make macOS activate another, the panel would lose the keyboard,
+        // and iTerm2 closes its hotkey window then (the owner's Mac, Dec 14). So even an only window is
+        // parked, and its app hidden once that panel lets the keyboard go (keyboardTick).
+        let ours = ProcessInfo.processInfo.processIdentifier
+        let holder = Self.keyboardApp()
+        let panelHolds = holder.map { $0 != pid && $0 != ours } ?? false
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        hideWhenFree = nil
+        hiddenWhileParked = false
+        if others > 0 || panelHolds {
             // Only this window goes, parked in the corner (the app is never hidden, so its other windows
             // stay): its top-left to the bottom-right of the right-most display, which macOS holds 40 by
             // 87 points short; the tab covers what stays on screen. (Minimized, it played the Dock's genie
@@ -446,6 +470,7 @@ final class Hud {
             AX.setPosition(w, corner)
             goneMs = waitMoved(from: frame.origin)
             parkedAt = AX.frame(w)
+            if others == 0 { hideWhenFree = holder }
         } else {
             away = "appHidden"
             setHidden(true)
@@ -471,6 +496,12 @@ final class Hud {
         overlay.slide(to: overlay.position(of: frame), seconds: 0.2, timing: .easeOut)
         log("hud slide in: \(overlay.lastSlide)")
         if away == "parked" {
+            hideWhenFree = nil
+            if hiddenWhileParked {
+                setHidden(false)
+                _ = waitOnScreen(true)
+                hiddenWhileParked = false
+            }
             setFrame(w, frame)
             _ = waitMoved(to: frame.origin)
             let back = AX.frame(w)
@@ -566,6 +597,8 @@ final class Hud {
     func restore() {
         guard let w = window, !shown else { return }
         if away == "parked" { setFrame(w, frame) }
+        hideWhenFree = nil
+        hiddenWhileParked = false
         AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
         shown = true
     }
