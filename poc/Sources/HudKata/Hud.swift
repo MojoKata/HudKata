@@ -96,6 +96,31 @@ final class Hud {
 
     init(display: Display) { self.display = display }
 
+    /// How many HUDs there can be: 1 to 9, then a to z (the owner, Dec 14).
+    static let most = 35
+
+    /// A HUD's name, by its number: 1 to 9, then a to z.
+    static func label(_ n: Int) -> String {
+        n <= 9 ? "\(n)" : String(Character(UnicodeScalar(UInt8(96 + n - 9))))
+    }
+
+    /// The HUD a key names: 1 to 9, a to z.
+    static func number(ofLabel s: String) -> Int? {
+        guard s.count == 1, let c = s.unicodeScalars.first else { return nil }
+        if let d = Int(s), (1...9).contains(d) { return d }
+        if c.value >= 97 && c.value <= 122 { return Int(c.value) - 96 + 9 }
+        return nil
+    }
+
+    /// A HUD bound to no window, for the round's pictures of HUD mode: its number, color and app.
+    static func preview(number: Int, color: NSColor, pid: pid_t) -> Hud {
+        let h = Hud(display: .main)
+        h.number = number
+        h.color = color
+        h.pid = pid
+        return h
+    }
+
     func toggle() async {
         guard !busy else {
             log("hud: press ignored, busy")

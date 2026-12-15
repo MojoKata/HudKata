@@ -37,10 +37,11 @@ poc/.build/release/HudKata hud
 ```
 
 The HUD window, HudKata's mark, sits in the bottom-right corner of the right-most display. Focus a
-window, then **Cmd, Cmd** (tap Cmd twice) and **H**: it becomes HUD 1, docked to the top edge in a
-frame of its color, with its number on a tab at the bottom right, the only way to resize it.
-**Cmd, Cmd** then shows the HUDs as teardrops; **1**–**9** slide one in or out, **Esc** closes. **H** on a
-HUD's window gives it back as it was. A HUD slides out when the focus leaves it. Ctrl, Ctrl and
+window, then **Cmd, Cmd** (tap Cmd twice) and **↑**: it becomes HUD 1, docked to the top edge (the
+other arrows pick the other edges) in a frame of its color, with its number on a round tab at a far
+corner, the only way to resize it. **Cmd, Cmd** then shows the HUDs on LCARS rings; **1**–**9** and
+**a**–**z** slide one in or out, **Esc** closes. **⌫** on a HUD's window, or **Remove from HUD** in its
+right-click menu, gives it back as it was. A HUD slides out when the focus leaves it. Ctrl, Ctrl and
 Option, Option work as the prefix too, and so does a click on the HUD window. Ctrl+C in the terminal,
 or **Quit HudKata** in the menu bar, brings the windows back.
 

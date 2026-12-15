@@ -2,7 +2,7 @@
 
 R4.1. **The edge.** Each HUD slides from one edge of the desktop: the top by default, or the bottom,
 left or right. The top and the bottom are the main display's; the left is the left-most display's,
-the right the right-most's. A right click on its teardrop in HUD mode (R10.3) picks the edge; moving
+the right the right-most's. A right click on its sector in HUD mode (R10.3) picks the edge; moving
 there, a HUD that's out slides in first, and its window is made no more than 90% of that display's
 width and height (never larger), then docked on the new edge.
 
@@ -41,11 +41,13 @@ R4.8. **A picture looks like the window.** When a picture slides (R5.1), it has 
 corners and shadow, so the user can't tell it from the window.
 
 R4.9. **The frame.** A shown HUD has a frame in its color on its three sides away from the display's
-edge, and a half-height tab with its number, upright, at a corner of the side opposite that edge: for
-the top edge, hanging from the bottom right; the left, the bottom right; the right, the bottom left;
-the bottom, standing on the top right. The tab is 60 × 26 points, 30% larger than the mockup's, and
-the cursor over it is a hand, which grabs as it drags. A right click on the tab opens the same menu as the HUD's
-teardrop (R10.3). The tab is the only way
+edge, and a round tab with its number at a far corner: for the top edge, the bottom right; the left,
+the bottom right; the right, the bottom left; the bottom, the top right. The tab is drawn as a
+circle, 38 points across (a bold border in the HUD's color, the muted fill, the number
+in the bright color), 45 degrees out from the frame's corner, over its curve so there's no gap, and
+under the window, which cuts its corner out of it (`docs/mockups/hud-mode`, 6). The cursor over it is
+a hand, which grabs as it drags. A right click on the tab opens the same menu as the HUD's
+sector (R10.3). The tab is the only way
 to resize the window: dragging it moves the window's free sides, the window staying docked; the
 window's own edges don't resize it (A2.11). The frame shows only while the HUD's window has the
 focus (which another app's panel can take without that app becoming the active one, as iTerm2's

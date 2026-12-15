@@ -20,8 +20,9 @@ still exists, and else with the window under it.
 
 R3.4. **HudKata's keys,** all after the prefix (R10.4):
 
-- a HUD's number, 1 to 9: slides it in or out;
-- **H**: makes the window that had the focus a HUD, or gives it back (R2.2, R2.5);
+- a HUD's name, 1 to 9 or a to z: slides it in or out;
+- an arrow: makes the window that had the focus a HUD on that edge, or moves its HUD there (R2.2);
+- **⌫**: gives that window's HUD back (R2.5);
 - **Esc**: closes HUD mode.
 
 R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
