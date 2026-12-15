@@ -97,7 +97,9 @@ every Space and over full-screen apps (`canJoinAllSpaces`, `fullScreenAuxiliary`
 display below the menu bar, at the level just below the Dock's: above other windows, below the menu
 bar and the Dock, as a real window is. (Above the Dock, a picture covered the Dock's edge where the
 real window lies under it.) Its content view's layer clips to the panel, so a picture slides out
-from under the menu bar (R4.2.2) and under the Dock. The picture is a `CALayer`, and the slide a Core
+from under the menu bar (R4.2.2) and under the Dock. Sliding out (R4.2.3), the panel is at the normal
+level instead, ordered just above the HUD's window by its number (`order(.above, relativeTo:)`, which
+takes another app's window), so it lies under whatever covers that window. The picture is a `CALayer`, and the slide a Core
 Animation animation of its position, run by the window server: about 60 frames a second on the
 runners' 60 Hz display.
 
@@ -212,7 +214,13 @@ dragged; and the tab, whose right click pops up the HUD's menu, as its sector's,
 sets the window's size through Accessibility (away from the tab's
 corner; twice the drag along the edge, the window staying centered on it), within the display's
 visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
-so its rounded corners are never cut where strips meet. The tab is round: its panel is clear, its
+so its rounded corners are never cut where strips meet. It is above every window, not
+only the HUD's: macOS attaches a window to another only within one app, and an order just above
+another app's window lasts until that window is next brought forward. So it goes as soon as
+another window is coming to the front: a global monitor of mouse presses hides it when the front
+window under the pointer is neither the HUD's, a sheet or menu of its app, the menu bar nor the Dock.
+The monitor hears the press as the window's app does, so the frame can still show over that window:
+for about 33 ms on the runners (two frames), against 167 ms when only the focus moving hid it. The tab is round: its panel is clear, its
 layer masked (even-odd) by the window's rounded rect, so it seems to lie under the window, and its
 view takes clicks only inside the circle and outside the window. Cursor rects work only in the active app's
 key window, and HudKata is never the active app, so the cursor (a hand on the tab, grabbing as it

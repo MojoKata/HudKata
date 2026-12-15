@@ -421,6 +421,37 @@ final class Hud {
         }
     }
 
+    /// A mouse button pressed at `p` (Accessibility's coordinates) outside HudKata. On another window,
+    /// the frame goes at once: the news that the focus moved comes once that window is in front, with
+    /// the frame, above every window, still over it (R4.9). On the HUD's own window, its sheets and
+    /// menus, the menu bar or the Dock, it stays. The focus is judged after, as ever, which brings the
+    /// frame back if the press didn't take it.
+    func pressed(at p: CGPoint) {
+        guard Self.hidesFrameOnPress, shown, !busy, decoration.visible, let w = window else { return }
+        let ours = ProcessInfo.processInfo.processIdentifier
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        for i in list {
+            guard let owner = i[kCGWindowOwnerPID as String] as? Int32, owner != ours,
+                  (i[kCGWindowAlpha as String] as? Double) ?? 1 > 0,
+                  let b = i[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.contains(p) else { continue }
+            // The front window there. A menu, the menu bar and the Dock are above the normal level.
+            guard (i[kCGWindowLayer as String] as? Int) == 0 else { return }
+            if owner == pid {
+                // Of the HUD's app: another of its windows, which Accessibility lists, as it doesn't a sheet.
+                guard (i[kCGWindowNumber as String] as? Int) != Int(windowNumber),
+                      AX.windows(pid: pid).contains(where: { o in
+                          guard !CFEqual(o, w), let f = AX.frame(o) else { return false }
+                          return Capture.distance(f, r) < 4
+                      }) else { return }
+            }
+            decoration.hide()
+            focusMoved()
+            return
+        }
+    }
+    /// Off, for the round to compare.
+    static var hidesFrameOnPress = true
+
     /// Whether HudKata's own HUD window has the keyboard: HUD mode's manager says.
     var hudKataHasKeyboard: () -> Bool = { false }
 
@@ -553,7 +584,8 @@ final class Hud {
         decoration.hide()
         let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
         await beforeSlide?()
-        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false)
+        // Where the window is among the others: what covers it covers its slide (R4.2.3).
+        overlay.show(picture, window: pictureWindow, at: frame, scale: display.scale, shadow: false, above: id)
         pump(0.03)
         var goneMs = 0.0
         // Another app's panel holding the keyboard while this app stays the active one (iTerm2's hotkey

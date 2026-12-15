@@ -6,6 +6,49 @@ import AppKit
 import Carbon
 import QuartzCore
 
+/// The order of the picture's panel and another app's window, as the window server has it.
+@MainActor
+enum StackLook {
+    static var looks: [String: Int] = [:]
+    static func look(over pid: pid_t) {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        func place(_ owner: pid_t, wide: CGFloat) -> (at: Int, level: Int)? {
+            for (i, w) in list.enumerated() where (w[kCGWindowOwnerPID as String] as? Int32) == owner {
+                guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
+                      r.width >= wide, r.height > 200 else { continue }
+                return (i, (w[kCGWindowLayer as String] as? Int) ?? -1)
+            }
+            return nil
+        }
+        // HudKata's only window as wide as the display is the picture's panel.
+        guard let picture = place(getpid(), wide: NSScreen.screens[0].frame.width), let other = place(pid, wide: 100) else { return }
+        looks["picture \(picture.at < other.at ? "over" : "under") it, at level \(picture.level)", default: 0] += 1
+    }
+
+    /// Whether the HUD's frame is on the screen, by its thin strips, and whether another app's window
+    /// `w` is in front of the HUD's.
+    static func frameLook(hud: Hud, other pid: pid_t, _ w: AXUIElement) {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        func bounds(_ i: [String: Any]) -> CGRect {
+            (i[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
+        }
+        func at(_ owner: pid_t, _ f: CGRect?) -> Int? {
+            guard let f else { return nil }
+            for (n, i) in list.enumerated() where (i[kCGWindowOwnerPID as String] as? Int32) == owner {
+                let b = bounds(i)
+                if abs(b.minX - f.minX) < 2, abs(b.minY - f.minY) < 2, abs(b.width - f.width) < 2 { return n }
+            }
+            return nil
+        }
+        let strips = list.contains { i in
+            let b = bounds(i)
+            return (i[kCGWindowOwnerPID as String] as? Int32) == getpid() && min(b.width, b.height) <= 13 && max(b.width, b.height) > 100
+        }
+        guard let o = at(pid, AX.frame(w)), let h = at(hud.pid, hud.window.flatMap(AX.frame)) else { return }
+        looks["frame \(strips ? "up" : "gone"), the other window \(o < h ? "in front" : "behind")", default: 0] += 1
+    }
+}
+
 @MainActor
 enum Round11 {
     static func run(display d: Display, results: URL) async -> [String: Any] {
@@ -119,13 +162,83 @@ enum Round11 {
             // The frame goes at once (R4.9), before the slide out.
             let framedBefore = hud.framed
             var soon: [String: Any] = [:]
+            // Finder's window over the HUD's left half: its slide out goes under it (R4.2.3). Looked at
+            // as it slides: which is in front, the picture's panel or Finder's window, and their levels.
+            let finderFrame = AX.frame(finder.window)
+            if let f = hud.window.flatMap(AX.frame) {
+                AX.setPosition(finder.window, CGPoint(x: f.minX - 40, y: f.minY + 20))
+                AX.setSize(finder.window, CGSize(width: f.width / 2 + 40, height: f.height))
+                await pause(0.5)
+            }
+            StackLook.looks = [:]
+            let finderPid = finder.app.processIdentifier
+            let look = Timer(timeInterval: 0.01, repeats: true) { _ in MainActor.assumeIsolated { StackLook.look(over: finderPid) } }
+            RunLoop.main.add(look, forMode: .common)
             await record("focus-away", seconds: 1.8) {
                 finder.app.activate()
                 AX.raise(finder.window)
                 await pause(0.12)
                 soon = ["framed": hud.framed, "shown": hud.shown]
             }
-            out["focusAway"] = ["shown": hud.shown, "framedBefore": framedBefore, "after120ms": soon] as [String: Any]
+            look.invalidate()
+            out["focusAway"] = ["shown": hud.shown, "framedBefore": framedBefore, "after120ms": soon,
+                                "stack": StackLook.looks] as [String: Any]
+            log("slide out under Finder: \(StackLook.looks)")
+            if let finderFrame {
+                AX.setPosition(finder.window, finderFrame.origin)
+                AX.setSize(finder.window, finderFrame.size)
+                await pause(0.3)
+            }
+        }
+
+        // A click on another window (R4.9): Finder's, 40 points of it out from under the HUD's left side.
+        // The frame is gone by the time that window is in front; without hiding it on the press, first,
+        // to compare. Then a click in the HUD's own window, and on the menu bar, which leave it.
+        if let finder, let w = hud.window {
+            let finderFrame = AX.frame(finder.window), finderPid = finder.app.processIdentifier
+            var clickAway: [String: Any] = [:]
+            for hides in [false, true] {
+                Hud.hidesFrameOnPress = hides
+                finder.app.activate()
+                AX.raise(finder.window)
+                await pause(1.0)
+                AX.setPosition(finder.window, CGPoint(x: hud.frame.minX - 40, y: hud.frame.minY + 20))
+                AX.setSize(finder.window, CGSize(width: hud.frame.width / 2 + 40, height: hud.frame.height))
+                await pause(0.5)
+                if !hud.shown { manager.toggle(hud.number) }
+                await pause(2.5)
+                let before = hud.framed
+                var stays: [String: Bool] = [:]
+                if hides, let f = AX.frame(w) {
+                    await Mouse.click(at: CGPoint(x: f.midX, y: f.midY))
+                    await pause(0.02)
+                    stays["clicked in the HUD"] = hud.framed
+                    await pause(0.6)
+                    await Mouse.click(at: CGPoint(x: 600, y: 8))
+                    await pause(0.02)
+                    stays["clicked on the menu bar"] = hud.framed
+                    await pause(0.6)
+                }
+                StackLook.looks = [:]
+                let look = Timer(timeInterval: 0.004, repeats: true) { _ in
+                    MainActor.assumeIsolated { StackLook.frameLook(hud: hud, other: finderPid, finder.window) }
+                }
+                RunLoop.main.add(look, forMode: .common)
+                await record("click-away-\(hides ? "press" : "before")", seconds: 1.5) {
+                    if let f = AX.frame(w) { await Mouse.click(at: CGPoint(x: f.minX - 20, y: f.midY)) }
+                }
+                look.invalidate()
+                clickAway[hides ? "hidden on the press" : "not hidden on the press"] =
+                    ["framedBefore": before, "stays": stays, "looks": StackLook.looks, "shownAfter": hud.shown] as [String: Any]
+            }
+            Hud.hidesFrameOnPress = true
+            out["clickAway"] = clickAway
+            log("click away: \(clickAway)")
+            if let finderFrame {
+                AX.setPosition(finder.window, finderFrame.origin)
+                AX.setSize(finder.window, finderFrame.size)
+                await pause(0.3)
+            }
         }
 
         // A Finder window as HUD 2: parked (Finder has another window) and back, at its size.
@@ -416,6 +529,9 @@ enum Round11 {
                 }
                 if helper.isRunning { helper.terminate() }
                 calc.app.terminate()
+                // Gone before the click checks open it again: macOS refuses to (-600) while it is quitting.
+                for _ in 0..<50 where !calc.app.isTerminated { await pause(0.1) }
+                await pause(1.0)
             } else {
                 only["error"] = "no HUD for Calculator"
             }
