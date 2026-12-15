@@ -114,6 +114,46 @@ final class HudWindow: NSObject, NSWindowDelegate {
     var onMenu: ((NSEvent, NSView) -> Void)?
     var onDropClick: ((Int) -> Void)?
     var onDropMenu: ((Int, NSEvent, NSView) -> Void)?
+    /// One arc, 12 to 9 o'clock round the HUD window, `count` drops evenly along it and close together
+    /// (the owner, Dec 14): its radius as small as lets neighbors' borders keep 6 points apart (each
+    /// border reaches 2 points past the round end), and never so small that a tip reaches the HUD
+    /// window popped (76 points above its center). Its low end rises, if it must, so the drops stay
+    /// above a Dock along the bottom (`dockTop`, y up in the drops' panel), which draws over them.
+    static func arc(count n: Int, size: CGFloat, hub: CGPoint, dockTop: CGFloat?) -> (radius: CGFloat, from: CGFloat, to: CGFloat, angles: [CGFloat]) {
+        let reach = size * 2.35
+        let lo: CGFloat = 92 * .pi / 180  // just in from 12 and 9, so the end drops stay on the display
+        var hi: CGFloat = 178 * .pi / 180
+        var r = reach + 76 + 10
+        for _ in 0..<6 {
+            let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
+            r = max(reach + 76 + 10, n > 1 ? (size * 2 + 4 + 6) / (2 * sin(step / 2)) : 0)
+            guard let dockTop else { break }
+            let lowest = dockTop + size + 8  // a drop's center no lower than this
+            let rise = (lowest - hub.y) / r
+            guard rise > -1 else { break }
+            hi = max(lo + 20 * .pi / 180, min(178 * .pi / 180, .pi - asin(min(1, max(-1, rise)))))
+        }
+        // The radius again for the last end: no smaller than the neighbors need (a larger one only lifts
+        // the low end further).
+        let step = n > 1 ? (hi - lo) / CGFloat(n - 1) : 0
+        r = max(r, n > 1 ? (size * 2 + 4 + 6) / (2 * sin(step / 2)) : 0)
+        let angles = (0..<n).map { n > 1 ? lo + step * CGFloat($0) : (lo + hi) / 2 }
+        return (r, lo, hi, angles)
+    }
+
+    /// The arc's radius and ends the teardrops were last laid on, the closest two centers, and the
+    /// drops' panel on the display (Accessibility's coordinates), for the round.
+    private(set) var arcRadius: CGFloat = 0
+    private(set) var arcEnds: (CGFloat, CGFloat) = (0, 0)
+    var closestDrops: CGFloat {
+        var best = CGFloat.infinity
+        for (i, a) in dropSpots.enumerated() { for b in dropSpots[(i + 1)...] { best = min(best, hypot(a.at.x - b.at.x, a.at.y - b.at.y)) } }
+        return best
+    }
+    var dropsOnDisplay: CGRect {
+        let f = drops.frame
+        return CGRect(x: f.minX, y: Hud.mainHeight - f.maxY, width: f.width, height: f.height)
+    }
     /// The teardrops: their HUDs' numbers and centers in the drops' panel, for clicks.
     private var dropSpots: [(number: Int, at: CGPoint)] = []
 
@@ -367,42 +407,42 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let side = drops.frame.width
         // The HUD window's center in the drops' panel (y up from its bottom, at the HUD window's bottom right).
         let hub = CGPoint(x: side - (spot.maxX - center.x), y: spot.maxY - center.y)
-        // The longer taper (issue #22): the first rank 16 points farther out, so the tips stay as clear
-        // of the HUD window, and the ranks 122 points apart, so a tip doesn't reach the rank inside it.
-        let size: CGFloat = 28, radius: CGFloat = 132, gap: CGFloat = 122
-        let lo: CGFloat = 94, hi: CGFloat = 176
-        var placed = 0, rank = 0
-        while placed < huds.count {
-            let r = radius + CGFloat(rank) * gap
-            let room = max(1, Int((hi - lo) * .pi / 180 * r / (size * 2.7)))
-            let here = min(room, huds.count - placed)
-            for j in 0..<here {
-                let a = (lo + (hi - lo) * (CGFloat(j) + 0.5) / CGFloat(here)) * .pi / 180
-                let at = CGPoint(x: hub.x + r * cos(a), y: hub.y + r * sin(a))
-                let layer = drop(for: huds[placed], size: size, toward: hub, at: at)
-                dropSpots.append((huds[placed].number, at))
-                root.addSublayer(layer)
-                dropLayers.append(layer)
-                // Out of the HUD window: from its center, small, to its place.
-                let spring = CASpringAnimation(keyPath: "position")
-                spring.fromValue = NSValue(point: hub)
-                spring.toValue = NSValue(point: at)
-                spring.damping = 13
-                spring.stiffness = 240
-                spring.duration = spring.settlingDuration
-                spring.beginTime = CACurrentMediaTime() + Double(placed) * 0.025
-                spring.fillMode = .backwards
-                layer.add(spring, forKey: "out")
-                let grow = CABasicAnimation(keyPath: "transform.scale")
-                grow.fromValue = 0.2
-                grow.toValue = 1
-                grow.duration = 0.22
-                grow.beginTime = spring.beginTime
-                grow.fillMode = .backwards
-                layer.add(grow, forKey: "grow")
-                placed += 1
-            }
-            rank += 1
+        // The Dock along the bottom, reaching in left of the HUD window: how high its top is in the
+        // drops' panel (y up), since it draws over them.
+        let size: CGFloat = 28
+        let panelAX = dropsOnDisplay
+        var dockTop: CGFloat?
+        if let dock = Self.dockRect(), dock.width >= dock.height, dock.maxX > panelAX.minX, dock.minY < panelAX.maxY {
+            dockTop = panelAX.maxY - dock.minY
+        }
+        let arc = Self.arc(count: huds.count, size: size, hub: hub, dockTop: dockTop)
+        arcRadius = arc.radius
+        arcEnds = (arc.from, arc.to)
+        for (i, hud) in huds.enumerated() {
+            let a = arc.angles[i]
+            let r = arc.radius
+            let at = CGPoint(x: hub.x + r * cos(a), y: hub.y + r * sin(a))
+            let layer = drop(for: hud, size: size, toward: hub, at: at)
+            dropSpots.append((hud.number, at))
+            root.addSublayer(layer)
+            dropLayers.append(layer)
+            // Out of the HUD window: from its center, small, to its place.
+            let spring = CASpringAnimation(keyPath: "position")
+            spring.fromValue = NSValue(point: hub)
+            spring.toValue = NSValue(point: at)
+            spring.damping = 13
+            spring.stiffness = 240
+            spring.duration = spring.settlingDuration
+            spring.beginTime = CACurrentMediaTime() + Double(i) * 0.025
+            spring.fillMode = .backwards
+            layer.add(spring, forKey: "out")
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.2
+            grow.toValue = 1
+            grow.duration = 0.22
+            grow.beginTime = spring.beginTime
+            grow.fillMode = .backwards
+            layer.add(grow, forKey: "grow")
         }
         drops.ignoresMouseEvents = false
         drops.orderFrontRegardless()

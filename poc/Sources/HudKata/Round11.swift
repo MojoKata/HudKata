@@ -423,6 +423,39 @@ enum Round11 {
             only["error"] = "no Calculator"
         }
         out["onlyWindow"] = only
+
+        // HUD mode with 1 to 9 teardrops, pictures for the pull request: the arc's radius, and the
+        // closest two centers (a drop's round end with its border is 60 points across).
+        var arcs: [[String: Any]] = []
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.icon != nil }
+        for n in 1...9 {
+            let previews = (1...n).map { k in
+                Hud.preview(number: k, color: Palette.colors[(k - 1) % Palette.colors.count],
+                            pid: apps.isEmpty ? 0 : apps[(k - 1) % apps.count].processIdentifier)
+            }
+            manager.window.activate(huds: previews)
+            await pause(1.2)
+            let r = manager.window.dropsOnDisplay
+            let shot = Process()
+            shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            shot.arguments = ["-x", "-R", "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))",
+                              results.appendingPathComponent("drops-\(n).png").path]
+            try? shot.run()
+            shot.waitUntilExit()
+            arcs.append(["n": n, "radius": Double(manager.window.arcRadius),
+                         "ends": [Double(manager.window.arcEnds.0 * 180 / .pi), Double(manager.window.arcEnds.1 * 180 / .pi)],
+                         "closest": n > 1 ? Double(manager.window.closestDrops) : 0, "shot": shot.terminationStatus])
+            manager.window.deactivate()
+            await pause(0.6)
+        }
+        out["arcs"] = arcs
+        // A Dock along the bottom, its top 70 points above the HUD window's center (as on a Mac whose
+        // Dock doesn't reach the corner): the arc's low end rises to keep the drops above it.
+        out["arcOverDock"] = [4, 9].map { n -> [String: Any] in
+            let a = HudWindow.arc(count: n, size: 28, hub: CGPoint(x: 588, y: 54), dockTop: 124)
+            let lowest = a.angles.map { 54 + a.radius * sin($0) }.min() ?? 0
+            return ["n": n, "radius": Double(a.radius), "to": Double(a.to * 180 / .pi), "lowestCenter": Double(lowest)]
+        }
         out["events"] = manager.events
         out["hudEvents"] = hud.events
         manager.restoreAll()

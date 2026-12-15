@@ -103,22 +103,30 @@ APPS = ["T", "S", "N", "M", "C", "X", "F", "P", "K", "V", "R", "Z"]
 
 
 def drops(img, center, n):
-    """The HUDs as teardrops, tips at the HUD window, fanned over the quarter it opens onto, in ranks."""
+    """The HUDs as teardrops on one arc round the HUD window, 12 to 9 o'clock, evenly spread and close
+    together (the owner, Dec 14): the arc as wide as they need, its tips clear of the HUD window, and
+    its low end raised as needed to keep them above the Dock, which draws over them. As HudWindow.arc."""
     cx, cy = center
-    d = ImageDraw.Draw(img)
-    radius, rank_gap, size = 170, 122, 28  # the gap: room for the longer taper (Dec 14)
-    lo, hi = 94, 176  # from up (90 degrees) to left (180), inset from both ends
-    placed, rank = 0, 0
-    while placed < n:
-        r = radius + rank * rank_gap
-        room = max(1, int(math.radians(hi - lo) * r / (size * 2.7)))  # how many fit on this arc
-        here = min(room, n - placed)
-        for j in range(here):
-            a = math.radians(lo + (hi - lo) * (j + 0.5) / here)
-            px, py = cx + r * math.cos(a), cy - r * math.sin(a)
-            teardrop(img, (px, py), (cx, cy), size, PALETTE[placed % len(PALETTE)], placed + 1, APPS[placed % len(APPS)])
-            placed += 1
-        rank += 1
+    size = 28
+    reach = size * 2.35
+    lo, hi = math.radians(92), math.radians(178)
+    dock_x1 = (W + 760) // 2  # the Dock's right end (desktop())
+    dock_top = cy - (H - DOCK_H - 6)  # its top, in points above the HUD window's center
+    r = reach + 76 + 10
+    for _ in range(6):
+        step = (hi - lo) / (n - 1) if n > 1 else 0
+        r = max(reach + 76 + 10, (size * 2 + 4 + 6) / (2 * math.sin(step / 2)) if n > 1 else 0)
+        if cx - r - size > dock_x1:  # the arc doesn't reach over the Dock
+            break
+        rise = (dock_top + size + 8) / r
+        hi = max(lo + math.radians(20), min(math.radians(178), math.pi - math.asin(max(-1, min(1, rise)))))
+    step = (hi - lo) / (n - 1) if n > 1 else 0
+    if n > 1:
+        r = max(r, (size * 2 + 4 + 6) / (2 * math.sin(step / 2)))
+    for i in range(n):
+        a = lo + step * i if n > 1 else (lo + hi) / 2
+        px, py = cx + r * math.cos(a), cy - r * math.sin(a)
+        teardrop(img, (px, py), (cx, cy), size, PALETTE[i % len(PALETTE)], i + 1, APPS[i % len(APPS)])
 
 
 def drop_outline(px, py, phi, size, reach):
@@ -259,9 +267,9 @@ save(img, "2-active-4.png")
 
 img = desktop()
 c = hud_window(img, True)
-drops(img, c, 11)
-caption(img, "3. Eleven HUDs: a second rank farther out")
-save(img, "3-active-11.png")
+drops(img, c, 9)
+caption(img, "3. Nine HUDs, the most there can be: one wider arc, close together, clear of the Dock")
+save(img, "3-active-9.png")
 
 save(framed_hud(), "4-framed.png")
 compare().resize((1200, 640), Image.LANCZOS).convert("RGB").save(OUT / "5-teardrop-before-after.png")

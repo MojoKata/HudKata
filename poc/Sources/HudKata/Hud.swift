@@ -96,6 +96,15 @@ final class Hud {
 
     init(display: Display) { self.display = display }
 
+    /// A HUD bound to no window, for the round's pictures of HUD mode: its number, color and app.
+    static func preview(number: Int, color: NSColor, pid: pid_t) -> Hud {
+        let h = Hud(display: .main)
+        h.number = number
+        h.color = color
+        h.pid = pid
+        return h
+    }
+
     func toggle() async {
         guard !busy else {
             log("hud: press ignored, busy")
