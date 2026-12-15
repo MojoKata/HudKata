@@ -529,6 +529,9 @@ enum Round11 {
                 }
                 if helper.isRunning { helper.terminate() }
                 calc.app.terminate()
+                // Gone before the click checks open it again: macOS refuses to (-600) while it is quitting.
+                for _ in 0..<50 where !calc.app.isTerminated { await pause(0.1) }
+                await pause(1.0)
             } else {
                 only["error"] = "no HUD for Calculator"
             }

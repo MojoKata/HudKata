@@ -55,6 +55,6 @@ sector (R10.3). The tab is the only way
 to resize the window: dragging it moves the window's free sides, the window staying docked; the
 window's own edges don't resize it (A2.11). The frame shows only while the HUD's window has the
 focus (which another app's panel can take without that app becoming the active one, as iTerm2's
-hotkey window does): it goes the moment the focus leaves, or the mouse is pressed on another window,
-so it is never seen over that window, before any slide out (R4.7), and comes back with the focus. The frame goes as the HUD slides out
+hotkey window does): it goes as the mouse is pressed on another window, or else the moment the focus
+leaves, before any slide out (R4.7), and comes back with the focus. The frame goes as the HUD slides out
 (`docs/mockups/hud-mode`, 4).
