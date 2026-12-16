@@ -7,6 +7,10 @@ let package = Package(
     name: "HudKata",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "HudKata", path: "Sources/HudKata"),
+        // A display made in software, for the round to park windows with two (a private API, used by the
+        // round alone).
+        .target(name: "CVirtualDisplay", path: "Sources/CVirtualDisplay",
+                linkerSettings: [.unsafeFlags(["-Xlinker", "-undefined", "-Xlinker", "dynamic_lookup"])]),
+        .executableTarget(name: "HudKata", dependencies: ["CVirtualDisplay"], path: "Sources/HudKata"),
     ]
 )

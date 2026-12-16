@@ -83,6 +83,7 @@ final class Hud {
     /// The frame around the window while it is in: three sides and the tab that alone resizes it.
     private lazy var decoration: Decoration = {
         let d = Decoration()
+        d.grab = { [weak self] on in self?.draggedFrom = on ? self?.window.flatMap(AX.size) : nil }
         d.resize = { [weak self] by in self?.resize(by: by) }
         d.menu = { [weak self] e, v in self?.onTabMenu?(e, v) }
         return d
@@ -256,10 +257,15 @@ final class Hud {
         AX.setPosition(w, f.origin)
     }
 
-    /// The tab's drag: the window grows or shrinks by `by` (the right edge and the bottom follow the
-    /// mouse; docked and centered, so its width changes by twice the drag), then goes back to its edge.
+    /// The window's size when its tab was grabbed, until it is let go.
+    private var draggedFrom: CGSize?
+
+    /// The tab's drag: the window is the size it had when the tab was grabbed, and `by`, the whole drag
+    /// since (the right edge and the bottom follow the mouse; docked and centered, so its width changes
+    /// by twice the drag), then goes back to its edge. Not added a mouse move at a time: an app rounds
+    /// its window's size, so moves of a point or less were lost, all of a slow drag's height (#31).
     private func resize(by: CGSize) {
-        guard let w = window, shown, !busy, let current = AX.frame(w) else { return }
+        guard let w = window, shown, !busy, let current = draggedFrom else { return }
         // The tab's corner (Decoration.tabCorner) grows the window away from it; along the edge the
         // window stays centered, so it grows both ways there.
         let size: CGSize
@@ -527,6 +533,7 @@ final class Hud {
             return focusMoved()
         }
         lastChange = now()
+        if draggedFrom != nil { return }  // the tab's own drag, which docks it as it goes
         if !busy, !shown, away == "parked", window != nil { return reparkSoon() }
         guard !busy, shown, !redockPending, window != nil else { return }
         redockPending = true
@@ -604,11 +611,10 @@ final class Hud {
             // 87 points short; the tab covers what stays on screen. (Minimized, it played the Dock's genie
             // on a real Mac, held until its app was shown again.)
             away = "parked"
-            let corner = Hud.parkingCorner()
             sizeAtPark = AX.size(w)
-            AX.setPosition(w, corner)
+            AX.setPosition(w, Hud.parkingCorner())
             goneMs = waitMoved(from: frame.origin)
-            parkedAt = AX.frame(w)
+            parkedAt = settleInCorner(w)
             if others == 0 { hideWhenFree = holder }
         } else {
             away = "appHidden"
@@ -654,7 +660,7 @@ final class Hud {
             away = "parked"
             sizeAtPark = AX.size(w)
             AX.setPosition(w, Hud.parkingCorner())
-            parkedAt = AX.frame(w)
+            parkedAt = settleInCorner(w)
         }
         shown = false
         let event: [String: Any] = ["did": "put away on another Space (\(away))", "frame": rect(frame), "parked": rect(parkedAt)]
@@ -735,6 +741,22 @@ final class Hud {
         guard let s = screens.max(by: { ($0.frame.maxX, -$0.frame.minY) < ($1.frame.maxX, -$1.frame.minY) }) else { return .zero }
         return CGPoint(x: s.frame.maxX, y: mainHeight - s.frame.minY)
     }
+
+    /// Where a window sent to the parking corner is, sent again while more of its height shows than the
+    /// HUD window covers. A window taller than that display's room, coming from another display, is made
+    /// to fit it and left at its top, 40 points showing down its whole side (#34); sent again, it goes.
+    private func settleInCorner(_ w: AXUIElement) -> CGRect? {
+        let corner = Hud.parkingCorner(), bottom = Hud.dockTop(atCorner: corner)
+        parkTries = 1
+        while parkTries < 4, let f = AX.frame(w), bottom - f.minY > HudWindow.size.height {
+            pump(0.03)
+            AX.setPosition(w, corner)
+            parkTries += 1
+        }
+        return AX.frame(w)
+    }
+    /// How many times the last park took, for the round.
+    private(set) var parkTries = 0
 
     /// Waits up to 1 s for the window server to have the HUD's window away from `from`, or at `to`.
     private func waitMoved(from: CGPoint? = nil, to: CGPoint? = nil) -> Double {

@@ -155,6 +155,14 @@ enum Round11 {
             }
             out["resize"] = ["before": rect(before), "afterTab": rect(afterTab), "afterEdgeDrag": rect(AX.frame(w)),
                              "tab": rect(tab)] as [String: Any]
+            // A slow drag, half a point at a time, as a hand's is (#31): the whole of it, both ways.
+            if let from = AX.frame(w) {
+                let t = hud.resizeTab
+                await Mouse.drag(from: CGPoint(x: t.midX, y: t.midY), by: CGVector(dx: 20, dy: 40), steps: 80)
+                await pause(1.0)
+                out["resizeSlow"] = ["before": rect(from), "dragged": [20, 40], "after": rect(AX.frame(w))] as [String: Any]
+                log("slow drag: \(out["resizeSlow"]!)")
+            }
         }
 
         // The focus moving to Finder slides it out.
@@ -581,6 +589,11 @@ enum Round11 {
         out["events"] = manager.events
         out["hudEvents"] = hud.events
         manager.restoreAll()
+        if let finder {
+            manager.huds.map(\.number).forEach { manager.giveBack($0) }
+            await pause(0.5)
+            out["displays"] = await Round11.displays(finder: finder, results: results)
+        }
         return out
     }
 }

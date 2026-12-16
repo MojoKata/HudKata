@@ -577,10 +577,13 @@ final class MenuAction: NSObject {
 /// A panel that takes the clicks over a strip of a HUD's window's edge: macOS's resize zones are there,
 /// so the window can't be resized by its own edges.
 final class StripView: NSView {
+    /// The drag so far, from where the mouse went down.
     var onDrag: ((CGSize) -> Void)?
+    /// The mouse down (true), then up.
+    var onGrab: ((Bool) -> Void)?
     var onMenu: ((NSEvent, NSView) -> Void)?
     override func rightMouseDown(with event: NSEvent) { onMenu?(event, self) }
-    private var last: NSPoint?
+    private var grabbedAt: NSPoint?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// The tab's: a circle filling the view, less where the window lies over it (`cut`, the view's
     /// coordinates); nil for a strip, which takes all of itself.
@@ -599,7 +602,7 @@ final class StripView: NSView {
     /// cursor rects work only in the active app's key window, so a tracking area that works always sets
     /// it as the mouse enters and moves.
     private var tracking: NSTrackingArea?
-    private var wanted: NSCursor { onDrag == nil ? .arrow : (last == nil ? .openHand : .closedHand) }
+    private var wanted: NSCursor { onDrag == nil ? .arrow : (grabbedAt == nil ? .openHand : .closedHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -618,19 +621,20 @@ final class StripView: NSView {
         StripView.heard.moved += 1
         wanted.set()
     }
-    override func mouseExited(with event: NSEvent) { if last == nil { NSCursor.arrow.set() } }
+    override func mouseExited(with event: NSEvent) { if grabbedAt == nil { NSCursor.arrow.set() } }
     override func mouseDown(with event: NSEvent) {
-        last = NSEvent.mouseLocation
+        grabbedAt = NSEvent.mouseLocation
+        onGrab?(true)
         wanted.set()
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let onDrag, let l = last else { return }
+        guard let onDrag, let g = grabbedAt else { return }
         let p = NSEvent.mouseLocation
-        onDrag(CGSize(width: p.x - l.x, height: l.y - p.y))  // y down, as Accessibility's
-        last = p
+        onDrag(CGSize(width: p.x - g.x, height: g.y - p.y))  // y down, as Accessibility's
     }
     override func mouseUp(with event: NSEvent) {
-        last = nil
+        grabbedAt = nil
+        onGrab?(false)
         wanted.set()
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: wanted) }
@@ -663,6 +667,8 @@ final class Decoration {
     private var lines: [CAShapeLayer] = []
     private let tabNumber = CATextLayer()
     var resize: ((CGSize) -> Void)?
+    /// The tab grabbed (true), then let go.
+    var grab: ((Bool) -> Void)?
     /// A right click on the tab: its HUD's menu, as its teardrop's (R4.9, R10.3).
     var menu: ((NSEvent, NSView) -> Void)?
     private(set) var tabScreenRect = CGRect.zero
@@ -685,6 +691,7 @@ final class Decoration {
                 // where the window cuts it, passes them on.
                 p.backgroundColor = .clear
                 v.onDrag = { [weak self] by in self?.resize?(by) }
+                v.onGrab = { [weak self] on in self?.grab?(on) }
                 v.onMenu = { [weak self] e, view in self?.menu?(e, view) }
             }
             p.contentView = v
