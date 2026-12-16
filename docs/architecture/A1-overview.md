@@ -12,19 +12,31 @@ of each slide, choosing the way to slide) is small. What decides the stack:
 | Settings UI on three platforms | One small window (R7.2), simple enough to write three times if need be |
 | Tests without a display | The core runs against a fake driver (A1.2) |
 
-The candidates:
+**HudKata is written in Rust:** the core, and a driver for each platform, in one language.
 
-- **Rust**, with `objc2` (AppKit, ScreenCaptureKit, Quartz Core), the `windows` crate (Win32, DWM,
-  DirectComposition) and `x11rb` and `zbus` on Linux. One language and small binaries, with
-  first-hand bindings, though the macOS ones lag Swift's in ease.
-- **Swift on macOS, and the platform's own language elsewhere.** The best fit on each platform, at
-  the cost of the shared core written three times.
+- **Windows:** Microsoft's own `windows` crate reaches Win32, DWM and DirectComposition first hand.
+- **Linux:** `x11rb` (X11) and `zbus` (D-Bus) are written in Rust, so there is little C to wrap or to
+  carry in the AppImage. What must run inside a Wayland compositor (A4.2) is JavaScript whatever the
+  app's language.
+- **macOS:** `objc2` reaches AppKit, Accessibility, ScreenCaptureKit and Core Animation, with more
+  code and more `unsafe` than Swift needs. This is Rust's weak side here.
+- **Everywhere:** small binaries with no runtime to ship, and one set of tests for the core.
+
+What was weighed against it:
+
+- **Swift everywhere.** The best fit on macOS, and it builds on Linux and Windows too, but X11 and
+  D-Bus would go through their C libraries, and DirectComposition, a COM interface, is awkward to
+  reach. That cost would last as long as the app does; porting the proof of concept's Swift is paid
+  once, and what it found (A2) holds in any language.
+- **A Rust core with the macOS driver in Swift.** Each platform at its best, at the cost of a second
+  language and a boundary that every macOS feature crosses. It is the fallback if the macOS driver
+  goes badly in Rust, which three calls are to show first: the still of a window
+  (`SCScreenshotManager`, whose answer comes later, on another thread), an Accessibility observer's
+  notifications on the main run loop, and the cursor's private property (A2.11).
+- **Each platform's own language,** with the shared core written three times.
 - **Python with PySide6.** Qt gives the overlay, settings window and animation on all three, but
   every system call goes through a binding (PyObjC, `ctypes`, `python-xlib`), and a resident Python
   and Qt cost far more memory than the work needs.
-
-What the macOS proof of concept finds (`DEVELOP.md`) settles which: how much of HudKata turns out to
-be system calls, and how well each candidate reaches them.
 
 A1.2. **The core and the drivers.** The core holds no platform code: the HUDs and their settings,
 the list of windows out of sight (R2.7), each HUD's state (out of sight, sliding in, shown, sliding

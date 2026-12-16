@@ -10,29 +10,50 @@ later ([`LICENSE`](LICENSE)).
 | Area | State |
 |---|---|
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
-| The macOS proof of concept | Run in CI (below); the final look on the owner's Mac next |
-| The stack (A1.1) | Open: chosen after the final look |
-| Code | The macOS proof of concept, in `poc/` |
+| The macOS proof of concept | Run in CI (below), and frozen; the final look on the owner's Mac under way ([#39](https://github.com/MojoKata/HudKata/issues/39)) |
+| The stack (A1.1) | Rust, for the core and every driver |
+| Code | The macOS proof of concept, in `poc/`; the Rust app next |
 
 ## The plan of attack
 
 The hard part of HudKata is what each platform lets one app do to another's window, and that is
 found by trying it, not by reading. So the order is:
 
-1. **A macOS proof of concept** (below): a throwaway app, in Swift, on Apple silicon, that answers
-   the questions the architecture leaves open for macOS, and shows that a slide can look like the
-   window moving. Swift is the shortest way to Apple's frameworks; it doesn't choose the stack.
-2. **The stack** (A1.1), chosen with what the proof of concept found.
-3. **A walking skeleton on macOS:** the core, its fake driver and tests, the macOS driver, one HUD
-   bound and slid by its hotkey, and the menu bar item.
-4. **Windows**, with a smaller proof of concept first for A3's open questions (moving once a
-   refresh, a DWM thumbnail beyond the display).
-5. **Linux:** X11 first, then the GNOME Shell extension, then the KWin script.
-6. **The first release:** Settings, the rest of the requirements, packaging and signing, with the
-   Intel Mac app beside the Apple silicon one.
+1. **A macOS proof of concept** (below): an app in Swift, on Apple silicon, that answers the questions
+   the architecture leaves open for macOS, and shows that a slide can look like the window moving.
+2. **The Rust project:** its `ci` check, the three macOS calls that show whether the macOS driver can
+   be in Rust (A1.1), and the first of the core with its tests.
+3. **The Mac app:** the core and its fake driver (A1.2), and the macOS driver, moved over from the
+   proof of concept piece by piece, each with its tests. Once it does all that the proof of concept
+   does, one pull request makes it the `dev` build and removes `poc/`.
+4. **The rest of the requirements on macOS:** Settings (R7.2), reversing a slide (R4.6), the HUDs kept
+   across a restart (R1.4, R2.3), windows brought back after a crash (R2.7), reduced motion (R9.1).
+5. **Linux,** in this order, each with a small proof of concept first for what A4 leaves open:
+   X11, built for and tested on Linux Mint; KDE Plasma on Wayland, through the KWin script; GNOME on
+   Wayland, through the GNOME Shell extension.
+6. **Windows,** with a small proof of concept first for A3's open questions (moving once a refresh, a
+   DWM thumbnail beyond the display).
+7. **The first release:** packaging and signing, with the Intel Mac app beside the Apple silicon one.
+
+**The proof of concept is frozen.** It is the reference the Mac app is held to, so `poc/` gets only
+fixes for what gets in the way of using it. Anything new goes into the requirements and is built
+once, in Rust. Its `dev` build stays the one to use until step 3 ends.
 
 Later: a setting for a HUD's size against its edge (R4.4), once docking at the window's own size
 works on every platform.
+
+## Tests
+
+- **Unit tests** run the core against its fake driver (A1.2), with no windows, on Linux and macOS
+  runners.
+- **End-to-end tests** run the app on a macOS runner, driven by synthetic keys and mouse. They check
+  what came of it: the window docked, out of sight, back at its frame, the focus where it belongs.
+  A slide's frame times, and the pixels that change at a handover, are kept with each run but fail
+  nothing, as they vary with the runner's load.
+- **Both run on every pull request,** and both must pass before it merges, through the one check the
+  branch requires, `ci`.
+- **Coverage:** unit tests reach 80% of each of the core's modules. The drivers are left out: they are
+  nearly all system calls, which the end-to-end tests exercise.
 
 ## The macOS proof of concept
 
@@ -66,10 +87,12 @@ from source (`poc/README.md`).
 | Spaces | With a second Space, made through Mission Control: a HUD left on the first was put away there, and its sector, clicked on the second, slid it in and went to its Space | A2.6 | CI, one display; full screen and two displays at the final look |
 | Signing | Not run: a runner is new each time | A2.7 | The final look |
 
-**The final look,** on the owner's Mac with HudKata.app: the slide at 120 Hz on ProMotion; a HUD on
-a second display, and on an edge two displays share; a HUD over a full-screen app, and with its
-window on another Space; real drags, and tiling; the prefix and HUD mode on a real keyboard, and
-the HUD window's click while secure input is on; the frame and its tab with a real mouse; the HUD window, and a parked
+**The final look,** on the owner's Mac with HudKata.app, is recorded in
+[#39](https://github.com/MojoKata/HudKata/issues/39), and done once more with the Rust app before it
+replaces the proof of concept. It covers the slide at 120 Hz on ProMotion; a HUD on a second display,
+and on an edge two displays share; a HUD over a full-screen app, and with its window on another
+Space; real drags, and tiling; the prefix and HUD mode on a real keyboard, and the HUD window's click
+while secure input is on; the frame and its tab with a real mouse; the HUD window, and a parked
 window (back at its size), on displays of other sizes and arrangements; whether Electron's shadow
 swap can be seen; and whether the grants last across builds signed with the development
 certificate.
@@ -78,5 +101,5 @@ certificate.
 and back, ten times in a row, the recordings show no jump, flash or double, and at the final look
 the owner can't tell that a picture moved instead of the window. In CI, TextEdit (with a second
 window) and Safari each made ten toggles, and the Electron window went out of and into every edge;
-the final look is the rest. What it finds goes into A2 and these requirements. Its code lives in
-`poc/` while it runs, and is removed once the final look's findings are written down.
+the final look is the rest. What it finds goes into A2 and the requirements. Its code stays in `poc/`
+until the Mac app replaces it (step 3 of the plan).
