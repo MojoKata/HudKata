@@ -52,18 +52,20 @@ A2.3. **Out of sight** (R5.2).
   iTerm2 closes its hotkey window then. So the window is parked as one of several is, and its app
   hidden once the watch on the keyboard (A2.11) sees the panel let it go; coming back, the app is
   shown and the window put back at its frame.
-- **One window of several: parked in a corner,** under the HUD window (R5.6, R10.1). Its top-left goes to the
-  bottom-right corner of the right-most display (where no display joins), and macOS holds it short
-  on both axes at once: on the runners' 1024 × 768 display at (984, 681), 40 × 87 points of it on
-  screen. A window taller than that display's room, coming from another display, is instead made to
-  fit it and left at its top, 40 points showing down its whole side; sent to the corner again, it goes.
-  So HudKata reads where it went, and sends it again while more shows than the HUD window covers. The app isn't hidden, so its other windows stay as they are. The HUD window, a panel at the
-  overlay's level, covers that corner and its shadow (or, where the Dock lies over the corner, sits
-  beside the Dock: A2.10), and takes the clicks there; it accepts the first click, since HudKata is
-  never the active app. macOS sometimes moves a parked window: the HUD hears it, as it hears a shown
-  one move (A2.8), and once the window has been still 400 ms puts it back at its parked frame. Coming back, the window is put at its frame under
-  the picture, size as well as position (on a real Mac a parked window came back shorter): position,
-  size, then position again. The window server's bounds say when it is there.
+- **One window of several: parked in a corner,** under the HUD window (R5.6, R10.1). Its top-left
+  goes to the bottom-right corner of the right-most display (where no display joins), and macOS
+  holds it short on both axes at once: on the runners' 1024 × 768 display at (984, 681), 40 × 87
+  points of it on screen. A window taller than that display's room, coming from another display, is
+  instead made to fit it and left at its top, 40 points showing down its whole side; sent to the
+  corner again, it goes. So HudKata reads where it went, and sends it again while more shows than
+  the HUD window covers. The app isn't hidden, so its other windows stay as they are. The HUD
+  window, a panel at the overlay's level, covers that corner and its shadow (or, where the Dock lies
+  over the corner, sits beside the Dock: A2.10), and takes the clicks there; it accepts the first
+  click, since HudKata is never the active app. macOS sometimes moves a parked window: the HUD hears
+  it, as it hears a shown one move (A2.8), and once the window has been still 400 ms puts it back at
+  its parked frame. Coming back, the window is put at its frame under the picture, size as well as
+  position (on a real Mac a parked window came back shorter): position, size, then position again.
+  The window server's bounds say when it is there.
 - **Not minimized.** Minimized while its app is hidden, a window plays no animation in the virtual
   runners, but on a real Mac the Dock's genie plays as the app is shown again, worst coming back;
   macOS holds the animation until then, and no public setting turns it off. Minimized in view, it
@@ -210,32 +212,35 @@ A2.10. **The HUD window and HUD mode** (R10).
   disc (its path animated: the same path, moved and scaled), and the rings springing out are
   `CASpringAnimation`s; going back, an ease-in fade. The app's icon is `NSRunningApplication.icon`.
 
-A2.11. **The frame** (R4.9). Four small panels at the overlay's level: one over each of the window's
-three free edges, straddling it where macOS's resize zones are, so the window's own edges can't be
-dragged; and the tab, whose right click pops up the HUD's menu, as its sector's, and whose drag
-sets the window's size through Accessibility (the size it had when the
-tab was grabbed and the whole drag since, as an app rounds its window's size, and a drag added a point
-at a time lost the fractions; away from the tab's corner; twice the drag along the edge, the window staying centered on it), within the display's
-visible part. One line, open on the docked side, is drawn whole in each strip, which shows its part,
-so its rounded corners are never cut where strips meet. It is above every window, not
-only the HUD's: macOS attaches a window to another only within one app, and an order just above
-another app's window lasts until that window is next brought forward. So it goes as soon as
-another window is coming to the front: a global monitor of mouse presses hides it when the front
-window under the pointer is neither the HUD's, a sheet or menu of its app, the menu bar nor the Dock.
-The monitor hears the press as the window's app does, so the frame can still show over that window:
-for about 33 ms on the runners (two frames), against 167 ms when only the focus moving hid it. The tab is round: its panel is clear, its
+A2.11. **The frame** (R4.9). Four small panels, about the overlay's level: one over each of the
+window's three free edges, straddling it where macOS's resize zones are, so the window's own edges
+can't be dragged; and the tab, whose right click pops up the HUD's menu, as its sector's, and whose
+drag sets the window's size through Accessibility (the size it had when the tab was grabbed and the
+whole drag since, as an app rounds its window's size, and a drag added a point at a time lost the
+fractions; away from the tab's corner; twice the drag along the edge, the window staying centered on
+it), within the display's visible part. The tab is a level above the strips, as a press on a panel
+brings it in front of the others at its level, and a pressed strip then took the tab's presses. One
+line, open on the docked side, is drawn whole in each strip, which shows its part, so its rounded
+corners are never cut where strips meet. It is above every window, not only the HUD's: macOS
+attaches a window to another only within one app, and an order just above another app's window lasts
+until that window is next brought forward. So it goes as soon as another window is coming to the
+front: a global monitor of mouse presses hides it when the front window under the pointer is neither
+the HUD's, a sheet or menu of its app, the menu bar nor the Dock. The monitor hears the press as the
+window's app does, so the frame can still show over that window: for about 33 ms on the runners (two
+frames), against 167 ms when only the focus moving hid it. The tab is round: its panel is clear, its
 layer masked (even-odd) by the window's rounded rect, so it seems to lie under the window, and its
-view takes clicks only inside the circle and outside the window. Cursor rects work only in the active app's
-key window, and HudKata is never the active app, so the cursor (a hand on the tab, grabbing as it
-drags; the arrow over a strip) is set by a tracking area that works always, as the mouse enters and
-moves. The window server ignores a cursor set by an app that isn't the active one unless its
-connection has the private property "SetsCursorInBackground"; HudKata sets it, looked up at run time
-(no public way exists), so a macOS without it only loses the cursor. The strips are 1% opaque: macOS passes a click on a
-window's fully clear pixels through to the window under it, and a clear strip let the window be
-resized by its own edge. They follow the window as it is resized and redocked, and go as it slides
-out. Being above every app's windows, they go too the moment the window loses the focus (its app's
-focused-window, deactivated and activated notifications; and, while the HUD is in view, a look four
-times a second at the app Accessibility's system-wide element says has the keyboard, since another
-app's non-activating panel, such as iTerm2's hotkey window, takes it with no notification from the
-HUD's app; HudKata's own panels don't count), so another app's window never shows under
-a frame that isn't its own, nor has its clicks taken by the strips; they come back with the focus.
+view takes clicks only inside the circle and outside the window. Cursor rects work only in the
+active app's key window, and HudKata is never the active app, so the cursor (a hand on the tab,
+grabbing as it drags; the arrow over a strip) is set by a tracking area that works always, as the
+mouse enters and moves. The window server ignores a cursor set by an app that isn't the active one
+unless its connection has the private property "SetsCursorInBackground"; HudKata sets it, looked up
+at run time (no public way exists), so a macOS without it only loses the cursor. The strips are 1%
+opaque: macOS passes a click on a window's fully clear pixels through to the window under it, and a
+clear strip let the window be resized by its own edge. They follow the window as it is resized and
+redocked, and go as it slides out. Being above every app's windows, they go too the moment the
+window loses the focus (its app's focused-window, deactivated and activated notifications; and,
+while the HUD is in view, a look four times a second at the app Accessibility's system-wide element
+says has the keyboard, since another app's non-activating panel, such as iTerm2's hotkey window,
+takes it with no notification from the HUD's app; HudKata's own panels don't count), so another
+app's window never shows under a frame that isn't its own, nor has its clicks taken by the strips;
+they come back with the focus.

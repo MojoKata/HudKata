@@ -677,7 +677,9 @@ final class Decoration {
         BackgroundCursor.allow()
         for i in 0..<4 {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+            // The strips a level below the tab: a press on a panel brings it in front of those at its
+            // level, and a strip, once pressed, lay over the tab and took its presses (#31).
+            p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - (i == 3 ? 1 : 2))
             p.isOpaque = false
             // Not quite clear: macOS passes a click on a window's fully clear pixels through to the
             // window under it, and a clear strip let the HUD's window be resized by its own edge.
