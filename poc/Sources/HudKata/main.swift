@@ -79,7 +79,10 @@ func runMain() async {
             }
             exit(1)
         }
-        let manager = HudManager(display: Display.main)
+        // The HUDs, kept across a restart in the settings folder (R1.4, R2.8).
+        let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("HudKata/huds.json")
+        let manager = HudManager(display: Display.main, store: store)
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         quit.setEventHandler {
@@ -88,7 +91,7 @@ func runMain() async {
             exit(0)
         }
         quit.resume()
-        log("The prefix (Cmd, Cmd; or Ctrl, Ctrl; or Option, Option), or a click on the HUD window, opens HUD mode: an arrow makes the focused window a HUD on that edge, ⌫ gives it back, 1-9 and a-z slide one in or out, Esc closes. Ctrl+C quits, bringing the windows back.")
+        log("The prefix (Cmd, Cmd; or Ctrl, Ctrl; or Option, Option), or a click on the HUD window, opens HUD mode: an arrow makes the focused window a HUD on that edge and opens its id picker, ⌫ gives it back, 1-9, 0 and A-Z slide one in or out, Esc slides out the focused HUD or closes. Ctrl+C quits, bringing the windows back; the HUDs are kept for the next start.")
         manager.onQuit = {
             manager.restoreAll()
             log("brought the windows back; bye")
@@ -119,6 +122,8 @@ func runMain() async {
     var perApp: [String: Any] = [:]
     if round == "11" {
         report["hudMode"] = await Round11.run(display: display, results: results)
+        save()
+        report["ids"] = await Round12.run(display: display, results: results)
         save()
         Apps.endLaunched()
         log("done")

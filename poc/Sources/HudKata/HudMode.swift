@@ -1,10 +1,11 @@
 // HUD mode (the owner's design, Dec 13; LCARS, Dec 14): the HUD window, always in the corner of the
 // right-most display with HudKata's mark; the prefix (Cmd, Cmd; or Ctrl, Ctrl or Option, Option), or a
-// click on it, turns it into a navy quarter-disc, the HUDs on LCARS rings round it (name and app icon),
-// and it takes the keyboard: 1–9 and a–z slide that HUD in or out, an arrow makes the window that had
-// the focus a HUD on that edge (or moves it there), ⌫ gives it back, Esc, a click elsewhere or a
-// pause closes it. Every key of HudKata's follows the prefix, as tmux's do. A HUD in view has a frame
-// on its three free sides, and a round tab at a far corner, with its name, that alone resizes it.
+// click on it, turns it into a navy quarter-disc, the HUDs on LCARS rings round it (id and app icon),
+// and it takes the keyboard: 1–9, 0 and A–Z slide that HUD in or out, an arrow makes the window that
+// had the focus a HUD on that edge (or moves it there) and opens the id picker on it, ⌫ gives it back,
+// Esc slides that window's HUD out, or, with a click elsewhere or a pause, closes it. Every key of
+// HudKata's follows the prefix, as tmux's do. A HUD in view has a frame on its three free sides, and a
+// round tab at a far corner, with its id, that alone resizes it. The HUDs are kept across a restart.
 import AppKit
 import Carbon
 import QuartzCore
@@ -42,7 +43,7 @@ enum Shapes {
 }
 
 enum Palette {
-    /// A HUD's color, by its number, round the six (HUD n takes color (n - 1) mod 6): the LCARS palette
+    /// A HUD's color, by its id's place, round the six (Hud.color): the LCARS palette
     /// the owner settled on (Dec 14, 11:30 PM), for HUD mode, the frame and its round tab alike.
     static let colors: [NSColor] = [
         hex(0x5F94D5),  // blue (lcars.png)
@@ -433,6 +434,17 @@ final class HudWindow: NSObject, NSWindowDelegate {
     }
 
     var isKey: Bool { panel.isKeyWindow }
+
+    /// Off the screen for good (the round's restart).
+    func remove() {
+        watch?.invalidate()
+        watch = nil
+        if let screens { NotificationCenter.default.removeObserver(screens) }
+        screens = nil
+        active = false
+        drops.orderOut(nil)
+        panel.orderOut(nil)
+    }
     /// HUD mode, or the HUD window pressed, which takes the keyboard before the click that opens HUD mode.
     var hasKeyboard: Bool { active || panel.isKeyWindow }
 
@@ -477,8 +489,8 @@ final class HudWindow: NSObject, NSWindowDelegate {
     }
 
     /// A HUD's sector: its color, a 1-point black line round it (2 pixels; neighbors share theirs), its
-    /// app's icon in it (iconShare, iconOut), and its number (1 to 9, then a to z) on the inner edge in the corner
-    /// nearest 9 o'clock, in navy.
+    /// app's icon in it (iconShare, iconOut), and its id (1 to 9, 0, A to Z) on the inner edge in the
+    /// corner nearest 9 o'clock, in navy.
     private func sector(for hud: Hud, _ r0: CGFloat, _ r1: CGFloat, _ a0: CGFloat, _ a1: CGFloat, center c: CGPoint) -> CALayer {
         let container = CALayer()
         container.frame = drops.contentView?.bounds ?? .zero
@@ -498,7 +510,7 @@ final class HudWindow: NSObject, NSWindowDelegate {
         let side = min(Self.band * Self.iconShare, (a1 - a0) * rm * Self.iconShare).rounded()
         let ri = rm + Self.iconOut
         let icon = CALayer()
-        icon.contents = NSRunningApplication(processIdentifier: hud.pid)?.icon
+        icon.contents = hud.icon
         icon.contentsGravity = .resizeAspect
         icon.frame = CGRect(x: c.x + ri * cos(am) - side / 2, y: c.y + ri * sin(am) - side / 2, width: side, height: side)
         container.addSublayer(icon)
@@ -895,6 +907,12 @@ final class PrefixTaps {
         lastTap = nil
     }
 
+    /// Hears no more (the round's restart).
+    func stop() {
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors = []
+    }
+
     /// Every modifier change seen, for the round's log.
     static var seen: [String] = []
 
@@ -957,21 +975,44 @@ final class PrefixTaps {
 
 // MARK: The HUDs, and HUD mode
 
+/// A HUD's window found again (R2.3): the window, its app, its number, and how it was known.
+struct FoundWindow {
+    let window: AXUIElement
+    let pid: pid_t
+    let number: CGWindowID
+    let how: String
+}
+
 @MainActor
 final class HudManager {
     let display: Display
     private(set) var huds: [Hud] = []
     let window = HudWindow()
+    let picker = IdPicker()
+    let notice = Notice()
     private let taps = PrefixTaps()
     private var presses: Any?
+    private var observers: [NSObjectProtocol] = []
     /// The window that had the focus when HUD mode opened, and its app.
     private var remembered: (pid: pid_t, window: AXUIElement)?
     private var closeTimer: Timer?
+    /// The HUD the id picker is open on.
+    private var picking: Hud?
+    /// Where the HUDs are kept across a restart (R1.4, R2.8), and when they're next written; none, kept
+    /// nowhere.
+    let store: URL?
+    private var saveTimer: Timer?
+    private var lastSaved: Data?
+    /// Taking the HUDs back as it starts: nothing is written meanwhile.
+    private(set) var loading = false
+    /// The id picker on a HUD as an arrow binds it (R10.6); off for round 11, which came before it.
+    var pickerOnBind = true
     /// What happened, for the round's log.
     var events: [String] = []
 
-    init(display: Display) {
+    init(display: Display, store: URL? = nil) {
         self.display = display
+        self.store = store
         window.place()
         window.onClick = { [weak self] in self?.window.active == true ? self?.close(giveFocusBack: true) : self?.open() }
         window.onKey = { [weak self] e in self?.key(e) }
@@ -993,6 +1034,8 @@ final class HudManager {
             self.note("HUD window: its menu")
             NSMenu.popUpContextMenu(self.hudWindowMenu(), with: event, for: view)
         }
+        picker.onPick = { [weak self] n in self?.changeId(to: n) }
+        picker.onClose = { [weak self] in self?.pickerClosed() }
         taps.fired = { [weak self] which in
             self?.note("prefix: \(which), \(which)")
             if self?.window.active == true { self?.close(giveFocusBack: true) } else { self?.open() }
@@ -1002,13 +1045,27 @@ final class HudManager {
             let p = NSEvent.mouseLocation
             MainActor.assumeIsolated { self?.huds.forEach { $0.pressed(at: CGPoint(x: p.x, y: Hud.mainHeight - p.y)) } }
         }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
-                                                          queue: .main) { [weak self] _ in
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.note("another Space")
                 self.huds.forEach { $0.spaceChanged() }
             }
+        })
+        // An app that quits takes its windows with it (R2.3): their HUDs wait.
+        observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let gone = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self, let gone else { return }
+                for hud in self.huds where hud.window != nil && hud.pid == gone { hud.lose("its app quit") }
+            }
+        })
+        if let store {
+            saveTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.saveNow() }
+            }
+            Task { @MainActor in await self.load(store) }
         }
     }
 
@@ -1016,6 +1073,132 @@ final class HudManager {
         events.append(s)
         log("hud mode: \(s)")
     }
+
+    /// Whether HudKata has the keyboard: HUD mode, the HUD window pressed, or the id picker (R4.7).
+    private var hasKeyboard: Bool { window.hasKeyboard || picker.isOpen }
+
+    /// A HUD with id `n`, on `edge`, its color its id's (R2.2).
+    private func makeHud(_ n: Int, edge: Edge) -> Hud {
+        let hud = Hud(display: display)
+        hud.number = n
+        hud.color = Hud.color(n)
+        hud.edge = edge
+        hud.hudKataHasKeyboard = { [weak self] in self?.hasKeyboard ?? false }
+        hud.onTabMenu = { [weak self, weak hud] event, view in
+            guard let self, let hud else { return }
+            self.popEdgeMenu(hud.number, event: event, in: view, from: "tab")
+        }
+        return hud
+    }
+
+    // MARK: Kept across a restart (R1.4, R2.3, R2.8)
+
+    /// The HUDs as they are now, written if they've changed since last time.
+    func saveNow() {
+        guard let store, !loading else { return }
+        let list = huds.compactMap { $0.snapshot() }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(list), data != lastSaved else { return }
+        do {
+            try FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: store, options: .atomic)
+            lastSaved = data
+        } catch {
+            log("couldn't keep the HUDs: \(error)")
+        }
+    }
+
+    /// The HUDs kept, each taking back its window (R2.8): by its number while it lives, or by its
+    /// fingerprint on a strong match; then out of sight, but pinned ones. The rest wait for their ids.
+    private func load(_ url: URL) async {
+        guard let data = try? Data(contentsOf: url), let list = try? JSONDecoder().decode([SavedHud].self, from: data) else { return }
+        loading = true
+        for s in list {
+            guard let n = Hud.number(ofLabel: s.id), !huds.contains(where: { $0.number == n }) else { continue }
+            let hud = makeHud(n, edge: Edge(rawValue: s.edge) ?? .top)
+            hud.saved = s
+            hud.pinned = s.pinned
+            huds.append(hud)
+            huds.sort { $0.number < $1.number }
+            if let found = find(s, strongOnly: true) {
+                let did = await hud.adopt(window: found.window, pid: found.pid, number: found.number, saved: s)
+                note("HUD \(s.id) as HudKata starts: \(found.how); \(did)")
+            } else {
+                note("HUD \(s.id) as HudKata starts: its window isn't found; it waits")
+            }
+        }
+        loading = false
+        saveNow()
+    }
+
+    /// The windows of the app `pid` on the screen, front to back.
+    private static func frontToBack(_ pid: pid_t) -> [CGRect] {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.compactMap { i in
+            guard (i[kCGWindowOwnerPID as String] as? Int32) == pid, let b = i[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: b)
+        }
+    }
+
+    /// HUD `s`'s window (R2.3). While its process lives, the window with its number, or none: a window
+    /// that lives out of reach (on another Space) is waited for, as no other window is it. Else, of its
+    /// app's windows, the one its fingerprint scores best: its document, then its title, then the frame
+    /// it had shown (the proof of concept has no title pattern: the title it last had counts); of those
+    /// that tie, the front-most. `strongOnly`, as HudKata starts: only on its document or its frame.
+    func find(_ s: SavedHud, strongOnly: Bool) -> FoundWindow? {
+        let taken = huds.compactMap(\.window)
+        func free(_ w: AXUIElement) -> Bool { !taken.contains { CFEqual($0, w) } }
+        if s.windowNumber != 0, let started = Hud.started(s.pid), abs(started - s.started) < 1 {
+            let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
+            if let info = all.first(where: { ($0[kCGWindowNumber as String] as? Int) == Int(s.windowNumber)
+                                             && ($0[kCGWindowOwnerPID as String] as? Int32) == s.pid }) {
+                guard let b = info[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
+                      let w = AX.windows(pid: s.pid).first(where: { w in free(w) && AX.frame(w).map { Capture.distance($0, r) < 4 } ?? false })
+                else { return nil }
+                return FoundWindow(window: w, pid: s.pid, number: CGWindowID(s.windowNumber), how: "the same window (\(s.windowNumber))")
+            }
+        }
+        guard let bundle = s.bundleID,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { !$0.isTerminated }) else { return nil }
+        let p = app.processIdentifier
+        let shownFrame = Hud.keptFrame(s.frame)
+        let order = Self.frontToBack(p)
+        var best: (score: Int, rank: Int, window: AXUIElement, how: [String])?
+        for w in AX.windows(pid: p) where free(w) {
+            guard let f = AX.frame(w), AX.minimized(w) != true else { continue }
+            var score = 0
+            var how: [String] = []
+            if let d = s.document, Hud.document(w) == d { score += 4; how.append("its document") }
+            if !s.title.isEmpty, AX.title(w) == s.title { score += 2; how.append("its title") }
+            if let sf = shownFrame, Capture.distance(f, sf) < 4 { score += 1; how.append("its frame") }
+            if strongOnly && score & 5 == 0 { continue }
+            let rank = order.firstIndex { Capture.distance($0, f) < 4 } ?? Int.max
+            if best == nil || score > best!.score || (score == best!.score && rank < best!.rank) { best = (score, rank, w, how) }
+        }
+        guard let best else { return nil }
+        let number = Hud.onScreen(best.window, pid: p) ?? 0
+        return FoundWindow(window: best.window, pid: p, number: number,
+                           how: "its app's window by \(best.how.isEmpty ? "its app alone" : best.how.joined(separator: ", "))")
+    }
+
+    /// A HUD's id with its window gone (R2.4): the best match bound and brought in, with the focus;
+    /// none, a short notice near its edge.
+    private func bindAgain(_ hud: Hud) {
+        let id = Hud.label(hud.number)
+        guard let s = hud.snapshot(), let found = find(s, strongOnly: false) else {
+            note("HUD \(id): its window has gone")
+            notice.show("HUD \(id): its window has gone", edge: hud.edge, on: hud.display)
+            return
+        }
+        let did = hud.bind(window: found.window, pid: found.pid, original: Hud.keptFrame(s.original))
+        AX.raise(found.window)
+        NSRunningApplication(processIdentifier: found.pid)?.activate()
+        note("HUD \(id) bound again, \(found.how): \(did)")
+        saveNow()
+    }
+
+    // MARK: HUD mode (R10)
 
     /// The focused window of the app that has the keyboard, if it is on this Space. A click on the HUD
     /// window gives HudKata the keyboard before HUD mode opens: then it's the frontmost app's, which
@@ -1034,6 +1217,7 @@ final class HudManager {
 
     /// The prefix (or a click on the HUD window, its equal): HUD mode.
     func open() {
+        if picker.isOpen { picker.close(by: "HUD mode") }
         rememberFocused()
         window.activate(huds: huds)
         note("open (\(huds.count) HUDs; remembered \(remembered.map { AX.title($0.window) } ?? "nothing"))")
@@ -1058,16 +1242,29 @@ final class HudManager {
         note("close")
     }
 
+    /// The remembered window's HUD, if it is one.
+    private var rememberedHud: Hud? {
+        guard let r = remembered else { return nil }
+        return huds.first { $0.window.map { CFEqual($0, r.window) } ?? false }
+    }
+
     private func key(_ e: NSEvent) {
         let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
         let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])  // not .function: arrows have it
         if mods == .command, chars == "q" {
             close(giveFocusBack: true)
             quit()
-        } else if !mods.isEmpty {
+        } else if !mods.subtracting(.shift).isEmpty {
             note("key \(chars) with \(mods.rawValue) does nothing")
         } else if e.keyCode == UInt16(kVK_Escape) {
-            close(giveFocusBack: true)
+            // The remembered window's HUD, shown, slides out, pinned or not (R10.4; the owner, Dec 17).
+            if let hud = rememberedHud, hud.shown {
+                close(giveFocusBack: false)
+                note("Esc: HUD \(Hud.label(hud.number)) out")
+                toggle(hud.number)
+            } else {
+                close(giveFocusBack: true)
+            }
         } else if let n = Hud.number(ofLabel: chars) {
             close(giveFocusBack: false)
             toggle(n)
@@ -1083,71 +1280,96 @@ final class HudManager {
         }
     }
 
-    /// HUD `n` in or out, or, shown on another Space, the user to it (R6.3); when it goes out, the focus goes back to the window that had it.
+    /// HUD `n` in or out, or, shown on another Space, the user to it (R6.3); when it goes out, the focus
+    /// goes back to the window that had it. Its window gone, the best match bound again (R2.4).
     func toggle(_ n: Int) {
-        guard let hud = huds.first(where: { $0.number == n }) else { return note("no HUD \(n)") }
+        guard let hud = huds.first(where: { $0.number == n }) else { return note("no HUD \(Hud.label(n))") }
+        if hud.window == nil { return bindAgain(hud) }
         Task { @MainActor in
             let wasShown = hud.shown
             await hud.toggle()
             let out = wasShown && !hud.shown
-            note("HUD \(n) \(out ? "out" : "in")")
+            note("HUD \(Hud.label(n)) \(out ? "out" : "in")")
             if out, let r = remembered, hud.window.map({ !CFEqual($0, r.window) }) ?? true {
                 NSRunningApplication(processIdentifier: r.pid)?.activate()
             }
         }
     }
 
-    /// H: the remembered window becomes a HUD, or, a HUD already, is given back as it was.
-    /// An arrow in HUD mode (R10.4): the remembered window a HUD on that edge, or, if it is one
-    /// already, moved there.
-    /// An arrow in HUD mode (R10.4): the remembered window a HUD on that edge, or, if it is one
-    /// already, moved there.
+    /// An arrow in HUD mode (R10.4): the remembered window a HUD on that edge, with the next free id and
+    /// the id picker on it (R10.6), or, if it is one already, moved there.
     func bindOnEdge(_ edge: Edge) {
         guard let r = remembered else { return note("\(edge.rawValue): no window") }
-        if let hud = huds.first(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) {
-            return moveHud(hud.number, to: edge)
-        }
+        if let hud = rememberedHud { return moveHud(hud.number, to: edge) }
         let used = Set(huds.map(\.number))
         guard let n = (1...Hud.most).first(where: { !used.contains($0) }) else { return note("\(Hud.most) HUDs already") }
-        let hud = Hud(display: display)
-        hud.number = n
-        hud.color = Palette.colors[(n - 1) % Palette.colors.count]
-        hud.edge = edge
-        hud.hudKataHasKeyboard = { [weak self] in self?.window.hasKeyboard ?? false }
+        let hud = makeHud(n, edge: edge)
         let did = hud.bind(window: r.window, pid: r.pid)
-        hud.onTabMenu = { [weak self, weak hud] event, view in
-            guard let self, let hud else { return }
-            self.popEdgeMenu(hud.number, event: event, in: view, from: "tab")
-        }
         huds.append(hud)
         huds.sort { $0.number < $1.number }
         note("HUD \(Hud.label(n)) (\(edge.rawValue)): \(did)")
+        saveNow()
+        if pickerOnBind { openPicker(for: hud, autoClose: true) }
     }
+
+    // MARK: The id picker (R10.6)
+
+    /// The id picker on `hud`'s window (or, out of sight, its display's middle): `autoClose`, gone after
+    /// 5 seconds unless the mouse comes into it.
+    func openPicker(for hud: Hud, autoClose: Bool) {
+        close(giveFocusBack: false)
+        picking = hud
+        let f = hud.window.flatMap(AX.frame).flatMap { hud.shown ? $0 : nil } ?? hud.display.frameAX
+        picker.open(current: hud.number, used: Set(huds.filter { $0 !== hud }.map(\.number)),
+                    center: CGPoint(x: f.midX, y: f.midY), autoClose: autoClose)
+        note("id picker on HUD \(Hud.label(hud.number))\(autoClose ? "" : ", waiting")")
+    }
+
+    private func changeId(to n: Int) {
+        guard let hud = picking, !huds.contains(where: { $0 !== hud && $0.number == n }) else { return }
+        let was = hud.number
+        hud.renumber(n)
+        huds.sort { $0.number < $1.number }
+        note("HUD \(Hud.label(was)) is now HUD \(Hud.label(n))")
+        saveNow()
+    }
+
+    /// The focus back to the HUD's window, as the picker closes (R10.6).
+    private func pickerClosed() {
+        note("id picker closed: \(picker.closedBy)")
+        if let hud = picking, hud.shown, let w = hud.window {
+            AX.raise(w)
+            NSRunningApplication(processIdentifier: hud.pid)?.activate()
+        }
+        picking = nil
+    }
+
+    // MARK: Giving back, the menu, quitting
 
     /// ⌫ in HUD mode (R2.5, R10.4): the remembered window's HUD given back.
     func giveBackRemembered() {
-        guard let r = remembered else { return note("give back: no window") }
-        guard let hud = huds.first(where: { $0.window.map { CFEqual($0, r.window) } ?? false }) else {
-            return note("give back: not a HUD")
-        }
+        guard remembered != nil else { return note("give back: no window") }
+        guard let hud = rememberedHud else { return note("give back: not a HUD") }
         giveBack(hud.number)
     }
 
-    /// HUD `n` given back (R2.5): its window back as it was, its number free again.
+    /// HUD `n` given back (R2.5): its window back as it was, its id free again.
     func giveBack(_ n: Int) {
         guard let i = huds.firstIndex(where: { $0.number == n }) else { return }
         close(giveFocusBack: false)
         let hud = huds.remove(at: i)
         note("HUD \(Hud.label(n)) given back: \(hud.unbind())")
+        saveNow()
     }
 
     /// HUD `n`'s menu, on a right click on its sector or its frame's tab: Left, Top, Right, Bottom, its
     /// edge checked, a choice moving it there; Pin, checked while it's pinned, a choice pinning it or
-    /// only taking the pin away (#37); and Remove from HUD, giving it back.
+    /// only taking the pin away (#37); Change id, the id picker on it (R10.6); and Remove from HUD,
+    /// giving it back.
     private var menuActions: [MenuAction] = []
     private func popEdgeMenu(_ n: Int, event: NSEvent, in view: NSView, from: String) {
         guard let menu = edgeMenu(for: n) else { return }
-        note("\(from) \(n): its menu")
+        note("\(from) \(Hud.label(n)): its menu")
         NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
 
@@ -1155,41 +1377,72 @@ final class HudManager {
         guard let hud = huds.first(where: { $0.number == n }) else { return nil }
         let menu = NSMenu(title: "HUD \(Hud.label(n))")
         menuActions = []
-        for (title, e) in [("Left", Edge.left), ("Top", .top), ("Right", .right), ("Bottom", .bottom)] {
-            let action = MenuAction { [weak self] in self?.moveHud(n, to: e) }
+        func add(_ title: String, on: Bool = false, _ run: @escaping () -> Void) {
+            let action = MenuAction(run)
             menuActions.append(action)
             let item = NSMenuItem(title: title, action: #selector(MenuAction.go), keyEquivalent: "")
             item.target = action
-            item.state = hud.edge == e ? .on : .off
+            item.state = on ? .on : .off
             menu.addItem(item)
+        }
+        for (title, e) in [("Left", Edge.left), ("Top", .top), ("Right", .right), ("Bottom", .bottom)] {
+            add(title, on: hud.edge == e) { [weak self, weak hud] in
+                guard let self, let hud else { return }
+                self.moveHud(hud.number, to: e)
+            }
         }
         // Pinning it (R4.9, R10.3; the owner, Dec 17): unchecked, the pin only goes, and R4.7 judges the focus.
         menu.addItem(.separator())
-        let pin = MenuAction { [weak hud] in hud?.pinned.toggle() }
-        menuActions.append(pin)
-        let pinItem = NSMenuItem(title: "Pin", action: #selector(MenuAction.go), keyEquivalent: "")
-        pinItem.target = pin
-        pinItem.state = hud.pinned ? .on : .off
-        menu.addItem(pinItem)
+        add("Pin", on: hud.pinned) { [weak self, weak hud] in
+            hud?.pinned.toggle()
+            self?.saveNow()
+        }
+        add("Change id") { [weak self, weak hud] in
+            guard let self, let hud else { return }
+            self.openPicker(for: hud, autoClose: false)
+        }
         // Giving it back (R2.5; the owner, Dec 14, 11:37 PM).
         menu.addItem(.separator())
-        let remove = MenuAction { [weak self] in self?.giveBack(n) }
-        menuActions.append(remove)
-        let item = NSMenuItem(title: "Remove from HUD", action: #selector(MenuAction.go), keyEquivalent: "")
-        item.target = remove
-        menu.addItem(item)
+        add("Remove from HUD") { [weak self, weak hud] in
+            guard let self, let hud else { return }
+            self.giveBack(hud.number)
+        }
         return menu
     }
 
     /// HUD `n` to `edge`, on that edge's display, capped to 90% of it (R4.1).
     func moveHud(_ n: Int, to edge: Edge) {
-        guard let hud = huds.first(where: { $0.number == n }) else { return }
+        guard let hud = huds.first(where: { $0.number == n }), hud.window != nil else { return }
         close(giveFocusBack: false)
-        Task { @MainActor in note("HUD \(n): \(await hud.setEdge(edge))") }
+        Task { @MainActor in
+            note("HUD \(Hud.label(n)): \(await hud.setEdge(edge))")
+            saveNow()
+        }
     }
 
-    /// Every HUD back in view, as quitting must (R7.3).
-    func restoreAll() { huds.forEach { $0.restore() } }
+    /// Every HUD back in view, as quitting must (R7.3), once they're kept.
+    func restoreAll() {
+        saveNow()
+        huds.forEach { $0.restore() }
+    }
+
+    /// Gone, as HudKata quitting is (R7.3), for the round's restart: every HUD back in view and kept, and
+    /// nothing heard or shown any more.
+    func shutdown() {
+        restoreAll()
+        saveTimer?.invalidate()
+        saveTimer = nil
+        closeTimer?.invalidate()
+        if picker.isOpen { picker.close(by: "shut down") }
+        huds.forEach { $0.detach() }
+        huds = []
+        taps.stop()
+        if let presses { NSEvent.removeMonitor(presses) }
+        presses = nil
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observers = []
+        window.remove()
+    }
 
     /// Quitting (R7.3, R10.4): what main gives it (every HUD back in view, then exit); the round
     /// counts it instead.

@@ -26,8 +26,8 @@ final class StatusMenu: NSObject {
         mark.isTemplate = true
         item.button?.image = mark
         let menu = NSMenu()
-        for line in ["Cmd, Cmd (or Ctrl, Ctrl, or Option, Option), or a click on", "the HUD window: HUD mode. Then H makes the focused window",
-                     "a HUD (or gives it back), 1–9 slide one in or out, Esc closes."] {
+        for line in ["Cmd, Cmd (or Ctrl, Ctrl, or Option, Option), or a click on", "the HUD window: HUD mode. Then an arrow makes the focused",
+                     "window a HUD on that edge, ⌫ gives it back, 1–9, 0 and A–Z", "slide one in or out, Esc slides the focused one out."] {
             let entry = NSMenuItem(title: line, action: nil, keyEquivalent: "")
             entry.isEnabled = false
             menu.addItem(entry)
