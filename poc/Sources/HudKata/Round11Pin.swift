@@ -10,6 +10,11 @@ extension Round11 {
         func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
         var out: [String: Any] = [:]
         guard let w = hud.window else { return ["error": "no window"] }
+        // A Finder window that isn't a HUD's: one that is, parked, goes back to its corner when moved.
+        let bound = manager.huds.compactMap(\.window)
+        guard let cover = AX.windows(pid: finder.app.processIdentifier).first(where: { o in
+            AX.frame(o) != nil && AX.minimized(o) != true && !bound.contains { CFEqual($0, o) }
+        }) else { return ["error": "no Finder window that isn't a HUD's"] }
         func front(_ pid: pid_t, _ window: AXUIElement) async {
             NSRunningApplication(processIdentifier: pid)?.activate()
             AX.raise(window)
@@ -34,7 +39,7 @@ extension Round11 {
         func stack() -> [String: Any] {
             let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
             let numbers = list.map { ($0[kCGWindowNumber as String] as? Int) ?? 0 }
-            let ff = AX.frame(finder.window)
+            let ff = AX.frame(cover), hf = AX.frame(w)
             let finderAt = list.firstIndex { i in
                 guard (i[kCGWindowOwnerPID as String] as? Int32) == finder.app.processIdentifier, let ff,
                       let b = i[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
@@ -46,7 +51,8 @@ extension Round11 {
             let panels = strips + [tab]
             // The frame straight above the window, the tab in front of the strips, Finder in front of all.
             let justAbove = window > 0 && Set(panels) == Set((window - panels.count)..<window) && tab == window - panels.count
-            return ["finder": finderAt, "tab": tab, "strips": strips, "window": window,
+            return ["finder": finderAt, "tab": tab, "strips": strips, "window": window, "finderFrame": rect(ff), "hudFrame": rect(hf),
+                    "finderOverHud": ff.flatMap { a in hf.map { a.intersects($0) } } ?? false,
                     "frameJustAboveWindow": justAbove, "finderInFront": finderAt >= 0 && panels.allSatisfy { $0 > finderAt }]
         }
 
@@ -61,12 +67,14 @@ extension Round11 {
 
         // Finder's window over the HUD's left half, and the focus on it: the HUD stays, its frame just
         // above its window, under Finder's.
-        let finderFrame = AX.frame(finder.window)
+        let finderFrame = AX.frame(cover)
         if let f = AX.frame(w) {
-            AX.setPosition(finder.window, CGPoint(x: f.minX - 40, y: f.minY + 20))
-            AX.setSize(finder.window, CGSize(width: f.width / 2 + 40, height: f.height))
+            // Its right side at the HUD's middle, whatever width Finder allows it, clear of the tab.
+            AX.setSize(cover, CGSize(width: f.width / 2 + 40, height: f.height))
+            let width = AX.size(cover)?.width ?? f.width / 2 + 40
+            AX.setPosition(cover, CGPoint(x: f.midX - width, y: f.minY + 20))
         }
-        await front(finder.app.processIdentifier, finder.window)
+        await front(finder.app.processIdentifier, cover)
         await pause(1.5)
         out["2 Finder in front"] = state(["stack": stack()])
         Capture.saveScreens(results.appendingPathComponent("pin-covered"))
@@ -88,7 +96,7 @@ extension Round11 {
         // Pinned by the menu again, Finder in front: it stays; unchecked then, the focus is elsewhere: out.
         (pinItem()?.target as? MenuAction)?.go()
         await pause(0.3)
-        await front(finder.app.processIdentifier, finder.window)
+        await front(finder.app.processIdentifier, cover)
         await pause(1.0)
         out["6 menu checked, Finder in front"] = state()
         (pinItem()?.target as? MenuAction)?.go()
@@ -96,8 +104,8 @@ extension Round11 {
         out["7 menu unchecked, Finder in front"] = state()
 
         if let finderFrame {
-            AX.setPosition(finder.window, finderFrame.origin)
-            AX.setSize(finder.window, finderFrame.size)
+            AX.setPosition(cover, finderFrame.origin)
+            AX.setSize(cover, finderFrame.size)
             await pause(0.3)
         }
         // As the round goes on: HUD 1 in, unpinned, with the focus.
@@ -116,7 +124,8 @@ extension Round11 {
             wrong.append("1: look, check or size")
         }
         let s = two?["stack"] as? [String: Any]
-        if two?["lowered"] as? Bool != true || s?["frameJustAboveWindow"] as? Bool != true || s?["finderInFront"] as? Bool != true {
+        if two?["lowered"] as? Bool != true || s?["frameJustAboveWindow"] as? Bool != true || s?["finderInFront"] as? Bool != true
+            || s?["finderOverHud"] as? Bool != true {
             wrong.append("2: the frame's place")
         }
         out["wrong"] = wrong
