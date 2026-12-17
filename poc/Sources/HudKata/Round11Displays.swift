@@ -22,7 +22,7 @@ extension Round11 {
             AX.setSize(w, CGSize(width: 700, height: 3000))
             await pause(0.5)
             let hud = Hud(display: .main)
-            hud.collapseOnFocusLoss = false
+            hud.pinned = true
             hud.bind(window: w, pid: finder.app.processIdentifier)
             await pause(0.8)
             let docked = AX.frame(w)

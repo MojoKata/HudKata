@@ -214,7 +214,9 @@ A2.10. **The HUD window and HUD mode** (R10).
 
 A2.11. **The frame** (R4.9). Four small panels, about the overlay's level: one over each of the
 window's three free edges, straddling it where macOS's resize zones are, so the window's own edges
-can't be dragged; and the tab, whose right click pops up the HUD's menu, as its sector's, and whose
+can't be dragged; and the tab, whose right click pops up the HUD's menu, as its sector's, whose
+click (let go within 3 points of the press; a drag past them resizes, and nearer, the window isn't
+touched) pins the HUD or takes the pin away, and whose
 drag sets the window's size through Accessibility (the size it had when the tab was grabbed and the
 whole drag since, as an app rounds its window's size, and a drag added a point at a time lost the
 fractions; away from the tab's corner; twice the drag along the edge, the window staying centered on
@@ -243,4 +245,10 @@ while the HUD is in view, a look four times a second at the app Accessibility's 
 says has the keyboard, since another app's non-activating panel, such as iTerm2's hotkey window,
 takes it with no notification from the HUD's app; HudKata's own panels don't count), so another
 app's window never shows under a frame that isn't its own, nor has its clicks taken by the strips;
-they come back with the focus.
+they come back with the focus. A pinned HUD's frame doesn't go: at the press on another window, or
+the focus leaving, its panels go to the windows' level, ordered just above the HUD's window
+(`order(.above, relativeTo:)` with its window number: the strips, then the tab above the front one),
+so the window coming forward covers them as it covers the HUD. That order lasts only until the HUD's
+window is brought forward, which gives it the focus, and the frame goes above every window again.
+A press on one of them brings it in front of its level's windows, so each is ordered back as it is
+let go.

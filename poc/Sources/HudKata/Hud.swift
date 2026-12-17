@@ -78,14 +78,25 @@ final class Hud {
     var color = NSColor.systemBlue
     /// The window's frame before it was bound, given back when it is unbound.
     private(set) var originalFrame: CGRect?
-    /// Slide out when the window loses the focus (to try: the owner's design, Dec 13).
-    var collapseOnFocusLoss = true
+    /// Pinned: R4.7's "Slide out when the focus leaves" off for this HUD, until the pin is taken away
+    /// (R4.9, R10.3; #37). Its tab's colors flip; without the focus, its frame stays, just above its
+    /// window. Unpinned, the focus is judged at once, as R4.7 has it.
+    var pinned = false {
+        didSet {
+            guard pinned != oldValue else { return }
+            log("hud \(number): \(pinned ? "pinned" : "unpinned")")
+            events.append(["did": pinned ? "pinned" : "unpinned"])
+            if framed { decorate() }
+            if !pinned { focusMoved() }
+        }
+    }
     /// The frame around the window while it is in: three sides and the tab that alone resizes it.
     private lazy var decoration: Decoration = {
         let d = Decoration()
         d.grab = { [weak self] on in self?.draggedFrom = on ? self?.window.flatMap(AX.size) : nil }
         d.resize = { [weak self] by in self?.resize(by: by) }
         d.menu = { [weak self] e, v in self?.onTabMenu?(e, v) }
+        d.click = { [weak self] in self?.tabClicked() }
         return d
     }()
     private var lastSlideEnd: UInt64 = 0
@@ -284,10 +295,39 @@ final class Hud {
     }
 
     /// The frame, on every Space as HudKata's panels are, so only while the window is on this one (a
-    /// drag of its tab needn't look).
-    private func decorate(dragging: Bool = false) {
+    /// drag of its tab needn't look): above every window, or, `lowered`, just above the HUD's own, as a
+    /// pinned HUD's is without the focus (R4.9); by default, where it is.
+    private func decorate(dragging: Bool = false, lowered: Bool? = nil) {
         guard window != nil, shown, !busy, dragging || inView else { return decoration.hide() }
-        decoration.show(around: frame, edge: edge, number: number, color: color, mainHeight: Hud.mainHeight)
+        var above: CGWindowID?
+        if lowered ?? (decoration.visible && decoration.above != nil) {
+            guard let n = numberOnScreen() else { return decoration.hide() }
+            above = n
+        }
+        decoration.show(around: frame, edge: edge, number: number, color: color, mainHeight: Hud.mainHeight,
+                        pinned: pinned, above: above)
+    }
+
+    /// Whether the tab wears a pinned HUD's colors, for the round.
+    var tabLooksPinned: Bool { decoration.tabLooksPinned }
+    /// Whether the frame is just above the HUD's window rather than above every window, for the round.
+    var frameLowered: Bool { decoration.visible && decoration.above != nil }
+    /// The window server's numbers for the frame's panels and the HUD's window, for the round.
+    var frameWindows: (tab: Int, strips: [Int], window: Int) {
+        let d = decoration.windowNumbers
+        return (d.tab, d.strips, Int(numberOnScreen() ?? 0))
+    }
+
+    /// A click on the frame's tab (R4.9, #37): unpinned, the HUD is pinned; pinned, the pin goes and the
+    /// HUD slides out.
+    private func tabClicked() {
+        guard shown, !busy else { return }
+        guard pinned else {
+            pinned = true
+            return
+        }
+        pinned = false
+        Task { @MainActor in await collapse() }
     }
 
     /// Flush with the edge, centered along it, at the window's own size, unless it doesn't fit the
@@ -414,26 +454,31 @@ final class Hud {
     private func focusMoved() {
         guard shown, !busy, window != nil else { return }
         let early = ms(since: lastSlideEnd) <= 600
-        if !inView || (!early && !hudKataHasKeyboard() && !hasFocus()) { decoration.hide() }
+        if !inView {
+            decoration.hide()
+        } else if !early && !hudKataHasKeyboard() && !hasFocus() {
+            if pinned { decorate(lowered: true) } else { decoration.hide() }
+        }
         Task { @MainActor in
             repeat { try? await Task.sleep(nanoseconds: 250_000_000) } while hudKataHasKeyboard()
             guard shown, !busy, window != nil else { return }
             guard inView else { return await putAway() }
-            if hasFocus() { return decorate() }
+            if hasFocus() { return decorate(lowered: false) }
+            if pinned { return decorate(lowered: true) }
             decoration.hide()
-            guard collapseOnFocusLoss, !early else { return }
+            guard !early else { return }
             log("hud \(number): the focus left it; sliding out")
             await collapse()
         }
     }
 
     /// A mouse button pressed at `p` (Accessibility's coordinates) outside HudKata. On another window,
-    /// the frame goes at once: the news that the focus moved comes once that window is in front, with
-    /// the frame, above every window, still over it (R4.9). On the HUD's own window, its sheets and
-    /// menus, the menu bar or the Dock, it stays. The focus is judged after, as ever, which brings the
+    /// the frame goes at once, or, pinned, goes just above the HUD's window: the news that the focus
+    /// moved comes once that window is in front, with the frame, above every window, still over it
+    /// (R4.9). On the HUD's own window, its sheets and menus, the menu bar or the Dock, it stays. The focus is judged after, as ever, which brings the
     /// frame back if the press didn't take it.
     func pressed(at p: CGPoint) {
-        guard Self.hidesFrameOnPress, shown, !busy, decoration.visible, let w = window else { return }
+        guard Self.hidesFrameOnPress, shown, !busy, decoration.visible, decoration.above == nil, let w = window else { return }
         let ours = ProcessInfo.processInfo.processIdentifier
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for i in list {
@@ -450,7 +495,7 @@ final class Hud {
                           return Capture.distance(f, r) < 4
                       }) else { return }
             }
-            decoration.hide()
+            if pinned { decorate(lowered: true) } else { decoration.hide() }
             focusMoved()
             return
         }

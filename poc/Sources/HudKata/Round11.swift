@@ -355,6 +355,10 @@ enum Round11 {
         out["tabMenu"] = ["wired": hud.onTabMenu != nil,
                           "items": manager.edgeMenu(for: 1)?.items.map { "\($0.title)\($0.state == .on ? " *" : "")" } ?? []] as [String: Any]
 
+        // A click on the frame's tab pins the HUD; the focus away, its frame stays just above its window,
+        // under a window in front of it; a click unpins it and slides it out; and the menu's Pin (#37).
+        if let finder { out["pin"] = await Round11.pin(manager, hud: hud, finder: finder, text: text.app, results: results) }
+
         // Out, parked (TextEdit has another window); then moved, as macOS sometimes does: put back.
         await cmdCmd()
         PrefixTaps.key(kVK_ANSI_1)

@@ -27,7 +27,8 @@ on its inner edge in the corner nearest 9 o'clock. They spring out as HUD mode o
 as it closes. A click on a sector slides its HUD in or out, as its name does (R10.4), going to
 its Space if that's another (R6.3.1); a right click
 opens the HUD's menu: Left, Top, Right and Bottom, its edge checked, that moves it to another edge
-(R4.1), and Remove from HUD, that gives it back (R2.5). The round tab of a shown HUD's frame opens
+(R4.1); Pin, checked while the HUD is pinned, that pins it (R4.7, R4.9), or, unchecked, only takes
+the pin away, the HUD then going as R4.7 has it; and Remove from HUD, that gives it back (R2.5). The round tab of a shown HUD's frame opens
 the same menu (R4.9).
 
 R10.4. **The keys in HUD mode.**
