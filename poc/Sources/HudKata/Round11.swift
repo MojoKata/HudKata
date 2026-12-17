@@ -155,6 +155,14 @@ enum Round11 {
             }
             out["resize"] = ["before": rect(before), "afterTab": rect(afterTab), "afterEdgeDrag": rect(AX.frame(w)),
                              "tab": rect(tab)] as [String: Any]
+            // A slow drag, half a point at a time, as a hand's is (#31): the whole of it, both ways.
+            if let from = AX.frame(w) {
+                let t = hud.resizeTab
+                await Mouse.drag(from: CGPoint(x: t.midX, y: t.midY), by: CGVector(dx: 20, dy: 40), steps: 80)
+                await pause(1.0)
+                out["resizeSlow"] = ["before": rect(from), "dragged": [20, 40], "after": rect(AX.frame(w))] as [String: Any]
+                log("slow drag: \(out["resizeSlow"]!)")
+            }
         }
 
         // The focus moving to Finder slides it out.
@@ -346,6 +354,10 @@ enum Round11 {
         // The frame's tab has the HUD's menu, its teardrop's (popping it up here would hold the round).
         out["tabMenu"] = ["wired": hud.onTabMenu != nil,
                           "items": manager.edgeMenu(for: 1)?.items.map { "\($0.title)\($0.state == .on ? " *" : "")" } ?? []] as [String: Any]
+
+        // A click on the frame's tab pins the HUD; the focus away, its frame stays just above its window,
+        // under a window in front of it; a click unpins it and slides it out; and the menu's Pin (#37).
+        if let finder { out["pin"] = await Round11.pin(manager, hud: hud, finder: finder, text: text.app, results: results) }
 
         // Out, parked (TextEdit has another window); then moved, as macOS sometimes does: put back.
         await cmdCmd()
@@ -581,6 +593,11 @@ enum Round11 {
         out["events"] = manager.events
         out["hudEvents"] = hud.events
         manager.restoreAll()
+        if let finder {
+            manager.huds.map(\.number).forEach { manager.giveBack($0) }
+            await pause(0.5)
+            out["displays"] = await Round11.displays(finder: finder, results: results)
+        }
         return out
     }
 }

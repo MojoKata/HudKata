@@ -40,6 +40,8 @@ for another of its app's windows or another app, once the focus has settled (a q
 includes another app's panel taking the keyboard without that app becoming the active one, as
 iTerm2's hotkey window does. The HUD window pressed, or HUD mode, taking the keyboard doesn't count:
 the HUD stays in view until HUD mode closes, and the focus is judged then. **Slide out when the focus leaves** turns it off for a HUD.
+Pinning a HUD (R4.9, R10.3) turns it off until the pin is taken away, through every slide in and out
+by other means; taking the pin away judges the focus at once.
 
 R4.8. **A picture looks like the window.** When a picture slides (R5.1), it has the window's size,
 corners and shadow, so the user can't tell it from the window.
@@ -51,10 +53,14 @@ circle, 38 points across (a bold border in the HUD's color, the muted fill, the 
 in the bright color), 45 degrees out from the frame's corner, over its curve so there's no gap, and
 under the window, which cuts its corner out of it (`docs/mockups/hud-mode`, 6). The cursor over it is
 a hand, which grabs as it drags. A right click on the tab opens the same menu as the HUD's
-sector (R10.3). The tab is the only way
+sector (R10.3). A click on the tab (let go within 3 points of where it was pressed) pins the HUD
+(R4.7); a click on a pinned HUD's tab takes the pin away and slides the HUD out. A pinned HUD's tab
+has its colors flipped: the bright fill, the number in the muted color. The tab is the only way
 to resize the window: dragging it moves the window's free sides, the window staying docked; the
 window's own edges don't resize it (A2.11). The frame shows only while the HUD's window has the
 focus (which another app's panel can take without that app becoming the active one, as iTerm2's
 hotkey window does): it goes as the mouse is pressed on another window, or else the moment the focus
-leaves, before any slide out (R4.7), and comes back with the focus. The frame goes as the HUD slides out
+leaves, before any slide out (R4.7), and comes back with the focus. A pinned HUD's frame stays without
+the focus, just above its own window among the others, so a window in front of the HUD covers its
+frame too, and the tab is there to click. The frame goes as the HUD slides out
 (`docs/mockups/hud-mode`, 4).

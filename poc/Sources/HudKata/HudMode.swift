@@ -577,10 +577,13 @@ final class MenuAction: NSObject {
 /// A panel that takes the clicks over a strip of a HUD's window's edge: macOS's resize zones are there,
 /// so the window can't be resized by its own edges.
 final class StripView: NSView {
+    /// The drag so far, from where the mouse went down.
     var onDrag: ((CGSize) -> Void)?
+    /// The mouse down (true), then up.
+    var onGrab: ((Bool) -> Void)?
     var onMenu: ((NSEvent, NSView) -> Void)?
     override func rightMouseDown(with event: NSEvent) { onMenu?(event, self) }
-    private var last: NSPoint?
+    private var grabbedAt: NSPoint?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// The tab's: a circle filling the view, less where the window lies over it (`cut`, the view's
     /// coordinates); nil for a strip, which takes all of itself.
@@ -599,7 +602,7 @@ final class StripView: NSView {
     /// cursor rects work only in the active app's key window, so a tracking area that works always sets
     /// it as the mouse enters and moves.
     private var tracking: NSTrackingArea?
-    private var wanted: NSCursor { onDrag == nil ? .arrow : (last == nil ? .openHand : .closedHand) }
+    private var wanted: NSCursor { onDrag == nil ? .arrow : (grabbedAt == nil ? .openHand : .closedHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -618,20 +621,36 @@ final class StripView: NSView {
         StripView.heard.moved += 1
         wanted.set()
     }
-    override func mouseExited(with event: NSEvent) { if last == nil { NSCursor.arrow.set() } }
+    override func mouseExited(with event: NSEvent) { if grabbedAt == nil { NSCursor.arrow.set() } }
+    /// A press let go within `clickSlop` points of where it went down, never having gone further: the
+    /// tab's click, which pins its HUD or takes the pin away (#37). Further, it's a drag, which resizes
+    /// from where the mouse went down; nearer, the window isn't touched.
+    var onClick: (() -> Void)?
+    /// Let go, a strip's or the tab's: a press on a panel brought it in front of the others at its level.
+    var onRelease: (() -> Void)?
+    static let clickSlop: CGFloat = 3
+    private var dragging = false
     override func mouseDown(with event: NSEvent) {
-        last = NSEvent.mouseLocation
+        grabbedAt = NSEvent.mouseLocation
+        dragging = false
+        onGrab?(true)
         wanted.set()
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let onDrag, let l = last else { return }
+        guard let onDrag, let g = grabbedAt else { return }
         let p = NSEvent.mouseLocation
-        onDrag(CGSize(width: p.x - l.x, height: l.y - p.y))  // y down, as Accessibility's
-        last = p
+        if !dragging, hypot(p.x - g.x, p.y - g.y) < Self.clickSlop { return }
+        dragging = true
+        onDrag(CGSize(width: p.x - g.x, height: g.y - p.y))  // y down, as Accessibility's
     }
     override func mouseUp(with event: NSEvent) {
-        last = nil
+        let clicked = grabbedAt != nil && !dragging
+        grabbedAt = nil
+        dragging = false
+        onGrab?(false)
         wanted.set()
+        onRelease?()
+        if clicked { onClick?() }
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: wanted) }
 }
@@ -663,15 +682,28 @@ final class Decoration {
     private var lines: [CAShapeLayer] = []
     private let tabNumber = CATextLayer()
     var resize: ((CGSize) -> Void)?
+    /// The tab grabbed (true), then let go.
+    var grab: ((Bool) -> Void)?
     /// A right click on the tab: its HUD's menu, as its teardrop's (R4.9, R10.3).
     var menu: ((NSEvent, NSView) -> Void)?
+    /// A click on the tab: its HUD pinned, or the pin taken away (R4.9, #37).
+    var click: (() -> Void)?
     private(set) var tabScreenRect = CGRect.zero
+    /// The window the frame is just above, at the windows' level, for a pinned HUD without the focus
+    /// (R4.9); nil, above every window, as it is with the focus.
+    private(set) var above: CGWindowID?
+    /// The levels it has above every window: the strips a level below the tab.
+    private static func topLevel(tab: Bool) -> NSWindow.Level {
+        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - (tab ? 1 : 2))
+    }
 
     init() {
         BackgroundCursor.allow()
         for i in 0..<4 {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+            // The strips a level below the tab: a press on a panel brings it in front of those at its
+            // level, and a strip, once pressed, lay over the tab and took its presses (#31).
+            p.level = Self.topLevel(tab: i == 3)
             p.isOpaque = false
             // Not quite clear: macOS passes a click on a window's fully clear pixels through to the
             // window under it, and a clear strip let the HUD's window be resized by its own edge.
@@ -685,8 +717,13 @@ final class Decoration {
                 // where the window cuts it, passes them on.
                 p.backgroundColor = .clear
                 v.onDrag = { [weak self] by in self?.resize?(by) }
+                v.onGrab = { [weak self] on in self?.grab?(on) }
                 v.onMenu = { [weak self] e, view in self?.menu?(e, view) }
+                v.onClick = { [weak self] in self?.click?() }
             }
+            // Pressed, it came in front of its level's other windows: just above the HUD's window, it
+            // goes back there (not shown again if it went while pressed).
+            v.onRelease = { [weak self] in if self?.visible == true { self?.order() } }
             p.contentView = v
             let line = CAShapeLayer()
             line.fillColor = nil
@@ -715,8 +752,11 @@ final class Decoration {
     }
 
     /// Frames the window at `f` (Accessibility's coordinates), docked to `edge` (no line on that side),
-    /// in `color`, with the tab showing `number` at the corner tabCorner names.
-    func show(around f: CGRect, edge: Edge, number: Int, color: NSColor, mainHeight: CGFloat) {
+    /// in `color`, with the tab showing `number` at the corner tabCorner names: its colors flipped while
+    /// its HUD is `pinned`. Above every window, or, given `above`, just above that window, at the
+    /// windows' level, so a window in front of it covers the frame too (R4.9).
+    func show(around f: CGRect, edge: Edge, number: Int, color: NSColor, mainHeight: CGFloat, pinned: Bool = false,
+              above: CGWindowID? = nil) {
         let strip: CGFloat = 12, pad: CGFloat = 3, radius: CGFloat = 14
         func ns(_ r: CGRect) -> NSRect { NSRect(x: r.minX, y: mainHeight - r.maxY, width: r.width, height: r.height) }
         // The line: around the window, `pad` out, open on the docked side, where it meets the edge.
@@ -772,10 +812,11 @@ final class Decoration {
                 lines[i].path = path.copy(using: &t)
             }
         }
-        // The tab: the muted fill, a 4-point border in the bright color, the number in it; masked
-        // where the window lies over it (the window's rect, in the tab's coordinates, y up).
+        // The tab: the muted fill, a 4-point border in the bright color, the number in it, the fill and
+        // the number's colors flipped while pinned; masked where the window lies over it (the window's
+        // rect, in the tab's coordinates, y up).
         lines[3].path = CGPath(ellipseIn: CGRect(x: 2, y: 2, width: tabR * 2 - 4, height: tabR * 2 - 4), transform: nil)
-        lines[3].fillColor = Palette.muted(color).cgColor
+        lines[3].fillColor = (pinned ? color : Palette.muted(color)).cgColor
         lines[3].strokeColor = color.cgColor
         lines[3].lineWidth = 4
         let cut = CGRect(x: f.minX - tab.minX, y: tab.maxY - f.maxY, width: f.width, height: f.height)
@@ -789,16 +830,37 @@ final class Decoration {
         panels[3].contentView?.layer?.mask = mask
         (panels[3].contentView as? StripView)?.round = (cut, windowRadius)
         tabNumber.string = Hud.label(number)
-        tabNumber.foregroundColor = color.cgColor
+        tabNumber.foregroundColor = (pinned ? Palette.muted(color) : color).cgColor
         tabNumber.frame = CGRect(x: 0, y: tabR - 12, width: tabR * 2, height: 22)
         CATransaction.commit()
-        for p in panels {
-            p.invalidateCursorRects(for: p.contentView!)
-            p.orderFrontRegardless()
+        panels.forEach { $0.invalidateCursorRects(for: $0.contentView!) }
+        self.above = above
+        order()
+    }
+
+    /// The panels in their place: above every window, or just above `above`'s window, the tab in front of
+    /// the strips, as it is above them (A2.11). A panel ordered above a window goes straight above it,
+    /// under any ordered there before, so the strips go first, then the tab above the front one.
+    private func order() {
+        guard let above else {
+            for (i, p) in panels.enumerated() {
+                p.level = Self.topLevel(tab: i == 3)
+                p.orderFrontRegardless()
+            }
+            return
         }
+        for p in panels { p.level = .normal }
+        for p in panels[0..<3] { p.order(.above, relativeTo: Int(above)) }
+        panels[3].order(.above, relativeTo: panels[0].windowNumber)
     }
 
     func hide() { panels.forEach { $0.orderOut(nil) } }
+
+    /// Whether the tab wears a pinned HUD's colors (its fill the bright color), for the round.
+    var tabLooksPinned: Bool { lines[3].fillColor == lines[3].strokeColor }
+
+    /// The window server's numbers for the tab's panel and the strips', for the round.
+    var windowNumbers: (tab: Int, strips: [Int]) { (panels[3].windowNumber, panels[0..<3].map(\.windowNumber)) }
 
     var visible: Bool { panels.first?.isVisible ?? false }
 }
@@ -1080,7 +1142,8 @@ final class HudManager {
     }
 
     /// HUD `n`'s menu, on a right click on its sector or its frame's tab: Left, Top, Right, Bottom, its
-    /// edge checked, a choice moving it there; and Remove from HUD, giving it back.
+    /// edge checked, a choice moving it there; Pin, checked while it's pinned, a choice pinning it or
+    /// only taking the pin away (#37); and Remove from HUD, giving it back.
     private var menuActions: [MenuAction] = []
     private func popEdgeMenu(_ n: Int, event: NSEvent, in view: NSView, from: String) {
         guard let menu = edgeMenu(for: n) else { return }
@@ -1100,6 +1163,14 @@ final class HudManager {
             item.state = hud.edge == e ? .on : .off
             menu.addItem(item)
         }
+        // Pinning it (R4.9, R10.3; the owner, Dec 17): unchecked, the pin only goes, and R4.7 judges the focus.
+        menu.addItem(.separator())
+        let pin = MenuAction { [weak hud] in hud?.pinned.toggle() }
+        menuActions.append(pin)
+        let pinItem = NSMenuItem(title: "Pin", action: #selector(MenuAction.go), keyEquivalent: "")
+        pinItem.target = pin
+        pinItem.state = hud.pinned ? .on : .off
+        menu.addItem(pinItem)
         // Giving it back (R2.5; the owner, Dec 14, 11:37 PM).
         menu.addItem(.separator())
         let remove = MenuAction { [weak self] in self?.giveBack(n) }

@@ -78,13 +78,25 @@ final class Hud {
     var color = NSColor.systemBlue
     /// The window's frame before it was bound, given back when it is unbound.
     private(set) var originalFrame: CGRect?
-    /// Slide out when the window loses the focus (to try: the owner's design, Dec 13).
-    var collapseOnFocusLoss = true
+    /// Pinned: R4.7's "Slide out when the focus leaves" off for this HUD, until the pin is taken away
+    /// (R4.9, R10.3; #37). Its tab's colors flip; without the focus, its frame stays, just above its
+    /// window. Unpinned, the focus is judged at once, as R4.7 has it.
+    var pinned = false {
+        didSet {
+            guard pinned != oldValue else { return }
+            log("hud \(number): \(pinned ? "pinned" : "unpinned")")
+            events.append(["did": pinned ? "pinned" : "unpinned"])
+            if framed { decorate() }
+            if !pinned { focusMoved() }
+        }
+    }
     /// The frame around the window while it is in: three sides and the tab that alone resizes it.
     private lazy var decoration: Decoration = {
         let d = Decoration()
+        d.grab = { [weak self] on in self?.draggedFrom = on ? self?.window.flatMap(AX.size) : nil }
         d.resize = { [weak self] by in self?.resize(by: by) }
         d.menu = { [weak self] e, v in self?.onTabMenu?(e, v) }
+        d.click = { [weak self] in self?.tabClicked() }
         return d
     }()
     private var lastSlideEnd: UInt64 = 0
@@ -256,10 +268,15 @@ final class Hud {
         AX.setPosition(w, f.origin)
     }
 
-    /// The tab's drag: the window grows or shrinks by `by` (the right edge and the bottom follow the
-    /// mouse; docked and centered, so its width changes by twice the drag), then goes back to its edge.
+    /// The window's size when its tab was grabbed, until it is let go.
+    private var draggedFrom: CGSize?
+
+    /// The tab's drag: the window is the size it had when the tab was grabbed, and `by`, the whole drag
+    /// since (the right edge and the bottom follow the mouse; docked and centered, so its width changes
+    /// by twice the drag), then goes back to its edge. Not added a mouse move at a time: an app rounds
+    /// its window's size, so moves of a point or less were lost, all of a slow drag's height (#31).
     private func resize(by: CGSize) {
-        guard let w = window, shown, !busy, let current = AX.frame(w) else { return }
+        guard let w = window, shown, !busy, let current = draggedFrom else { return }
         // The tab's corner (Decoration.tabCorner) grows the window away from it; along the edge the
         // window stays centered, so it grows both ways there.
         let size: CGSize
@@ -278,10 +295,39 @@ final class Hud {
     }
 
     /// The frame, on every Space as HudKata's panels are, so only while the window is on this one (a
-    /// drag of its tab needn't look).
-    private func decorate(dragging: Bool = false) {
+    /// drag of its tab needn't look): above every window, or, `lowered`, just above the HUD's own, as a
+    /// pinned HUD's is without the focus (R4.9); by default, where it is.
+    private func decorate(dragging: Bool = false, lowered: Bool? = nil) {
         guard window != nil, shown, !busy, dragging || inView else { return decoration.hide() }
-        decoration.show(around: frame, edge: edge, number: number, color: color, mainHeight: Hud.mainHeight)
+        var above: CGWindowID?
+        if lowered ?? (decoration.visible && decoration.above != nil) {
+            guard let n = numberOnScreen() else { return decoration.hide() }
+            above = n
+        }
+        decoration.show(around: frame, edge: edge, number: number, color: color, mainHeight: Hud.mainHeight,
+                        pinned: pinned, above: above)
+    }
+
+    /// Whether the tab wears a pinned HUD's colors, for the round.
+    var tabLooksPinned: Bool { decoration.tabLooksPinned }
+    /// Whether the frame is just above the HUD's window rather than above every window, for the round.
+    var frameLowered: Bool { decoration.visible && decoration.above != nil }
+    /// The window server's numbers for the frame's panels and the HUD's window, for the round.
+    var frameWindows: (tab: Int, strips: [Int], window: Int) {
+        let d = decoration.windowNumbers
+        return (d.tab, d.strips, Int(numberOnScreen() ?? 0))
+    }
+
+    /// A click on the frame's tab (R4.9, #37): unpinned, the HUD is pinned; pinned, the pin goes and the
+    /// HUD slides out.
+    private func tabClicked() {
+        guard shown, !busy else { return }
+        guard pinned else {
+            pinned = true
+            return
+        }
+        pinned = false
+        Task { @MainActor in await collapse() }
     }
 
     /// Flush with the edge, centered along it, at the window's own size, unless it doesn't fit the
@@ -408,26 +454,31 @@ final class Hud {
     private func focusMoved() {
         guard shown, !busy, window != nil else { return }
         let early = ms(since: lastSlideEnd) <= 600
-        if !inView || (!early && !hudKataHasKeyboard() && !hasFocus()) { decoration.hide() }
+        if !inView {
+            decoration.hide()
+        } else if !early && !hudKataHasKeyboard() && !hasFocus() {
+            if pinned { decorate(lowered: true) } else { decoration.hide() }
+        }
         Task { @MainActor in
             repeat { try? await Task.sleep(nanoseconds: 250_000_000) } while hudKataHasKeyboard()
             guard shown, !busy, window != nil else { return }
             guard inView else { return await putAway() }
-            if hasFocus() { return decorate() }
+            if hasFocus() { return decorate(lowered: false) }
+            if pinned { return decorate(lowered: true) }
             decoration.hide()
-            guard collapseOnFocusLoss, !early else { return }
+            guard !early else { return }
             log("hud \(number): the focus left it; sliding out")
             await collapse()
         }
     }
 
     /// A mouse button pressed at `p` (Accessibility's coordinates) outside HudKata. On another window,
-    /// the frame goes at once: the news that the focus moved comes once that window is in front, with
-    /// the frame, above every window, still over it (R4.9). On the HUD's own window, its sheets and
-    /// menus, the menu bar or the Dock, it stays. The focus is judged after, as ever, which brings the
+    /// the frame goes at once, or, pinned, goes just above the HUD's window: the news that the focus
+    /// moved comes once that window is in front, with the frame, above every window, still over it
+    /// (R4.9). On the HUD's own window, its sheets and menus, the menu bar or the Dock, it stays. The focus is judged after, as ever, which brings the
     /// frame back if the press didn't take it.
     func pressed(at p: CGPoint) {
-        guard Self.hidesFrameOnPress, shown, !busy, decoration.visible, let w = window else { return }
+        guard Self.hidesFrameOnPress, shown, !busy, decoration.visible, decoration.above == nil, let w = window else { return }
         let ours = ProcessInfo.processInfo.processIdentifier
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for i in list {
@@ -444,7 +495,7 @@ final class Hud {
                           return Capture.distance(f, r) < 4
                       }) else { return }
             }
-            decoration.hide()
+            if pinned { decorate(lowered: true) } else { decoration.hide() }
             focusMoved()
             return
         }
@@ -527,6 +578,7 @@ final class Hud {
             return focusMoved()
         }
         lastChange = now()
+        if draggedFrom != nil { return }  // the tab's own drag, which docks it as it goes
         if !busy, !shown, away == "parked", window != nil { return reparkSoon() }
         guard !busy, shown, !redockPending, window != nil else { return }
         redockPending = true
@@ -604,11 +656,10 @@ final class Hud {
             // 87 points short; the tab covers what stays on screen. (Minimized, it played the Dock's genie
             // on a real Mac, held until its app was shown again.)
             away = "parked"
-            let corner = Hud.parkingCorner()
             sizeAtPark = AX.size(w)
-            AX.setPosition(w, corner)
+            AX.setPosition(w, Hud.parkingCorner())
             goneMs = waitMoved(from: frame.origin)
-            parkedAt = AX.frame(w)
+            parkedAt = settleInCorner(w)
             if others == 0 { hideWhenFree = holder }
         } else {
             away = "appHidden"
@@ -654,7 +705,7 @@ final class Hud {
             away = "parked"
             sizeAtPark = AX.size(w)
             AX.setPosition(w, Hud.parkingCorner())
-            parkedAt = AX.frame(w)
+            parkedAt = settleInCorner(w)
         }
         shown = false
         let event: [String: Any] = ["did": "put away on another Space (\(away))", "frame": rect(frame), "parked": rect(parkedAt)]
@@ -735,6 +786,22 @@ final class Hud {
         guard let s = screens.max(by: { ($0.frame.maxX, -$0.frame.minY) < ($1.frame.maxX, -$1.frame.minY) }) else { return .zero }
         return CGPoint(x: s.frame.maxX, y: mainHeight - s.frame.minY)
     }
+
+    /// Where a window sent to the parking corner is, sent again while more of its height shows than the
+    /// HUD window covers. A window taller than that display's room, coming from another display, is made
+    /// to fit it and left at its top, 40 points showing down its whole side (#34); sent again, it goes.
+    private func settleInCorner(_ w: AXUIElement) -> CGRect? {
+        let corner = Hud.parkingCorner(), bottom = Hud.dockTop(atCorner: corner)
+        parkTries = 1
+        while parkTries < 4, let f = AX.frame(w), bottom - f.minY > HudWindow.size.height {
+            pump(0.03)
+            AX.setPosition(w, corner)
+            parkTries += 1
+        }
+        return AX.frame(w)
+    }
+    /// How many times the last park took, for the round.
+    private(set) var parkTries = 0
 
     /// Waits up to 1 s for the window server to have the HUD's window away from `from`, or at `to`.
     private func waitMoved(from: CGPoint? = nil, to: CGPoint? = nil) -> Double {
