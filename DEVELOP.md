@@ -37,7 +37,10 @@ found by trying it, not by reading. So the order is:
 
 **The proof of concept is frozen.** It is the reference the Mac app is held to, so `poc/` gets only
 fixes for what gets in the way of using it. Anything new goes into the requirements and is built
-once, in Rust. Its `dev` build stays the one to use until step 3 ends.
+once, in Rust. Its `dev` build stays the one to use until step 3 ends. One exception: the HUDs kept
+across a restart, with their ids and the id picker, and Esc on a shown HUD (R2.2, R2.3, R2.8, R10.4,
+R10.6) went into it as well, as rebuilding every HUD by hand after each update got in the way of
+using it.
 
 Later: a setting for a HUD's size against its edge (R4.4), once docking at the window's own size
 works on every platform.

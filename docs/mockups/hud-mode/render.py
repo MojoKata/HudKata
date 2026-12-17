@@ -110,9 +110,12 @@ APPS = ["T", "S", "N", "M", "C", "X", "F", "P", "K", "V", "R", "Z"]  # letters s
 QUARTER, BAND, LEAST_ARC = 108, 64, 52  # as HudWindow: the quarter-disc, a ring's depth, a sector's least arc
 
 
+IDS = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"  # R2.2: handed out in this order, colors following it
+
+
 def label(n):
-    """A HUD's name: 1 to 9, then a to z."""
-    return str(n) if n <= 9 else chr(96 + n - 9)
+    """A HUD's id, by its place in IDS: 1 to 9, then 0, then A to Z."""
+    return IDS[n - 1]
 
 
 def rings(n):
@@ -277,6 +280,84 @@ def tab_closeup():
     return img.crop(box)
 
 
+# The id picker (R10.6; the owner, Dec 17): a disc on the HUD's window, the digits in its navy core,
+# the letters on two rings of 13.
+CORE, DEPTH, GAP = 84, 46, 4  # the core's radius, a ring's depth, the navy between pieces
+PILL, PITCH = 30, 40  # a digit's width, and from one digit's middle to the next's
+
+
+def id_color(i):
+    return PALETTE[IDS.index(i) % len(PALETTE)]
+
+
+def id_picker(img, cx, cy, used, current):
+    """The picker at (cx, cy): `used` the other HUDs' ids, dimmed; `current` the HUD's, lightened as at
+    the top of its pulse."""
+    def fill(i):
+        c = id_color(i)
+        if i == current:
+            return tuple(int(v + (255 - v) * 0.45) for v in c) + (255,)
+        return muted(c) if i in used else c + (255,)
+
+    def ink(i):
+        return (150, 156, 180) if i in used else NAVY
+
+    outer = CORE + 2 * DEPTH + GAP
+    sh = Image.new("RGBA", img.size)
+    ImageDraw.Draw(sh).ellipse([(cx - outer - 6) * S, (cy - outer - 2) * S, (cx + outer + 6) * S, (cy + outer + 10) * S],
+                               fill=(0, 0, 0, 150))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(12 * S)))
+    layer = Image.new("RGBA", img.size)
+    d = ImageDraw.Draw(layer)
+    d.ellipse([(cx - outer) * S, (cy - outer) * S, (cx + outer) * S, (cy + outer) * S], fill=NAVY + (250,))
+    letters = iter(IDS[10:])
+    for k in range(2):
+        r0, r1 = CORE + k * DEPTH + GAP, CORE + (k + 1) * DEPTH
+        span = 2 * math.pi / 13
+        for j in range(13):
+            ch = next(letters)
+            a0 = math.pi / 2 - j * span - span / 2  # A's middle at 12 o'clock, then clockwise
+            a1 = a0 + span
+            ga = GAP / 2 / ((r0 + r1) / 2)
+            b0, b1 = a0 + ga, a1 - ga
+            pts = [((cx + r1 * math.cos(b0 + (b1 - b0) * i / 40)) * S, (cy - r1 * math.sin(b0 + (b1 - b0) * i / 40)) * S) for i in range(41)]
+            pts += [((cx + r0 * math.cos(b1 - (b1 - b0) * i / 40)) * S, (cy - r0 * math.sin(b1 - (b1 - b0) * i / 40)) * S) for i in range(41)]
+            d.polygon(pts, fill=fill(ch))
+            am, rm = (a0 + a1) / 2, (r0 + r1) / 2
+            d.text(((cx + rm * math.cos(am)) * S, (cy - rm * math.sin(am)) * S), ch, font=font(20, "Black"), fill=ink(ch), anchor="mm")
+    h = 30
+    for r, row in enumerate(["01", "234", "567", "89"]):
+        y = cy + (r - 1.5) * (h + 4)
+        for c, digit in enumerate(row):
+            x = cx + (c - (len(row) - 1) / 2) * PITCH
+            d.rounded_rectangle([(x - PILL / 2) * S, (y - h / 2) * S, (x + PILL / 2) * S, (y + h / 2) * S], radius=h / 2 * S,
+                                fill=fill(digit))
+            d.text((x * S, (y - 1) * S), digit, font=font(19, "Black"), fill=ink(digit), anchor="mm")
+    img.alpha_composite(layer)
+
+
+def picked_hud():
+    """HUD 3 just bound to the top, its id picker open on it: 1, 2, S and T in use."""
+    img = desktop()
+    hud_window(img, False)
+    x, y, w, h = 410, MENU, 620, 400
+    d = ImageDraw.Draw(img)
+    window(d, x, y, w, h, "Terminal — HUD 3", (24, 24, 28))
+    d.text(((x + 20) * S, (y + 50) * S), "$ make check", font=font(13, "Medium"), fill=(120, 230, 120))
+    color, pad, lw = id_color("3"), 3, 3
+    layer = Image.new("RGBA", img.size)
+    ImageDraw.Draw(layer).rounded_rectangle([(x - pad) * S, (y - 40) * S, (x + w + pad) * S, (y + h + pad) * S],
+                                            radius=14 * S, outline=color, width=lw * S)
+    img.alpha_composite(layer.crop((0, y * S, W * S, H * S)), (0, y * S))
+    round_tab(img, (x + w + pad - lw / 2, y + h + pad - lw / 2), (1, 1), color, "3", (x, y, x + w, y + h))
+    cx, cy = x + w / 2, y + h / 2
+    id_picker(img, cx, cy, {"1", "2", "S", "T"}, "3")
+    caption(img, "7. Cmd, Cmd, Up: HUD 3 bound, its id picker on it; 3 pulsing, 1, 2, S and T in use", low=True)
+    r = CORE + 2 * DEPTH + 20
+    closeup = img.crop([int(v * S) for v in (cx - r, cy - r, cx + r, cy + r)]).resize((r * 4, r * 4), Image.LANCZOS)
+    return img, closeup
+
+
 img = desktop()
 hud_window(img, False)
 caption(img, "1. Idle: the HUD window, HudKata's mark, in the right-most display's corner")
@@ -291,10 +372,13 @@ save(img, "2-active-4.png")
 img = desktop()
 c = hud_window(img, True)
 lcars(img, c, 12)
-caption(img, "3. Twelve HUDs: 1 to 9, then a, b, c; each ring full, the rest on the next one out")
+caption(img, "3. Twelve HUDs: 1 to 9, then 0, A, B; each ring full, the rest on the next one out")
 save(img, "3-active-12.png")
 
 save(framed_hud(), "4-framed.png")
 print("wrote", sorted(p.name for p in OUT.glob("*.png")))
 frame_tabs().resize(((560 * 2 + 28 * 3), (64 + (360 + 54) * 2 + 28)), Image.LANCZOS).convert("RGB").save(OUT / "6-frame-tab.png")
 tab_closeup().convert("RGB").save(OUT / "6-frame-tab-closeup.png")
+img, closeup = picked_hud()
+img.resize((W, H), Image.LANCZOS).convert("RGB").save(OUT / "7-id-picker.png")
+closeup.convert("RGB").save(OUT / "7-id-picker-closeup.png")

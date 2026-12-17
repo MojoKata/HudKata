@@ -24,3 +24,10 @@ hotkeys of its own. So:
 - **Other compositors** get what their own interfaces allow (Sway's and Hyprland's IPC can move
   floating windows), and pictures through the ScreenCast portal with the user's consent; where
   none of it is there, HudKata says so when a HUD is bound.
+
+A4.3. **Knowing a window again** (R2.3). While it lives: on X11 its XID, with `_NET_WM_PID` and the
+process's start time; under KWin the script's `window.internalId`, a UUID, and under GNOME
+`Meta.Window.get_id()`, both kept by the compositor, which outlives HudKata. Once it has gone: the app
+id or `WM_CLASS`, then `WM_WINDOW_ROLE`, which ICCCM's session management defines for knowing a
+window again, then the title, then the last shown frame.
+

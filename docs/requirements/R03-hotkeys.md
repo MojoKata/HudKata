@@ -2,12 +2,12 @@
 
 R3.1. **One prefix,** as tmux has: every key of HudKata's follows it. The prefix is a double tap of
 a modifier (R3.6), or a click on the HUD window, its equal (R10.1); it opens HUD mode (R10), and the
-keys there (R10.4) do the rest: a HUD's number slides it in or out. HudKata takes no other global
+keys there (R10.4) do the rest: a HUD's id slides it in or out. HudKata takes no other global
 hotkey, so the app in front sees every key it is sent.
 
-R3.2. **The toggle.** A HUD's number in HUD mode does what the HUD's state calls for:
+R3.2. **The toggle.** A HUD's id in HUD mode does what the HUD's state calls for:
 
-| The HUD is | Its number |
+| The HUD is | Its id |
 |---|---|
 | Out of sight | Slides it in, and gives it the keyboard focus |
 | Shown, with the focus | Slides it out, and gives the focus back to the window that had it before |
@@ -20,10 +20,11 @@ still exists, and else with the window under it.
 
 R3.4. **HudKata's keys,** all after the prefix (R10.4):
 
-- a HUD's name, 1 to 9 or a to z: slides it in or out;
-- an arrow: makes the window that had the focus a HUD on that edge, or moves its HUD there (R2.2);
+- a HUD's id, 1 to 9, 0, or A to Z: slides it in or out;
+- an arrow: makes the window that had the focus a HUD on that edge, and opens the id picker on it
+  (R2.2, R10.6), or moves its HUD there;
 - **⌫**: gives that window's HUD back (R2.5);
-- **Esc**: closes HUD mode.
+- **Esc**: slides out the HUD that had the focus, if it is shown, and closes HUD mode (R10.4).
 
 R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
 second begun within half a second of the first: **Cmd, Cmd** by default. Settings (R7.2) picks the

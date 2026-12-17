@@ -7,7 +7,7 @@ the HUDs, each with its hotkey, to slide in or out; then **Make the front window
 
 R7.2. **Settings.** One window, with:
 
-- a list of the HUDs, and for each: its number, edge, display (R6.1), duration (R4.3), **Slide out
+- a list of the HUDs, and for each: its id, edge, display (R6.1), duration (R4.3), **Slide out
   when the focus leaves** (R4.7), **Start the app when it isn't running** (R2.4), its title pattern
   (R2.3), and the way it slides (R5.5);
 - HudKata's own: the prefix's modifier (Cmd, Ctrl, Option, or off) and side (left, right, either)

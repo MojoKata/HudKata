@@ -56,7 +56,7 @@ These hold everywhere, and a section that seems to break one is wrong.
 | Id | Section | What it covers |
 |---|---|---|
 | **R1** | [Platform and architecture](R01-platform-and-architecture.md) | Platforms, one app and no service, one HudKata at a time, local data, distribution |
-| **R2** | [HUDs](R02-huds.md) | What a HUD is, binding a window, knowing it again, a window that has gone, unbinding, staying docked |
+| **R2** | [HUDs](R02-huds.md) | What a HUD is and its id, binding a window, knowing it again, a window that has gone, unbinding, staying docked, after a restart |
 | **R3** | [Hotkeys](R03-hotkeys.md) | One prefix, as tmux has; the toggle, focus, HudKata's keys, the prefix (a double tap of Cmd, Ctrl or Option) |
 | **R4** | [The slide](R04-the-slide.md) | Edges, the path and its clip, duration and easing, docking, reversing, sliding out when the focus leaves, the frame |
 | **R5** | [Moving the window or a picture of it](R05-window-or-picture.md) | The three ways to slide, out of sight, the handover, a picture's freshness, under the HUD window |
@@ -64,4 +64,4 @@ These hold everywhere, and a section that seems to break one is wrong.
 | **R7** | [Menu, settings and quitting](R07-menu-settings-quitting.md) | The menu bar or tray item, the Settings window, quitting |
 | **R8** | [Permissions and privacy](R08-permissions-and-privacy.md) | What each platform asks the user for, and where pictures go |
 | **R9** | [Accessibility](R09-accessibility.md) | Reduced motion, the keyboard and screen readers |
-| **R10** | [The HUD window and HUD mode](R10-hud-window-and-mode.md) | The HUD window in the corner, Cmd, Cmd, the HUDs on LCARS rings, the keys, closing |
+| **R10** | [The HUD window and HUD mode](R10-hud-window-and-mode.md) | The HUD window in the corner, Cmd, Cmd, the HUDs on LCARS rings, the keys, closing, the id picker |
