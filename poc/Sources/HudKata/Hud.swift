@@ -69,11 +69,14 @@ final class Hud {
     private var away = "appHidden"
     /// What each press did, for the round's log.
     var events: [[String: Any]] = []
+    /// What knows its window again across a restart (R2.3): kept up to date while the window lives, and
+    /// as it last was once the window has gone.
+    var saved: SavedHud?
     /// Awaited after the picture is taken and before it shows (the round starts its recording here:
     /// a capture while its own recording runs never answers, round 5).
     var beforeSlide: (() async -> Void)?
 
-    /// HUD mode's number for it (1–9), and its color.
+    /// Its id's place in `ids`, from 1 (R2.2), and its color.
     var number = 1
     var color = NSColor.systemBlue
     /// The window's frame before it was bound, given back when it is unbound.
@@ -108,20 +111,30 @@ final class Hud {
 
     init(display: Display) { self.display = display }
 
-    /// How many HUDs there can be: 1 to 9, then a to z (the owner, Dec 14).
-    static let most = 35
+    /// The ids, in the order they're handed out (R2.2; the owner, Dec 17): 1 to 9, then 0, then A to Z.
+    static let ids = Array("1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    static var most: Int { ids.count }
 
-    /// A HUD's name, by its number: 1 to 9, then a to z.
+    /// A HUD's id, by its number.
     static func label(_ n: Int) -> String {
-        n <= 9 ? "\(n)" : String(Character(UnicodeScalar(UInt8(96 + n - 9))))
+        (1...most).contains(n) ? String(ids[n - 1]) : "?"
     }
 
-    /// The HUD a key names: 1 to 9, a to z.
+    /// The HUD a key names: 1 to 9, 0, A to Z, a letter in either case.
     static func number(ofLabel s: String) -> Int? {
-        guard s.count == 1, let c = s.unicodeScalars.first else { return nil }
-        if let d = Int(s), (1...9).contains(d) { return d }
-        if c.value >= 97 && c.value <= 122 { return Int(c.value) - 96 + 9 }
-        return nil
+        let u = s.uppercased()
+        guard s.count == 1, u.count == 1, let c = u.first, let i = ids.firstIndex(of: c) else { return nil }
+        return i + 1
+    }
+
+    /// A HUD's color by its number, round the six (R2.2).
+    static func color(_ n: Int) -> NSColor { Palette.colors[(n - 1) % Palette.colors.count] }
+
+    /// A new id (R10.6): the tab shows it, in its color.
+    func renumber(_ n: Int) {
+        number = n
+        color = Hud.color(n)
+        if framed { decorate() }
     }
 
     /// A HUD bound to no window, for the round's pictures of HUD mode: its number, color and app.
@@ -232,11 +245,11 @@ final class Hud {
 
     /// Binds `w` of the app `p` and docks it to the HUD's edge.
     @discardableResult
-    func bind(window w: AXUIElement, pid p: pid_t) -> String {
+    func bind(window w: AXUIElement, pid p: pid_t, original: CGRect? = nil) -> String {
         window = w
         pid = p
         shown = true
-        originalFrame = AX.frame(w)
+        originalFrame = original ?? AX.frame(w)
         windowNumber = Self.onScreen(w, pid: p) ?? 0
         dock()
         observe(w)
@@ -554,6 +567,8 @@ final class Hud {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         AXObserverAddNotification(created, w, kAXMovedNotification as CFString, refcon)
         AXObserverAddNotification(created, w, kAXResizedNotification as CFString, refcon)
+        // Closed (R2.3): the HUD keeps its id, and waits.
+        AXObserverAddNotification(created, w, kAXUIElementDestroyedNotification as CFString, refcon)
         // Its app: the focus moving to another of its windows, or to another app (R4.7, to try).
         let app = AXUIElementCreateApplication(pid)
         AXObserverAddNotification(created, app, kAXFocusedWindowChangedNotification as CFString, refcon)
@@ -572,6 +587,7 @@ final class Hud {
     /// tiling sets its size after 150 ms), the window goes back to its edge, keeping a new size. macOS
     /// can't stop another app's window from moving (A2.8).
     private func changed(_ notification: String) {
+        if notification == (kAXUIElementDestroyedNotification as String) { return lose("closed") }
         if notification == (kAXFocusedWindowChangedNotification as String)
             || notification == (kAXApplicationDeactivatedNotification as String)
             || notification == (kAXApplicationActivatedNotification as String) {
@@ -851,5 +867,181 @@ final class Hud {
         hiddenWhileParked = false
         AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
         shown = true
+    }
+}
+
+// MARK: Knowing the window again (R2.3, R2.8, A2.12)
+
+/// What HudKata keeps of a HUD across a restart (R1.4): its id, edge and pin, and what knows its window
+/// again: while it lives, its number and its process (the pid, and when that process started, as a pid
+/// may be another's after a restart); once it has gone, its fingerprint: the app, the document, the
+/// title, the frame it had shown.
+struct SavedHud: Codable, Equatable {
+    var id: String
+    var edge: String
+    var pinned: Bool
+    var pid: Int32
+    var started: Double
+    var windowNumber: UInt32
+    var bundleID: String?
+    var title: String
+    var document: String?
+    var frame: [Double]
+    var original: [Double]?
+}
+
+extension Hud {
+    static func kept(_ r: CGRect) -> [Double] { [r.minX, r.minY, r.width, r.height].map { Double($0) } }
+    static func keptFrame(_ a: [Double]?) -> CGRect? {
+        guard let a, a.count == 4 else { return nil }
+        return CGRect(x: a[0], y: a[1], width: a[2], height: a[3])
+    }
+
+    /// When process `pid` started, in seconds since 1970; nil if there is no such process.
+    static func started(_ pid: pid_t) -> Double? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard pid > 0, sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let t = info.kp_proc.p_un.__p_starttime
+        return Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000
+    }
+
+    /// The file a document window shows (`AXDocument`), if it says.
+    static func document(_ w: AXUIElement) -> String? { AX.attribute(w, "AXDocument") as? String }
+
+    /// Its app's icon: a HUD whose window has gone, its app's, by its bundle id.
+    var icon: NSImage? {
+        if window == nil, let b = saved?.bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return NSRunningApplication(processIdentifier: pid)?.icon
+    }
+
+    /// What to keep of it now (R1.4): read afresh while its window lives.
+    func snapshot() -> SavedHud? {
+        guard let w = window else {
+            saved?.id = Hud.label(number)
+            saved?.edge = edge.rawValue
+            saved?.pinned = pinned
+            return saved
+        }
+        if windowNumber == 0, shown, let n = Self.onScreen(w, pid: pid) { windowNumber = n }
+        let title = AX.title(w)
+        saved = SavedHud(id: Hud.label(number), edge: edge.rawValue, pinned: pinned, pid: pid,
+                         started: Hud.started(pid) ?? saved?.started ?? 0, windowNumber: windowNumber,
+                         bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? saved?.bundleID,
+                         title: title.isEmpty ? (saved?.title ?? "") : title, document: Hud.document(w) ?? saved?.document,
+                         frame: Hud.kept(frame), original: originalFrame.map(Hud.kept))
+        return saved
+    }
+
+    /// The window has gone: closed, or its app quit (R2.3). The HUD keeps its id and fingerprint, and
+    /// waits for its id (R2.4). An app HudKata hid for it is shown again.
+    func lose(_ why: String) {
+        guard window != nil else { return }
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observer = nil
+        if !shown && away == "appHidden" {
+            AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanFalse)
+        }
+        decoration.hide()
+        overlayStore?.hide()
+        window = nil
+        windowNumber = 0
+        picture = nil
+        parkedAt = nil
+        hideWhenFree = nil
+        hiddenWhileParked = false
+        shown = false
+        events.append(["did": "its window gone: \(why)"])
+        log("hud \(Hud.label(number)): its window has gone (\(why))")
+    }
+
+    /// Lets go of the window with nothing more done to it (the round's restart, once every HUD is back
+    /// in view, as quitting brings them).
+    func detach() {
+        if let observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observer = nil
+        decoration.hide()
+        overlayStore?.hide()
+        keyboardWatch?.invalidate()
+        keyboardWatch = nil
+        window = nil
+    }
+
+    /// Takes back `w`, of the app `p`, after a restart (R2.8), with the frames `s` kept: then out of
+    /// sight with no slide, but a pinned HUD, which stays shown at its docked place. A window already
+    /// out of sight (a crash left it so, R2.7) is taken as it is, or, pinned, brought back.
+    func adopt(window w: AXUIElement, pid p: pid_t, number n: CGWindowID, saved s: SavedHud) async -> String {
+        saved = s
+        window = w
+        pid = p
+        windowNumber = n
+        originalFrame = Hud.keptFrame(s.original)
+        let keptShown = Hud.keptFrame(s.frame)
+        let corner = Hud.parkingCorner()
+        let now = AX.frame(w)
+        let hidden = (AX.attribute(axApp, kAXHiddenAttribute) as? Bool) == true
+        // Parked: its top-left near the parking corner's side, the rest past the display (A2.3).
+        let parked = now.map { $0.minX >= corner.x - 60 && $0.maxX > corner.x } ?? false
+        observe(w)
+        if hidden || parked {
+            frame = keptShown ?? now ?? .zero
+            away = hidden ? "appHidden" : "parked"
+            parkedAt = parked ? now : nil
+            shown = false
+            guard pinned else { return "taken back out of sight (\(away))" }
+            restore()
+            dock()
+            decorate()
+            return "taken back out of sight (\(away)), and, pinned, brought back"
+        }
+        shown = true
+        dock()
+        if pinned {
+            decorate()
+            return "taken back, pinned: shown"
+        }
+        await stow()
+        return "taken back, then out of sight (\(away))"
+    }
+
+    /// Out of sight with no slide (R2.8): a picture for the next slide in, then parked, or, an app's only
+    /// window, its app hidden (R5.2).
+    private func stow() async {
+        guard shown, !busy, let w = window, AX.minimized(w) != true else { return }
+        busy = true
+        defer { busy = false }
+        decoration.hide()
+        frame = AX.frame(w) ?? frame
+        if let n = Self.onScreen(w, pid: pid) { windowNumber = n }
+        do {
+            guard let sc = try await Capture.scWindow(id: windowNumber), sc.isOnScreen else { throw TimedOut(seconds: 0) }
+            let still = try await Capture.stillWithShadow(sc, frame: frame, scale: display.scale)
+            picture = still.image
+            pictureWindow = still.window
+        } catch {
+            picture = nil
+            log("hud \(Hud.label(number)): no picture to stow with: \(error)")
+        }
+        let others = AX.windows(pid: pid).filter { AX.frame($0) != nil && AX.minimized($0) != true }.count - 1
+        hideWhenFree = nil
+        hiddenWhileParked = false
+        if others > 0 {
+            away = "parked"
+            sizeAtPark = AX.size(w)
+            AX.setPosition(w, Hud.parkingCorner())
+            parkedAt = settleInCorner(w)
+        } else {
+            away = "appHidden"
+            setHidden(true)
+        }
+        shown = false
+        events.append(["did": "stowed (\(away))", "frame": rect(frame)])
     }
 }

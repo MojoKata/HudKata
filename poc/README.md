@@ -38,12 +38,19 @@ poc/.build/release/HudKata hud
 
 The HUD window, HudKata's mark, sits in the bottom-right corner of the right-most display. Focus a
 window, then **Cmd, Cmd** (tap Cmd twice) and **↑**: it becomes HUD 1, docked to the top edge (the
-other arrows pick the other edges) in a frame of its color, with its number on a round tab at a far
-corner, the only way to resize it. **Cmd, Cmd** then shows the HUDs on LCARS rings; **1**–**9** and
-**a**–**z** slide one in or out, **Esc** closes. **⌫** on a HUD's window, or **Remove from HUD** in its
-right-click menu, gives it back as it was. A HUD slides out when the focus leaves it. Ctrl, Ctrl and
-Option, Option work as the prefix too, and so does a click on the HUD window. Ctrl+C in the terminal,
-or **Quit HudKata** in the menu bar, brings the windows back.
+other arrows pick the other edges) in a frame of its color, with its id on a round tab at a far
+corner, the only way to resize it. The id picker opens on it for 5 seconds: a key or a click there
+gives it another id (1–9, 0, A–Z; the dimmed ones are taken), Enter or Esc keeps it. **Cmd, Cmd** then
+shows the HUDs on LCARS rings; a HUD's id slides it in or out, **Esc** slides out the HUD that has the
+focus, or else closes. **⌫** on a HUD's window, or **Remove from HUD** in its right-click menu, gives it
+back as it was; **Change id** there opens the id picker. A HUD slides out when the focus leaves it.
+Ctrl, Ctrl and Option, Option work as the prefix too, and so does a click on the HUD window. Ctrl+C in
+the terminal, or **Quit HudKata** in the menu bar, brings the windows back.
+
+The HUDs are kept in `~/Library/Application Support/HudKata/huds.json`. Started again, HudKata takes
+back each HUD's window while it lives and puts it out of sight (a pinned HUD stays in view); a window
+closed and opened again (a document reopened, say) is bound again by its id's key, or as HudKata
+starts if its document or its frame matches (R2.3, R2.8).
 
 **Run a round's spikes** (they open TextEdit and Safari, and hide and show them):
 

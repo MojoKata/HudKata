@@ -33,3 +33,9 @@ A3.7. **Staying docked** (R2.6). Stopping another process's window from moving w
 code into that process (a hook on its `WM_WINDOWPOSCHANGING`), which HudKata doesn't do. A WinEvent
 hook (`EVENT_SYSTEM_MOVESIZEEND`) tells HudKata when the user lets go of a move or resize, and HudKata
 puts the window back on its edge, keeping a new size.
+
+A3.8. **Knowing a window again** (R2.3). While it lives: its `HWND`, with its process's id and
+creation time (`GetProcessTimes`), as an `HWND` and a pid can be reused. Once it has gone: the
+executable's path, then the window's class (`GetClassName`), and for a packaged app its
+`AppUserModelID`, then the title, then the last shown frame.
+

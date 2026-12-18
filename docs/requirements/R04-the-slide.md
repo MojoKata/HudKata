@@ -38,8 +38,8 @@ the time that is left in proportion to the distance.
 R4.7. **Sliding out when the focus leaves.** A shown HUD slides out when the focus leaves its window,
 for another of its app's windows or another app, once the focus has settled (a quarter second). That
 includes another app's panel taking the keyboard without that app becoming the active one, as
-iTerm2's hotkey window does. The HUD window pressed, or HUD mode, taking the keyboard doesn't count:
-the HUD stays in view until HUD mode closes, and the focus is judged then. **Slide out when the focus leaves** turns it off for a HUD.
+iTerm2's hotkey window does. The HUD window pressed, HUD mode or the id picker (R10.6) taking the
+keyboard doesn't count: the HUD stays in view until they close, and the focus is judged then. **Slide out when the focus leaves** turns it off for a HUD.
 Pinning a HUD (R4.9, R10.3) turns it off until the pin is taken away, through every slide in and out
 by other means; taking the pin away judges the focus at once.
 
@@ -47,15 +47,15 @@ R4.8. **A picture looks like the window.** When a picture slides (R5.1), it has 
 corners and shadow, so the user can't tell it from the window.
 
 R4.9. **The frame.** A shown HUD has a frame in its color on its three sides away from the display's
-edge, and a round tab with its number at a far corner: for the top edge, the bottom right; the left,
+edge, and a round tab with its id at a far corner: for the top edge, the bottom right; the left,
 the bottom right; the right, the bottom left; the bottom, the top right. The tab is drawn as a
-circle, 38 points across (a bold border in the HUD's color, the muted fill, the number
+circle, 38 points across (a bold border in the HUD's color, the muted fill, the id
 in the bright color), 45 degrees out from the frame's corner, over its curve so there's no gap, and
 under the window, which cuts its corner out of it (`docs/mockups/hud-mode`, 6). The cursor over it is
 a hand, which grabs as it drags. A right click on the tab opens the same menu as the HUD's
 sector (R10.3). A click on the tab (let go within 3 points of where it was pressed) pins the HUD
 (R4.7); a click on a pinned HUD's tab takes the pin away and slides the HUD out. A pinned HUD's tab
-has its colors flipped: the bright fill, the number in the muted color. The tab is the only way
+has its colors flipped: the bright fill, the id in the muted color. The tab is the only way
 to resize the window: dragging it moves the window's free sides, the window staying docked; the
 window's own edges don't resize it (A2.11). The frame shows only while the HUD's window has the
 focus (which another app's panel can take without that app becoming the active one, as iTerm2's

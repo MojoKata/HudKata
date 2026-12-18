@@ -4,20 +4,34 @@ R2.1. A **HUD** is one window bound to a hotkey (R3), an edge (R4.1) and a displ
 has as many HUDs as they like, each with its own hotkey. A window is in one HUD at most.
 
 R2.2. **Binding.** The user binds the window that has the focus: in HUD mode, by an arrow key, which
-picks the edge it slides on (R10.4). It takes the next free name, 1 to 9 then a to z (35 HUDs at
-most), and its color, and
-slides to its docked place on the HUD's edge (R4.4), and stays shown. The colors are six from the
-LCARS palette, HUD *n* taking color (*n* − 1) mod 6, the same in HUD mode, on the frame and on its tab:
-blue #5F94D5, amber #E2B149, pale blue #8EB4C8, slate #65809E, rose #BC6D68, grey-blue #718DA8.
+picks the edge it slides on (R10.4). It takes the next free **id**, 1 to 9, then 0, then A to Z (36
+HUDs at most), and that id's color, slides to its docked place on the HUD's edge (R4.4), and stays
+shown; the id picker then opens on it, to choose another id (R10.6). Letters are typed in either
+case and shown in capitals. The colors are six from the LCARS palette, the id in place *n* of that
+order taking color (*n* − 1) mod 6, the same in HUD mode, on the frame, on its tab and in the id
+picker: blue #5F94D5, amber #E2B149, pale blue #8EB4C8, slate #65809E, rose #BC6D68, grey-blue
+#718DA8.
 
-R2.3. **Knowing the window again.** While the window lives, HudKata follows it by the system's own
-id for it. Once it has gone (its app quit, or HudKata restarted), the HUD finds it again by its app
-and its title: the app's bundle id on macOS, its executable path on Windows, its app id or
-`WM_CLASS` on Linux; and a title pattern, by default any title.
+R2.3. **Knowing the window again.** A HUD knows its window in two ways:
 
-R2.4. **A window that has gone.** When the HUD's hotkey finds no window:
+- **While the window lives: by the system's own id for it,** and the process that owns it, by its
+  process id and when it started (the system reuses process ids). HudKata keeps both in its
+  settings (R1.4), so after HudKata quits, is updated or crashes, a HUD takes back exactly its
+  window, for as long as that window lives: its `CGWindowID` on macOS (A2.12), its `HWND` on Windows
+  (A3.8), its XID on X11, and its id in KWin or Mutter on Wayland (A4.3). A window closed and opened
+  again is a new window, with a new id.
+- **Once the window has gone** (it was closed, its app quit, the user logged out): **by its
+  fingerprint.** The window's app must match: its bundle id on macOS, its executable path on
+  Windows, its app id or `WM_CLASS` on Linux. Then the windows of that app are scored, in this
+  order, by the strongest hint the platform gives (on macOS the file a document window shows,
+  `AXDocument`; on X11 `WM_WINDOW_ROLE`; on Windows the window's class), the title pattern (by
+  default any title), and the window's last shown frame (an app that restores its windows puts them
+  back where they were). The best score wins; of windows that tie, the front-most.
 
-- if its app runs and has a window that matches (R2.3), the HUD binds that one and slides it in;
+R2.4. **A window that has gone.** When a HUD's id (R10.4) finds no window:
+
+- if its app runs and has a window that matches its fingerprint (R2.3), the HUD binds the best one
+  and slides it in;
 - else, if the user turned on **Start the app when it isn't running** for this HUD, HudKata starts
   the app and binds its first window that matches, sliding it in once it shows;
 - else HudKata shows a short notice saying the window has gone, near the edge it would have come
@@ -26,7 +40,7 @@ R2.4. **A window that has gone.** When the HUD's hotkey finds no window:
 R2.5. **Unbinding.** **⌫** in HUD mode on a HUD's window (R10.4), or **Remove from HUD** in the HUD's
 menu (R10.3):
 the window comes back into view, at the frame it had before it was bound, and is a normal window
-again; its number is free.
+again; its id is free.
 
 R2.6. **A shown HUD stays on its edge.** The user uses it as any other window, but it stays docked
 (R4.4):
@@ -46,3 +60,10 @@ R2.7. **Out of sight is remembered.** HudKata writes down each window it puts ou
 to bring it back, before it does so, and crosses it off once the window is back. A HudKata that
 starts and finds the list not empty (it crashed, or the computer lost power) brings each window
 still there back into view first.
+
+R2.8. **After a restart.** When HudKata starts, each HUD in its settings (R1.4) takes back its window
+(R2.3): by the system's id while the window lives; by its fingerprint only on a strong match, the
+hint or the last shown frame. A weaker match waits for the HUD's id (R2.4), so a wrong guess never
+hides a window the user didn't ask for. Each HUD that has its window then goes out of sight with no
+slide, but a pinned one (R4.9), which stays shown at its docked place, with no slide. A HUD whose
+window isn't found keeps its id, and waits for it.

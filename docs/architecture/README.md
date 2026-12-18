@@ -19,15 +19,15 @@ the way a HUD slides, the overlay, the handover, and never losing a window.
 
 [A2](A2-macos.md): hotkeys and double-tap chords, other apps' windows through Accessibility and its
 limits, out of sight, pictures with ScreenCaptureKit, the overlay and the handover, Spaces and full
-screen, signing, staying docked, the event loop, the HUD window and HUD mode, and the frame: what
-the macOS proof of concept measured.
+screen, signing, staying docked, the event loop, the HUD window and HUD mode, the frame, and knowing a window
+again: what the macOS proof of concept measured.
 
 # 3. Windows
 
 [A3](A3-windows.md): hotkeys, moving other processes' windows, DWM thumbnails as the live picture,
-still pictures, out of sight, and the overlay.
+still pictures, out of sight, the overlay, staying docked, and knowing a window again.
 
 # 4. Linux
 
 [A4](A4-linux.md): X11, where HudKata can do everything itself, and Wayland, where the compositor
-does it for HudKata, through a GNOME Shell extension or a KWin script.
+does it for HudKata, through a GNOME Shell extension or a KWin script; and knowing a window again.

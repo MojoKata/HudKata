@@ -252,3 +252,19 @@ so the window coming forward covers them as it covers the HUD. That order lasts 
 window is brought forward, which gives it the focus, and the frame goes above every window again.
 A press on one of them brings it in front of its level's windows, so each is ordered back as it is
 let go.
+
+A2.12. **Knowing a window again** (R2.3, R2.8).
+
+- **While it lives:** its `CGWindowID` (`kCGWindowNumber`), which the window server gives a window
+  when it's made and doesn't reuse soon, and its process: the pid and the process's start time
+  (`sysctl` with `KERN_PROC_PID`, `p_starttime`), as a pid alone may be another process's after a
+  restart. HudKata finds the number in `CGWindowListCopyWindowInfo` with `.optionAll` (a window on
+  another Space, or of a hidden app, is listed too), then its Accessibility window among the app's by
+  frame (A2.2). A window parked in the corner, or of a hidden app, is out of sight already, as a
+  crash left it (R2.7).
+- **Once it has gone:** the app's bundle id, then `AXDocument`, the file URL a document window shows
+  (TextEdit, Preview, Xcode), then the title, then the last shown frame. A window that is closed and
+  opened again has a new number, but the same document.
+- **Seeing it go:** `kAXUIElementDestroyedNotification` on the window, and
+  `NSWorkspace.didTerminateApplicationNotification` for its app.
+

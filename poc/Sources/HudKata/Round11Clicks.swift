@@ -106,17 +106,18 @@ extension Round11 {
             step("7 pressed 0.8 s", hud)
             post(.leftMouseUp)
             await pause(0.6)
+            // Esc slides out the HUD that had the focus, however HUD mode was opened (R10.4).
             PrefixTaps.key(kVK_Escape)
             await pause(1.5)
             step("8 released, then Esc", hud)
-            // The focus leaving still slides it out (R4.7).
+            // The focus leaving keeps it out (R4.7).
             await front(finder.app.processIdentifier, finder.window)
             await pause(1.0)
             step("9 Finder in front", hud)
             func shown(_ k: String) -> Bool? { (r[k] as? [String: Any])?["shown"] as? Bool }
             let want: [(String, Bool)] = [("1 in", true), ("2 HUD window clicked", true), ("3 HUD mode open 1.5 s", true),
                                           ("4 clicked again, closed", true), ("5 sector clicked", false), ("6 sector clicked again", true),
-                                          ("7 pressed 0.8 s", true), ("8 released, then Esc", true), ("9 Finder in front", false)]
+                                          ("7 pressed 0.8 s", true), ("8 released, then Esc", false), ("9 Finder in front", false)]
             let wrong = want.filter { shown($0.0) != $0.1 }.map(\.0)
             r["wrong"] = wrong
             log("clicks \(name): \(wrong.isEmpty ? "all as wanted" : "WRONG at \(wrong)")")

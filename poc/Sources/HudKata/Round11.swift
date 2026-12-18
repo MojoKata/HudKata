@@ -86,6 +86,7 @@ enum Round11 {
         pump(1.5)
 
         let manager = HudManager(display: d)
+        manager.pickerOnBind = false
         keep.append(manager)
         pump(0.5)
         await record("idle", seconds: 0.3) {}
@@ -557,16 +558,16 @@ enum Round11 {
         // A second Space: a HUD left in view on the first, its sector clicked on the second.
         if let finder { out["spaces"] = await Round11.spaces(manager, finder: finder, note: target, text: text.app, results: results) }
 
-        // HUD mode's rings with 1 to 9 HUDs, and 12, 20 and 35 (a to z past 9), pictures for the pull
+        // HUD mode's rings with 1 to 9 HUDs, and 12, 20 and 36 (0, then A to Z past 9), pictures for the pull
         // request; how many each ring held.
         var rings: [[String: Any]] = []
         // Calculator, quit just before, may still be moving the focus: let it settle first.
         await pause(1.5)
-        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 20, 35] {
+        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 20, 36] {
             // Apps still running, so every sector has an icon.
             let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.icon != nil }
             let previews = (1...n).map { k in
-                Hud.preview(number: k, color: Palette.colors[(k - 1) % Palette.colors.count],
+                Hud.preview(number: k, color: Hud.color(k),
                             pid: apps.isEmpty ? 0 : apps[(k - 1) % apps.count].processIdentifier)
             }
             manager.window.activate(huds: previews)
@@ -587,8 +588,8 @@ enum Round11 {
             await pause(0.6)
         }
         out["rings"] = rings
-        out["labels"] = ["1": Hud.label(1), "9": Hud.label(9), "10": Hud.label(10), "35": Hud.label(35),
-                         "a": Hud.number(ofLabel: "a") ?? -1, "h": Hud.number(ofLabel: "h") ?? -1,
+        out["labels"] = ["1": Hud.label(1), "9": Hud.label(9), "10": Hud.label(10), "11": Hud.label(11), "36": Hud.label(36),
+                         "a": Hud.number(ofLabel: "a") ?? -1, "A": Hud.number(ofLabel: "A") ?? -1,
                          "z": Hud.number(ofLabel: "z") ?? -1, "0": Hud.number(ofLabel: "0") ?? -1] as [String: Any]
         out["events"] = manager.events
         out["hudEvents"] = hud.events
@@ -598,6 +599,8 @@ enum Round11 {
             await pause(0.5)
             out["displays"] = await Round11.displays(finder: finder, results: results)
         }
+        // Gone, so round 12's HudKata is the only one that hears the prefix.
+        manager.shutdown()
         return out
     }
 }
