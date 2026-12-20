@@ -12,7 +12,7 @@ later ([`LICENSE`](LICENSE)).
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
 | The macOS proof of concept | Run in CI (below), and frozen; the final look on the owner's Mac under way ([#39](https://github.com/MojoKata/HudKata/issues/39)) |
 | The stack (A1.1) | Rust, for the core and every driver |
-| Code | The macOS proof of concept, in `poc/`; the Rust app next |
+| Code | The macOS proof of concept, in `poc/`; the Rust app, HudKata Next (below), next |
 
 ## The plan of attack
 
@@ -21,11 +21,14 @@ found by trying it, not by reading. So the order is:
 
 1. **A macOS proof of concept** (below): an app in Swift, on Apple silicon, that answers the questions
    the architecture leaves open for macOS, and shows that a slide can look like the window moving.
-2. **The Rust project:** its `ci` check, the three macOS calls that show whether the macOS driver can
-   be in Rust (A1.1), and the first of the core with its tests.
+2. **The Rust project:** the workspace (a `core` crate and a `macos` driver crate), its `ci` check,
+   the three macOS calls that show whether the macOS driver can be in Rust (A1.1), and the first of
+   the core with its tests. If the three calls go badly, only the driver crate becomes Swift. From
+   its first build the app is **HudKata Next** (below), installed beside the proof of concept.
 3. **The Mac app:** the core and its fake driver (A1.2), and the macOS driver, moved over from the
    proof of concept piece by piece, each with its tests. Once it does all that the proof of concept
-   does, one pull request makes it the `dev` build and removes `poc/`.
+   does, one pull request makes it HudKata, `com.mojokata.hudkata`, in the `dev` build, and removes
+   `poc/`.
 4. **The rest of the requirements on macOS:** Settings (R7.2), reversing a slide (R4.6), the HUDs kept
    across a restart (R1.4, R2.3), windows brought back after a crash (R2.7), reduced motion (R9.1).
 5. **Linux,** in this order, each with a small proof of concept first for what A4 leaves open:
@@ -37,13 +40,36 @@ found by trying it, not by reading. So the order is:
 
 **The proof of concept is frozen.** It is the reference the Mac app is held to, so `poc/` gets only
 fixes for what gets in the way of using it. Anything new goes into the requirements and is built
-once, in Rust. Its `dev` build stays the one to use until step 3 ends. One exception: the HUDs kept
-across a restart, with their ids and the id picker, and Esc on a shown HUD (R2.2, R2.3, R2.8, R10.4,
-R10.6) went into it as well, as rebuilding every HUD by hand after each update got in the way of
-using it.
+once, in Rust. Its `dev` build stays the one to use until step 3 ends, with HudKata Next beside it.
+One exception: the HUDs kept across a restart, with their ids and the id picker, and Esc on a shown
+HUD (R2.2, R2.3, R2.8, R10.4, R10.6) went into it as well, as rebuilding every HUD by hand after each
+update got in the way of using it.
 
 Later: a setting for a HUD's size against its edge (R4.4), once docking at the window's own size
 works on every platform.
+
+## HudKata Next
+
+The Rust app, while the proof of concept is still the one to use, is installed beside it on the same
+Mac as an app of its own. They run one at a time, as both take the same prefix.
+
+- **Its own app:** `HudKata Next.app`, bundle id `com.mojokata.hudkata.next`, with its own grants of
+  Accessibility and Screen Recording and its own menu bar item.
+- **Its own HUDs,** and its own list of windows out of sight, in
+  `~/Library/Application Support/HudKata Next/`. It never reads or writes the proof of concept's.
+- **One at a time.** Started while the proof of concept (`com.mojokata.hudkata`) runs, it says to
+  quit HudKata from its menu bar item first, and exits, doing nothing to it. When the proof of
+  concept starts while it runs, it steps aside: it brings its windows back, keeps its HUDs, says why,
+  and quits.
+- **The prefix is Cmd, Cmd** (either side) and nothing else (R3.6's default), until Settings (R7.2)
+  lets it be changed in step 4. The proof of concept takes Ctrl, Ctrl and Option, Option as well, and
+  keeps doing so until it is removed.
+- **The `next` draft pre-release:** each push to master that changes the Rust app replaces it with a
+  `.dmg` of `HudKata Next.app`, signed with the development certificate "HudKata Dev (CI)" (A2.7), so
+  its grants last from build to build. Its packaging is the top-level `packaging/`, begun from a copy
+  of the proof of concept's. The `dev` draft stays the proof of concept's.
+- **At the end of step 3,** the pull request that removes `poc/` makes it HudKata: `HudKata.app`,
+  `com.mojokata.hudkata`, its HUDs in `HudKata/`, in the `dev` draft, and `next` goes.
 
 ## Tests
 
