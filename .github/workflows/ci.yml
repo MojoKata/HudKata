@@ -5,7 +5,8 @@
 # so each is started straight from a step; so far the three calls of A1.1 (crates/macos/tests),
 # what they measured kept as the run's `macos-results`. `ci` is the one check the branch requires,
 # and passes only when every job before it did.
-# Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup installs the toolchain rust-toolchain.toml names.
+# Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
+# installs the toolchain rust-toolchain.toml names.
 name: ci
 
 on:
