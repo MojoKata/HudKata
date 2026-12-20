@@ -21,9 +21,9 @@
 # - private vulnerability reporting on.
 # --- this repository ----------------------------------------------------------------------------
 REPO=MojoKata/HudKata
-CHECKS=""                       # the status checks the branch ruleset requires ("": no CI yet):
-                                # GitHub offers a check only once it has passed, so it is added
-                                # after CI's first green run
+CHECKS="ci"                     # the status checks the branch ruleset requires ("": no CI yet):
+                                # GitHub offers a check only once it has passed, so one is added
+                                # after its first green run
 RELEASE=scripts/release-settings.sh  # the release's own settings, set and checked by that script
                                 # ("": none): the release environment, the tags ruleset, immutable
                                 # releases, Pages and the labels

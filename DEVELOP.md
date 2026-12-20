@@ -11,8 +11,8 @@ later ([`LICENSE`](LICENSE)).
 |---|---|
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
 | The macOS proof of concept | Run in CI (below), and frozen; the final look on the owner's Mac under way ([#39](https://github.com/MojoKata/HudKata/issues/39)) |
-| The stack (A1.1) | Rust, for the core and every driver |
-| Code | The macOS proof of concept, in `poc/`; the Rust app, HudKata Next (below), next |
+| The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
+| Code | The macOS proof of concept, in `poc/`; the Rust workspace, in `crates/`: the core's first modules (ids, the slide, the toggle) and the macOS driver's three calls; HudKata Next (below) next |
 
 ## The plan of attack
 
@@ -83,6 +83,27 @@ Mac as an app of its own. They run one at a time, as both take the same prefix.
   branch requires, `ci`.
 - **Coverage:** unit tests reach 80% of each of the core's modules. The drivers are left out: they are
   nearly all system calls, which the end-to-end tests exercise.
+- **The check, `ci`** (`.github/workflows/ci.yml`): the format (`cargo fmt`), the lints (`cargo
+  clippy`, warnings failing) and the unit tests on Linux and macOS runners, the coverage on Linux
+  (`scripts/coverage.sh`), and the end-to-end tests on macOS, what they measured kept as the run's
+  `macos-results`. So far those are the three calls of A1.1 (`crates/macos/tests/three_calls.rs`),
+  against TextEdit.
+
+**Running them.** Rust comes from [rustup](https://rustup.rs), which installs the version
+`rust-toolchain.toml` names. From the repository's top folder:
+
+```sh
+cargo test --workspace     # the unit tests
+sh scripts/coverage.sh     # their coverage, each of the core's modules (cargo-llvm-cov, jq)
+```
+
+On a Mac, with Accessibility and Screen Recording turned on for the terminal (as for the proof of
+concept, `poc/README.md`), the end-to-end tests open TextEdit, move its window, and write what they
+measured to the folder given:
+
+```sh
+cargo test --package hudkata-macos --test three_calls -- results
+```
 
 ## The macOS proof of concept
 
