@@ -142,11 +142,13 @@ mod mac {
             ((frame.size.height + 2.0 * m) * scale).round() as usize,
         );
         let mut times = vec![];
+        let mut captures = vec![];
         for _ in 0..10 {
             let start = Instant::now();
             match still::still(pid, frame, scale, Duration::from_secs(5)) {
                 Ok(s) => {
                     times.push(ms(start));
+                    captures.push((s.capture.as_secs_f64() * 1e5).round() / 100.0);
                     let got = (s.image.width(), s.image.height());
                     if got != want {
                         out.fail(format!("{got:?} pixels, not {want:?}"));
@@ -165,12 +167,17 @@ mod mac {
         }
         out.field("pixels", format!("[{}, {}]", want.0, want.1));
         out.field("scale", scale);
-        times.sort_by(f64::total_cmp);
-        if let (Some(min), Some(max)) = (times.first(), times.last()) {
-            out.field("n", times.len());
-            out.field("min_ms", min);
-            out.field("median_ms", times[times.len() / 2]);
-            out.field("max_ms", max);
+        out.field("n", times.len());
+        // The whole call, the window first looked up in ScreenCaptureKit's content; and the
+        // capture alone.
+        for (name, mut values) in [("total", times), ("capture", captures)] {
+            values.sort_by(f64::total_cmp);
+            if let (Some(min), Some(max)) = (values.first(), values.last()) {
+                let median = values[values.len() / 2];
+                let json =
+                    format!(r#"{{"min_ms": {min}, "median_ms": {median}, "max_ms": {max}}}"#);
+                out.field(name, json);
+            }
         }
         out
     }

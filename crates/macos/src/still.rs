@@ -5,7 +5,7 @@
 
 use std::ptr::NonNull;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::AllocAnyThread;
@@ -44,6 +44,9 @@ pub struct Still {
     pub image: Image,
     /// Where the window is in it, in points from its top left.
     pub window: CGRect,
+    /// How long the capture itself took, from asking `SCScreenshotManager` to its answer: without
+    /// finding the window in ScreenCaptureKit's content first.
+    pub capture: Duration,
     /// Whether ScreenCaptureKit answered on the main thread (it doesn't: A1.1 asks whether the
     /// answer can be carried back in Rust).
     pub answered_on_main: bool,
@@ -72,7 +75,7 @@ impl std::fmt::Display for StillFailed {
 
 impl std::error::Error for StillFailed {}
 
-type Answer = Result<(Image, bool), StillFailed>;
+type Answer = Result<(Image, Duration, bool), StillFailed>;
 
 fn on_main_thread() -> bool {
     // SAFETY: no arguments; it only asks which thread this is.
@@ -136,7 +139,7 @@ pub fn still(
             false, true, &shareable,
         );
     }
-    let (image, answered_on_main) = match rx.recv_timeout(timeout) {
+    let (image, capture, answered_on_main) = match rx.recv_timeout(timeout) {
         Ok(answer) => answer?,
         Err(_) => return Err(StillFailed::TimedOut),
     };
@@ -149,6 +152,7 @@ pub fn still(
     Ok(Still {
         image,
         window,
+        capture,
         answered_on_main,
     })
 }
@@ -216,11 +220,13 @@ fn capture(
         config.setBackgroundColor(&clear);
         config.setShowsCursor(false);
     }
+    let asked = Instant::now();
     let done = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
         let answer = match NonNull::new(image) {
             // SAFETY: the image is valid for the call; retained to keep it.
             Some(image) => Ok((
                 Image(unsafe { CFRetained::retain(image) }),
+                asked.elapsed(),
                 on_main_thread(),
             )),
             None => Err(failure(error)),
