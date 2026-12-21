@@ -529,6 +529,104 @@ mod mac {
             json!(format!("{after:?}")),
         );
 
+        // R6.3: on another Space, a HUD left in view there is put away; its sector clicked here slides it
+        // in and takes the user to its Space (R6.3.1, R6.3.2).
+        activate("TextEdit");
+        run.bind(code::UP, "1");
+        sleep(800);
+        let spaces = hudkata_macos::missioncontrol::add();
+        run.check(
+            "a second Space, made through Mission Control",
+            spaces.is_some_and(|n| n >= 2),
+            json!(spaces),
+        );
+        if spaces.is_some_and(|n| n >= 2) {
+            let went = hudkata_macos::missioncontrol::go(1);
+            let away = run.until(|r| r.shown("1") == Some(false));
+            run.check(
+                "on the second Space, HUD 1 is put away",
+                went && away,
+                run.hud("1"),
+            );
+            if let Some(spot) = rect(&run.state()["hudWindow"]) {
+                synth::click(mid(spot));
+                run.until(|r| r.state()["modeOpen"] == true);
+                let corner = (spot.x + spot.w, spot.y + spot.h);
+                let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
+                let (rm, am) = rings::layout(count)[0].middle();
+                synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
+                let back = run.until(|r| r.shown("1") == Some(true))
+                    && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+                run.check(
+                    "its sector slides it in, on its Space",
+                    back,
+                    json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+                );
+            }
+        }
+
+        // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display unplugged, the HUD docks on
+        // the main one; plugged back, it goes back.
+        let mtm = objc2::MainThreadMarker::new().expect("the main thread");
+        let main = hudkata_macos::displays::displays(mtm)
+            .first()
+            .map(|d| d.frame);
+        let second = hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7);
+        run.check(
+            "a second display, in software",
+            second.is_some() && main.is_some(),
+            json!(null),
+        );
+        if let (Some(vd), Some(main)) = (second, main) {
+            let placed = vd.place(main.w as i32, 0);
+            sleep(3000);
+            synth::prefix();
+            synth::key(code::DELETE, NONE);
+            run.until(|r| r.hud("1").is_null());
+            activate("TextEdit");
+            if let Ok(w) = ax::Window::focused(text) {
+                let _ = w.set_position(main.w + 100.0, 100.0);
+            }
+            sleep(600);
+            run.bind(code::UP, "1");
+            let on_second = run.hud("1")["display"] == "3456-1234-7";
+            let f = frame(text);
+            run.check(
+                "bound on the second display, it docks there",
+                on_second && f.is_some_and(|f| f.x >= main.w),
+                json!({ "placed": placed, "hud": run.hud("1"), "window": format!("{f:?}") }),
+            );
+            let out = run.press_id(1, false);
+            let in_ =
+                run.press_id(1, true) && run.until(|_| frame(text).is_some_and(|f| f.x >= main.w));
+            run.check(
+                "out and in, on the second display",
+                out && in_,
+                run.hud("1"),
+            );
+            vd.unplug();
+            let moved = run.until(|_| frame(text).is_some_and(|f| f.x + f.w <= main.w + 1.0));
+            run.check(
+                "its display unplugged, it docks on the main one",
+                moved,
+                json!(format!("{:?}", frame(text))),
+            );
+            if let Some(again) = hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7) {
+                again.place(main.w as i32, 0);
+                let back = run.until(|_| frame(text).is_some_and(|f| f.x >= main.w));
+                run.check(
+                    "plugged back, it goes back to it",
+                    back,
+                    json!(format!("{:?}", frame(text))),
+                );
+                again.unplug();
+                run.until(|_| frame(text).is_some_and(|f| f.x + f.w <= main.w + 1.0));
+            }
+            synth::prefix();
+            synth::key(code::DELETE, NONE);
+            run.until(|r| r.hud("1").is_null());
+        }
+
         // R7.3: out of sight when HudKata quits, it comes back.
         activate("TextEdit");
         run.bind(code::UP, "1");
