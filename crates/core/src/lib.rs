@@ -12,11 +12,15 @@
 //! - [`places`]: displays, the parking corner, the HUD window's spot, notices (R4.1, R5.2, R10.1).
 //! - [`fingerprint`]: knowing a window again (R2.3).
 //! - [`store`]: what is kept across a restart (R1.4).
+//! - [`driver`]: the one way to a platform (A1.2), and what it tells HudKata.
+//! - [`manager`]: the HUDs and HUD mode, through the driver.
 
+pub mod driver;
 pub mod fingerprint;
 pub mod frame;
 pub mod geometry;
 pub mod id;
+pub mod manager;
 pub mod picker;
 pub mod places;
 pub mod prefix;
@@ -25,5 +29,9 @@ pub mod slide;
 pub mod store;
 pub mod toggle;
 
+#[cfg(test)]
+pub mod fake;
+#[cfg(test)]
+mod manager_tests;
 #[cfg(test)]
 mod props;
