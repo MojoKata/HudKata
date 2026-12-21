@@ -1,25 +1,20 @@
-//! The id picker's window (R10.6): the disc, its pieces in their colors, the HUD's id pulsing, the
-//! others' dimmed. It takes the keyboard; its keys, its clicks and the mouse coming near it are
-//! posted as events.
+//! The id picker's window (R10.6): the disc, its pieces in their colors, the HUD's id bordered and
+//! pulsing, the others' dimmed, a piece that can be picked brightening under the mouse. It takes the
+//! keyboard; its keys, its clicks and the mouse coming near it are posted as events.
 
 use std::cell::{Cell, RefCell};
 use std::ptr;
 
 use hudkata_core::driver::{Event, PickerView};
 use hudkata_core::geometry::Rect;
+use hudkata_core::id::HudId;
 use hudkata_core::picker::{self, Piece, RADIUS, Shape};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{
-    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-};
-use objc2_app_kit::{NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSEvent, NSTrackingArea, NSView};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use objc2_quartz_core::{
-    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, CATransaction,
-    kCAMediaTimingFunctionEaseInEaseOut,
-};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_quartz_core::{CACurrentMediaTime, CAShapeLayer, CATransaction};
 
 use crate::dispatch::post;
 use crate::draw::{self, NAVY, Path};
@@ -31,6 +26,9 @@ pub struct PickerIvars {
     pieces: RefCell<Vec<Piece>>,
     center: Cell<(f64, f64)>,
     tracking: RefCell<Option<Retained<NSTrackingArea>>>,
+    /// The pieces that can be picked: their shapes and colors, to brighten under the mouse.
+    pickable: RefCell<Vec<(HudId, Retained<CAShapeLayer>, u32)>>,
+    hovered: Cell<Option<HudId>>,
 }
 
 define_class!(
@@ -78,37 +76,62 @@ define_class!(
         fn update_tracking_areas(&self) {
             // SAFETY: the superclass's own.
             let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
-            if let Some(t) = self.ivars().tracking.borrow_mut().take() {
-                self.removeTrackingArea(&t);
-            }
-            let options = NSTrackingAreaOptions::MouseEnteredAndExited
-                | NSTrackingAreaOptions::MouseMoved
-                | NSTrackingAreaOptions::ActiveAlways
-                | NSTrackingAreaOptions::InVisibleRect;
-            // SAFETY: the view owns its tracking area.
-            let t = unsafe {
-                NSTrackingArea::initWithRect_options_owner_userInfo(
-                    NSTrackingArea::alloc(),
-                    self.bounds(),
-                    options,
-                    Some(&*(self as *const Self as *const AnyObject)),
-                    None,
-                )
-            };
-            self.addTrackingArea(&t);
-            *self.ivars().tracking.borrow_mut() = Some(t);
+            let old = self.ivars().tracking.borrow_mut().take();
+            *self.ivars().tracking.borrow_mut() = Some(panels::track(self, old));
         }
         // The mouse near it, its square's corners too, keeps it open (R10.6).
         #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _e: &NSEvent) {
+        fn mouse_entered(&self, e: &NSEvent) {
             post(Event::PickerNear);
+            self.hover(e);
         }
         #[unsafe(method(mouseMoved:))]
-        fn mouse_moved(&self, _e: &NSEvent) {
+        fn mouse_moved(&self, e: &NSEvent) {
             post(Event::PickerNear);
+            self.hover(e);
+        }
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _e: &NSEvent) {
+            self.brighten(None);
         }
     }
 );
+
+impl PickerContent {
+    fn hover(&self, e: &NSEvent) {
+        let p = self.convertPoint_fromView(e.locationInWindow(), None);
+        let (cx, cy) = self.ivars().center.get();
+        let at = picker::hit(&self.ivars().pieces.borrow(), p.x - cx, p.y - cy);
+        self.brighten(at);
+    }
+
+    /// The piece under the mouse brightened, if it can be picked; the one before as it was.
+    fn brighten(&self, at: Option<HudId>) {
+        let iv = self.ivars();
+        let before = iv.hovered.replace(at);
+        if before == at {
+            return;
+        }
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        for (id, shape, rgb) in iv.pickable.borrow().iter() {
+            if Some(*id) == before {
+                shape.setFillColor(Some(&draw::color(*rgb, 1.0)));
+            }
+            if Some(*id) == at {
+                shape.setFillColor(Some(&draw::lighter(*rgb, draw::HOVER)));
+            }
+        }
+        CATransaction::commit();
+    }
+}
+
+/// The HUD's own id: a border this wide, and how it and its fill pulse (R10.6).
+const BORDER: f64 = 2.0;
+const BORDER_LIGHT: f64 = 0.6;
+const PULSE_DARK: f64 = 0.25;
+const PULSE_LIGHT: f64 = 0.6;
+const PULSE_SECONDS: f64 = 0.6;
 
 /// The id picker.
 pub struct Picker {
@@ -172,6 +195,10 @@ impl Picker {
         for l in old {
             l.removeFromSuperlayer();
         }
+        let iv = self.view.ivars();
+        iv.pickable.borrow_mut().clear();
+        iv.hovered.set(None);
+        let now = CACurrentMediaTime();
         let disc = Path::new().ellipse(c.0 - RADIUS, c.1 - RADIUS, RADIUS * 2.0, RADIUS * 2.0);
         root.addSublayer(&draw::shape(
             &disc,
@@ -196,33 +223,36 @@ impl Picker {
             } else {
                 draw::color(rgb, 1.0)
             };
-            let shape = draw::shape(&path, Some(&fill), None, 0.0);
-            if p.id == v.current {
-                // The HUD's own id pulses gently.
-                let pulse =
-                    CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("fillColor")));
-                let from = draw::color(rgb, 1.0);
-                let to = draw::lighter(rgb, 0.45);
-                // SAFETY: colors, as a fill color's values are.
-                unsafe {
-                    pulse.setFromValue(Some(
-                        &*(objc2_core_foundation::CFRetained::as_ptr(&from).as_ptr()
-                            as *const AnyObject),
-                    ));
-                    pulse.setToValue(Some(
-                        &*(objc2_core_foundation::CFRetained::as_ptr(&to).as_ptr()
-                            as *const AnyObject),
-                    ));
+            let current = p.id == v.current;
+            let shape = if current {
+                // The HUD's own id: bordered, it and its border pulsing, above its neighbors.
+                let border = draw::lighter(rgb, BORDER_LIGHT);
+                let shape = draw::shape(&path, Some(&fill), Some(&border), BORDER);
+                shape.setZPosition(1.0);
+                draw::pulse(
+                    &shape,
+                    "fillColor",
+                    &draw::darker(rgb, PULSE_DARK),
+                    &draw::lighter(rgb, PULSE_LIGHT),
+                    PULSE_SECONDS,
+                    now,
+                );
+                draw::pulse(
+                    &shape,
+                    "strokeColor",
+                    &border,
+                    &draw::lighter(rgb, 0.9),
+                    PULSE_SECONDS,
+                    now,
+                );
+                shape
+            } else {
+                let shape = draw::shape(&path, Some(&fill), None, 0.0);
+                if !taken {
+                    iv.pickable.borrow_mut().push((p.id, shape.clone(), rgb));
                 }
-                pulse.setDuration(0.7);
-                pulse.setAutoreverses(true);
-                pulse.setRepeatCount(f32::INFINITY);
-                // SAFETY: a constant Core Animation defines.
-                pulse.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
-                    kCAMediaTimingFunctionEaseInEaseOut
-                })));
-                shape.addAnimation_forKey(&pulse, Some(&NSString::from_str("pulse")));
-            }
+                shape
+            };
             root.addSublayer(&shape);
             let fg = if taken {
                 draw::rgba(0.59, 0.61, 0.71, 1.0)
@@ -236,14 +266,11 @@ impl Picker {
                 32.0,
                 p.size * 1.3,
             );
-            root.addSublayer(&draw::text(
-                &p.id.to_string(),
-                frame,
-                p.size,
-                Some(weight),
-                &fg,
-                scale,
-            ));
+            let text = draw::text(&p.id.to_string(), frame, p.size, Some(weight), &fg, scale);
+            if current {
+                text.setZPosition(2.0);
+            }
+            root.addSublayer(&text);
         }
         CATransaction::commit();
     }

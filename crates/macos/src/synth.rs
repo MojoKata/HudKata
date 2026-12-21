@@ -94,6 +94,18 @@ pub fn click(at: (f64, f64)) {
     sleep(100);
 }
 
+/// The mouse moved to `at`, in two steps, as a hand would: onto it, and a point further.
+pub fn hover(at: (f64, f64)) {
+    mouse(
+        CGEventType::MouseMoved,
+        (at.0 - 3.0, at.1 + 3.0),
+        CGMouseButton::Left,
+    );
+    sleep(60);
+    mouse(CGEventType::MouseMoved, at, CGMouseButton::Left);
+    sleep(100);
+}
+
 /// A right click at `at`.
 pub fn right_click(at: (f64, f64)) {
     mouse(CGEventType::MouseMoved, at, CGMouseButton::Right);

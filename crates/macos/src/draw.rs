@@ -52,6 +52,45 @@ pub fn muted(rgb: u32) -> CFRetained<CGColor> {
     )
 }
 
+/// A color blended toward black by `f`.
+pub fn darker(rgb: u32, f: f64) -> CFRetained<CGColor> {
+    let (r, g, b) = parts(rgb);
+    rgba(r * (1.0 - f), g * (1.0 - f), b * (1.0 - f), 1.0)
+}
+
+/// How much a button under the mouse brightens, toward white (R10.3, R10.6).
+pub const HOVER: f64 = 0.35;
+
+/// A layer's color at `key_path` pulsing from `from` to `to` and back, `seconds` each way, from
+/// `begin` (Core Animation's time), for as long as it shows.
+pub fn pulse(
+    layer: &CALayer,
+    key_path: &str,
+    from: &CGColor,
+    to: &CGColor,
+    seconds: f64,
+    begin: f64,
+) {
+    use objc2_quartz_core::{
+        CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, kCAMediaTimingFunctionEaseInEaseOut,
+    };
+    let a = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(key_path)));
+    // SAFETY: colors, as a color's values are.
+    unsafe {
+        a.setFromValue(Some(&*(from as *const CGColor as *const AnyObject)));
+        a.setToValue(Some(&*(to as *const CGColor as *const AnyObject)));
+    }
+    a.setDuration(seconds);
+    a.setAutoreverses(true);
+    a.setRepeatCount(f32::INFINITY);
+    a.setBeginTime(begin);
+    // SAFETY: a constant Core Animation defines.
+    a.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
+        kCAMediaTimingFunctionEaseInEaseOut
+    })));
+    layer.addAnimation_forKey(&a, Some(&NSString::from_str(key_path)));
+}
+
 /// A color blended toward white by `f`.
 pub fn lighter(rgb: u32, f: f64) -> CFRetained<CGColor> {
     let (r, g, b) = parts(rgb);

@@ -144,6 +144,16 @@ mod mac {
             self.within(CEILING, done)
         }
 
+        /// A picture of the screen's area `(x, y, w, h)` (points from the main display's top left),
+        /// kept with the results as `name`.png, for a person to look at.
+        fn shot(&self, name: &str, (x, y, w, h): (f64, f64, f64, f64)) {
+            let area = format!("{},{},{},{}", x.round(), y.round(), w.round(), h.round());
+            let _ = Command::new("screencapture")
+                .args(["-x", "-R", &area])
+                .arg(self.dir.join(format!("{name}.png")))
+                .status();
+        }
+
         fn start_next(&mut self) {
             let _ = std::fs::remove_file(&self.report);
             let file = |name: &str| {
@@ -288,6 +298,22 @@ mod mac {
             picking,
             run.state()["picking"].clone(),
         );
+        // R10.6: pictures of the picker, its id bordered and pulsing at two moments, 5 under the mouse.
+        let at = run.state()["pickerAt"]
+            .as_array()
+            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+        if let Some((cx, cy)) = at {
+            if let Some(p) = hudkata_core::picker::layout()
+                .into_iter()
+                .find(|p| p.id.to_string() == "5")
+            {
+                synth::hover((cx + p.at.0, cy - p.at.1));
+            }
+            let area = (cx - 200.0, cy - 200.0, 400.0, 400.0);
+            run.shot("picker-a", area);
+            sleep(600);
+            run.shot("picker-b", area);
+        }
         synth::key(code::RETURN, NONE);
         let closed = run.until(|r| r.state()["picking"].is_null());
         run.check(
@@ -394,9 +420,68 @@ mod mac {
             let corner = (spot.x + spot.w, spot.y + spot.h);
             let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
             let (rm, am) = rings::layout(count)[0].middle();
-            synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
+            let one = (corner.0 + rm * am.cos(), corner.1 - rm * am.sin());
+            // R10.5: opened by a click, it waits past the pause.
+            sleep(6_000);
+            run.check(
+                "opened by a click, HUD mode waits past 5 s",
+                run.state()["modeOpen"] == true,
+                run.state()["modeWaits"].clone(),
+            );
+            // R10.3: resting on HUD 1's sector, its label is its line in the menu bar item's menu.
+            synth::hover(one);
+            let labeled = run.until(|r| {
+                r.state()["hovered"] == "1"
+                    && r.state()["hint"]
+                        .as_str()
+                        .is_some_and(|h| h.starts_with("1  TextEdit"))
+            });
+            run.check(
+                "the mouse on HUD 1's sector: its label is its menu line",
+                labeled,
+                json!({ "hovered": run.state()["hovered"], "hint": run.state()["hint"] }),
+            );
+            sleep(700);
+            run.shot("label", (corner.0 - 620.0, corner.1 - 620.0, 620.0, 620.0));
+            synth::click(one);
             let in_ = run.until(|r| r.shown("1") == Some(true) && r.state()["modeOpen"] == false);
             run.check("a click on its sector slides it in", in_, run.hud("1"));
+
+            // R10.5: opened by the prefix, the mouse onto the rings holds HUD mode open; the prefix
+            // again closes it.
+            synth::hover((spot.x - 700.0, spot.y - 400.0));
+            sleep(300);
+            synth::prefix();
+            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            synth::hover(one);
+            let waits = run.until(|r| r.state()["modeWaits"] == true);
+            sleep(6_000);
+            run.check(
+                "by the prefix, the mouse on the rings holds HUD mode open",
+                opened && waits && run.state()["modeOpen"] == true,
+                json!({ "modeOpen": run.state()["modeOpen"], "modeWaits": run.state()["modeWaits"] }),
+            );
+            synth::hover((spot.x - 700.0, spot.y - 400.0));
+            synth::prefix();
+            let closed = run.until(|r| r.state()["modeOpen"] == false);
+            run.check(
+                "the prefix again closes it",
+                closed,
+                run.state()["modeOpen"].clone(),
+            );
+
+            // R10.5: the mouse resting where the rings come, not moving, doesn't hold HUD mode open.
+            synth::hover(one);
+            sleep(300);
+            synth::prefix();
+            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            sleep(5_600);
+            run.check(
+                "the mouse resting where the rings come: HUD mode still closes after 5 s",
+                opened && run.state()["modeOpen"] == false,
+                json!({ "modeOpen": run.state()["modeOpen"], "modeWaits": run.state()["modeWaits"] }),
+            );
+            synth::hover((spot.x - 700.0, spot.y - 400.0));
         }
 
         // R4.1, R10.4: the arrows move it to each edge.
