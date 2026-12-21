@@ -33,7 +33,7 @@ HudKata Next, the Rust app, at [\`$SHORT\`](https://github.com/$REPO/commit/$COM
 
 1. Open \`$DMG\` and drag **HudKata Next** to **Applications** (its window says how, and its **Fix Mac won't open.txt** says the rest).
 2. Quit HudKata first (its menu bar item, **Quit HudKata**): the two take the same keys, so only one runs at a time. HudKata Next won't start beside it, and quits when HudKata starts.
-3. Open HudKata Next. macOS stops it the first time: System Settings › Privacy & Security › **Open Anyway**.
+3. Allow it once, as it isn't notarized: in Terminal, \`xattr -dr com.apple.quarantine "/Applications/HudKata Next.app"\`, or open it and then System Settings › Privacy & Security › **Open Anyway**. Each new build needs this once again.
 4. Its item in the menu bar is a window's top half and **Next**; its menu quits it. It has no HUDs yet: they come as its driver is built.
 
 \`shasum -a 256 -c $DMG.sha256\` checks the download.
