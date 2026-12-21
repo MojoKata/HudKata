@@ -660,8 +660,8 @@ mod mac {
         // finds it and slides it in from its edge.
         activate("TextEdit");
         run.bind(code::UP, "1");
-        osascript("tell application \"TextEdit\" to close every document saving no");
-        let lost = run.until(|r| r.hud("1")["bound"] == false);
+        let closed = windows::focused_window(text).is_some_and(windows::close);
+        let lost = closed && run.until(|r| r.hud("1")["bound"] == false);
         synth::prefix();
         id_key(1);
         let said = |r: &Run| {

@@ -314,3 +314,14 @@ pub fn unwatch(w: WindowRef) {
         }
     });
 }
+
+/// Closes `w` as a person would, by its close button (the end-to-end tests).
+pub fn close(w: WindowRef) -> bool {
+    let Some(el) = element(w) else { return false };
+    let Some(button) = attribute(&el, "AXCloseButton").ok().and_then(as_element) else {
+        return false;
+    };
+    // SAFETY: AXPress is a button's action.
+    let e = unsafe { button.perform_action(&CFString::from_static_str("AXPress")) };
+    e == objc2_application_services::AXError::Success
+}
