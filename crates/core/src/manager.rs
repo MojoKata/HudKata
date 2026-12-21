@@ -138,6 +138,7 @@ pub struct Manager<D: Driver> {
     remembered: Option<(Pid, WindowRef)>,
     picking: Option<HudId>,
     picker_gen: u64,
+    picker_at: Option<(f64, f64)>,
     last_saved: Option<String>,
     loading: bool,
     spot: Option<(Rect, bool)>,
@@ -163,6 +164,7 @@ impl<D: Driver> Manager<D> {
             remembered: None,
             picking: None,
             picker_gen: 0,
+            picker_at: None,
             last_saved: None,
             loading: false,
             spot: None,
@@ -227,6 +229,7 @@ impl<D: Driver> Manager<D> {
             "hudWindow": self.spot.map(|(r, _)| store::kept(r)),
             "modeOpen": self.mode_open,
             "picking": self.picking.map(|p| p.to_string()),
+            "pickerAt": self.picking.and(self.picker_at).map(|(x, y)| vec![x, y]),
             "huds": huds,
             "events": self.events[from..],
         })
@@ -1903,6 +1906,7 @@ impl<D: Driver> Manager<D> {
             .collect();
         self.picking = Some(id);
         self.picker_gen += 1;
+        self.picker_at = Some(center);
         self.driver.open_picker(PickerView {
             center,
             current: id,

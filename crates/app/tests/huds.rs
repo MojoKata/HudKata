@@ -656,18 +656,109 @@ mod mac {
             }
         }
 
-        // R7.3: out of sight when HudKata quits, it comes back.
+        // R2.3, R2.4: its window closed, a HUD's id says it has gone; the document opened again, its id
+        // finds it and slides it in from its edge.
         activate("TextEdit");
         run.bind(code::UP, "1");
-        let out = run.press_id(1, false) && run.until(|_| windows::app_hidden(text));
-        run.check("bound again, it slides out", out, run.hud("1"));
-        let stopped = run.stop_next();
+        osascript("tell application \"TextEdit\" to close every document saving no");
+        let lost = run.until(|r| r.hud("1")["bound"] == false);
+        synth::prefix();
+        id_key(1);
+        let said = |r: &Run| {
+            r.state()["events"].as_array().is_some_and(|e| {
+                e.iter().any(|x| {
+                    x.as_str()
+                        .is_some_and(|s| s.contains("its window has gone"))
+                })
+            })
+        };
+        let noticed = run.until(said);
+        run.check(
+            "its window closed, its id says it has gone",
+            lost && noticed,
+            run.hud("1"),
+        );
+        let _ = Command::new("open")
+            .args(["-a", "TextEdit"])
+            .arg(&note)
+            .status();
+        let reopened = run.until(|_| frame(text).is_some());
+        sleep(800);
+        synth::prefix();
+        id_key(1);
+        let found = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true))
+            && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+        run.check(
+            "opened again, its id finds it and slides it in",
+            reopened && found,
+            json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+        );
+
+        // R10.4: Esc slides out the focused HUD.
+        sleep(800);
+        activate("TextEdit");
+        synth::prefix();
+        synth::key(code::ESCAPE, NONE);
+        let out = run.until(|r| r.shown("1") == Some(false));
+        run.check(
+            "Esc slides out the HUD that has the focus",
+            out,
+            run.hud("1"),
+        );
+
+        // R10.6: a click on an id's piece in the picker gives the HUD that id.
+        run.press_id(1, true);
+        sleep(800);
+        activate("TextEdit");
+        synth::prefix();
+        synth::key(code::DELETE, NONE);
+        run.until(|r| r.hud("1").is_null());
+        activate("TextEdit");
+        synth::prefix();
+        synth::key(code::UP, NONE);
+        run.until(|r| r.state()["picking"] == "1");
+        let at = run.state()["pickerAt"]
+            .as_array()
+            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+        if let Some((cx, cy)) = at {
+            let five = hudkata_core::picker::layout()
+                .into_iter()
+                .find(|p| p.id.to_string() == "5");
+            if let Some(p) = five {
+                synth::click((cx + p.at.0, cy - p.at.1));
+            }
+        }
+        let renamed = run.until(|r| r.hud("5")["bound"] == true && r.hud("1").is_null());
+        run.check(
+            "a click on 5 in the picker makes it HUD 5",
+            renamed,
+            run.state()["huds"].clone(),
+        );
+
+        // R7.3, R10.4: Cmd+Q in HUD mode quits, every window back first.
+        let out = run.press_id(5, false) && run.until(|_| windows::app_hidden(text));
+        run.check("HUD 5 slides out", out, run.hud("5"));
+        synth::prefix();
+        synth::key(code::Q, CGEventFlags::MaskCommand);
+        let ended = {
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            let mut done = false;
+            while Instant::now() < end && !done {
+                done = run
+                    .app
+                    .as_mut()
+                    .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
+                sleep(100);
+            }
+            done
+        };
         let visible = run.until(|_| !windows::app_hidden(text));
         run.check(
-            "quitting brings it back",
-            stopped && visible,
-            json!({ "stopped": stopped }),
+            "Cmd+Q in HUD mode quits, bringing it back",
+            ended && visible,
+            json!({ "ended": ended }),
         );
+        run.app = None;
 
         let mut errors = String::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
