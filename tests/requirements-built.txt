@@ -1,0 +1,9 @@
+# The requirement items whose code is built: scripts/requirements.py lists each one no test names
+# (docs/process/testing.md, "Requirements"). A change that builds an item, whole or in part, adds it.
+R2.2    a HUD's id and its color (crates/core/src/id.rs); binding itself is not built yet
+R3.2    the toggle (crates/core/src/toggle.rs)
+R4.2    the path (crates/core/src/slide.rs)
+R4.3    duration and easing (crates/core/src/slide.rs)
+R4.4    docked (crates/core/src/slide.rs)
+R4.5    smooth: the slide's clock (crates/core/src/slide.rs)
+R4.6    reversing (crates/core/src/slide.rs)

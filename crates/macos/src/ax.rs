@@ -4,10 +4,13 @@
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 
+use hudkata_core::geometry::Rect;
 use objc2_application_services::{AXError, AXObserver, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{
     CFRetained, CFRunLoop, CFString, CFType, CGPoint, CGRect, CGSize, kCFRunLoopDefaultMode,
 };
+
+use crate::convert;
 
 /// An Accessibility call that failed, with the call's name and its error.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,15 +63,16 @@ impl Window {
         Ok(Self(window))
     }
 
-    /// Its frame, in points from the main display's top left.
-    pub fn frame(&self) -> Result<CGRect, AxFailed> {
+    /// Its frame.
+    pub fn frame(&self) -> Result<Rect, AxFailed> {
         let origin: CGPoint = value(&*attribute(&self.0, "AXPosition")?, AXValueType::CGPoint)?;
         let size: CGSize = value(&*attribute(&self.0, "AXSize")?, AXValueType::CGSize)?;
-        Ok(CGRect { origin, size })
+        Ok(convert::rect(CGRect { origin, size }))
     }
 
-    /// Asks its app to move it, so its top left is at `to`.
-    pub fn set_position(&self, to: CGPoint) -> Result<(), AxFailed> {
+    /// Asks its app to move it, so its top left is at (`x`, `y`).
+    pub fn set_position(&self, x: f64, y: f64) -> Result<(), AxFailed> {
+        let to = CGPoint::new(x, y);
         // SAFETY: `to` is a CGPoint, as AXValueType::CGPoint says.
         let value = unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&to).cast()) }
             .ok_or(AxFailed {

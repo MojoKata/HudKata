@@ -40,8 +40,9 @@ pub fn toggle(state: State, focused: bool) -> Toggle {
 mod tests {
     use super::*;
 
+    /// R3.2: a HUD's id slides it in, slides it out, focuses it or reverses it, by its state.
     #[test]
-    fn r3_2s_table() {
+    fn each_state_does_what_r3_2s_table_says() {
         for focused in [false, true] {
             assert_eq!(toggle(State::OutOfSight, focused), Toggle::SlideIn);
             assert_eq!(toggle(State::SlidingIn, focused), Toggle::Reverse);
