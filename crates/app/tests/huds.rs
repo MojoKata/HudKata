@@ -144,6 +144,16 @@ mod mac {
             self.within(CEILING, done)
         }
 
+        /// A picture of the screen's area `(x, y, w, h)` (points from the main display's top left),
+        /// kept with the results as `name`.png, for a person to look at.
+        fn shot(&self, name: &str, (x, y, w, h): (f64, f64, f64, f64)) {
+            let area = format!("{},{},{},{}", x.round(), y.round(), w.round(), h.round());
+            let _ = Command::new("screencapture")
+                .args(["-x", "-R", &area])
+                .arg(self.dir.join(format!("{name}.png")))
+                .status();
+        }
+
         fn start_next(&mut self) {
             let _ = std::fs::remove_file(&self.report);
             let file = |name: &str| {
@@ -288,6 +298,22 @@ mod mac {
             picking,
             run.state()["picking"].clone(),
         );
+        // R10.6: pictures of the picker, its id bordered and pulsing at two moments, 5 under the mouse.
+        let at = run.state()["pickerAt"]
+            .as_array()
+            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+        if let Some((cx, cy)) = at {
+            if let Some(p) = hudkata_core::picker::layout()
+                .into_iter()
+                .find(|p| p.id.to_string() == "5")
+            {
+                synth::hover((cx + p.at.0, cy - p.at.1));
+            }
+            let area = (cx - 200.0, cy - 200.0, 400.0, 400.0);
+            run.shot("picker-a", area);
+            sleep(600);
+            run.shot("picker-b", area);
+        }
         synth::key(code::RETURN, NONE);
         let closed = run.until(|r| r.state()["picking"].is_null());
         run.check(
@@ -416,6 +442,7 @@ mod mac {
                 json!({ "hovered": run.state()["hovered"], "hint": run.state()["hint"] }),
             );
             sleep(700);
+            run.shot("label", (corner.0 - 620.0, corner.1 - 620.0, 620.0, 620.0));
             synth::click(one);
             let in_ = run.until(|r| r.shown("1") == Some(true) && r.state()["modeOpen"] == false);
             run.check("a click on its sector slides it in", in_, run.hud("1"));
