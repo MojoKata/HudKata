@@ -69,8 +69,10 @@ Mac as an app of its own. They run one at a time, as both take the same prefix.
   its grants last from build to build. Its packaging is the top-level `packaging/`, begun from a copy
   of the proof of concept's. The `dev` draft stays the proof of concept's.
 - **At the end of step 3,** the pull request that removes `poc/` makes it HudKata: `HudKata.app`,
-  `com.mojokata.hudkata`, its HUDs in `HudKata/`, in the `dev` draft, and `next` goes. Until then
-  `packaging/dmg_art.py` is a copy of `poc/packaging/dmg_art.py`, which the mockup draws through.
+  `com.mojokata.hudkata`, its HUDs in `HudKata/`, in the `dev` draft, and `next` goes.
+  `packaging/dmg_art.py` began as a copy of `poc/packaging/dmg_art.py`; the mockup draws through the
+  top-level one, whose window has room for Finder's bars (#48, 3.6), and the frozen copy keeps the
+  proof of concept's.
 
 **Built so far** (`crates/app`): the menu bar item (a window's top half filled, and "Next"), whose
 menu says what it is and quits it; and one at a time, which `crates/app/tests/one_at_a_time.rs` shows
