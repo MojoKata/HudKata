@@ -58,7 +58,7 @@ def job_log(run):
     job = next((j for j in jobs if j["name"] == JOB), None)
     if not job or job["conclusion"] != "success":
         return None
-    return gh("api", f"repos/{REPO}/actions/jobs/{job['databaseId']}/logs")
+    return gh("run", "view", "--repo", REPO, "--job", str(job["databaseId"]), "--log")
 
 
 def master_run():
