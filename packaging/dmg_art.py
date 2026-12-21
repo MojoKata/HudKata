@@ -17,8 +17,12 @@ import os
 import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-# The window, in points; its items' centers (dmgbuild's icon_locations match these).
+# The window, in points; its items' centers (dmgbuild's icon_locations match these). Below the design,
+# BARS of plain grey: room for Finder's path bar and status bar, which a Finder set to show them shows
+# whatever the .dmg asks (macOS 27), and which would otherwise cover the bottom row's names (#48, 3.6).
 WINDOW = (640, 440)
+BARS = 52
+HEIGHT = WINDOW[1] + BARS
 ICON = 112
 APP_AT, APPS_AT = (160, 160), (480, 160)
 HELP_AT, LICENSE_AT = (250, 322), (390, 322)
@@ -93,7 +97,7 @@ def write_icon(out):
 
 
 def background(scale):
-    w, h = WINDOW[0] * scale, WINDOW[1] * scale
+    w, h = WINDOW[0] * scale, HEIGHT * scale
     img = Image.new("RGB", (w, h), GREY)
     d = ImageDraw.Draw(img)
     # the arrow, from the app to Applications, just above the icons' middle
@@ -149,7 +153,7 @@ def folder(size):
 def mockup(out):
     """The window as Finder shows it: its title bar, the background, the icons and their names."""
     s = 2
-    w, h = WINDOW[0] * s, WINDOW[1] * s
+    w, h = WINDOW[0] * s, HEIGHT * s
     bar = 28 * s
     img = Image.new("RGBA", (w + 80 * s, h + bar + 80 * s), (180, 186, 200, 255))
     win = Image.new("RGBA", (w, h + bar), (0, 0, 0, 0))
