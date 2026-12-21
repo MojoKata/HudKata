@@ -92,3 +92,31 @@ impl VirtualDisplay {
         drop(self.display);
     }
 }
+
+/// The active displays' frames, as CoreGraphics has them (points from the main display's top left),
+/// without AppKit, whose list a process with no app loop doesn't keep up to date; the main first.
+pub fn frames() -> Vec<(u32, hudkata_core::geometry::Rect)> {
+    use objc2_core_graphics::{CGDisplayBounds, CGGetActiveDisplayList, CGMainDisplayID};
+    let mut ids = [0u32; 16];
+    let mut n = 0u32;
+    // SAFETY: room for 16 ids, and the count.
+    unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut n) };
+    let main = CGMainDisplayID();
+    let mut out: Vec<(u32, hudkata_core::geometry::Rect)> = ids[..n as usize]
+        .iter()
+        .map(|&id| {
+            let b = CGDisplayBounds(id);
+            (
+                id,
+                hudkata_core::geometry::Rect::new(
+                    b.origin.x,
+                    b.origin.y,
+                    b.size.width,
+                    b.size.height,
+                ),
+            )
+        })
+        .collect();
+    out.sort_by_key(|(id, _)| *id != main);
+    out
+}

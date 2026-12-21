@@ -568,9 +568,9 @@ mod mac {
         // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display unplugged, the HUD docks on
         // the main one; plugged back, it goes back.
         let mtm = objc2::MainThreadMarker::new().expect("the main thread");
-        let main = hudkata_macos::displays::displays(mtm)
+        let main = hudkata_macos::virtualdisplay::frames()
             .first()
-            .map(|d| d.frame);
+            .map(|(_, f)| *f);
         let second = hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7);
         run.check(
             "a second display, in software",
@@ -580,21 +580,21 @@ mod mac {
         if let (Some(vd), Some(main)) = (second, main) {
             let placed = vd.place(main.w as i32, 0);
             // The displays as they are now: a second one can change the main one's size.
-            let ours = |d: &hudkata_core::places::Display| d.key == "3456-1234-7";
+            let id = vd.id;
             let find = || {
-                hudkata_macos::displays::displays(mtm)
+                hudkata_macos::virtualdisplay::frames()
                     .into_iter()
-                    .find(|d| ours(d))
-                    .map(|d| d.frame)
+                    .find(|(d, _)| *d == id)
+                    .map(|(_, f)| f)
             };
             let main_now = || {
-                hudkata_macos::displays::displays(mtm)
+                hudkata_macos::virtualdisplay::frames()
                     .first()
-                    .map(|d| d.frame)
+                    .map(|(_, f)| *f)
             };
             let seen = run.within(10.0, |_| find().is_some());
             let sd = find();
-            run.check("the second display is there", seen, json!({ "placed": placed, "displays": format!("{:?}", hudkata_macos::displays::displays(mtm)) }));
+            run.check("the second display is there", seen, json!({ "placed": placed, "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()) }));
             if let Some(sd) = sd {
                 sleep(2000);
                 synth::prefix();
