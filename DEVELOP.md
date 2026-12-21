@@ -12,7 +12,7 @@ later ([`LICENSE`](LICENSE)).
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
 | The macOS proof of concept | Run in CI (below), and frozen; the final look on the owner's Mac under way ([#39](https://github.com/MojoKata/HudKata/issues/39)) |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
-| Code | The macOS proof of concept, in `poc/`; the Rust workspace, in `crates/`: the core's first modules (geometry, ids, the slide, the toggle), the macOS driver's three calls, and HudKata Next (below), the app, so far its menu bar item and one at a time, in the `next` draft |
+| Code | The macOS proof of concept, in `poc/`; the Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS driver, and HudKata Next (below), the app, which does all the proof of concept does, in the `next` draft |
 
 ## The plan of attack
 
@@ -26,11 +26,17 @@ found by trying it, not by reading. So the order is:
    the core with its tests. If the three calls go badly, only the driver crate becomes Swift. From
    its first build the app is **HudKata Next** (below), installed beside the proof of concept.
 3. **The Mac app:** the core and its fake driver (A1.2), and the macOS driver, moved over from the
-   proof of concept piece by piece, each with its tests. Once it does all that the proof of concept
-   does, one pull request makes it HudKata, `com.mojokata.hudkata`, in the `dev` build, and removes
-   `poc/`.
-4. **The rest of the requirements on macOS:** Settings (R7.2), reversing a slide (R4.6), the HUDs kept
-   across a restart (R1.4, R2.3), windows brought back after a crash (R2.7), reduced motion (R9.1).
+   proof of concept piece by piece, each with its tests, following the requirements where the two
+   differed as the owner settled them (Dec 20): all the proof of concept does, the HUDs kept across a
+   restart (R1.4, R2.3) among it, and each HUD on its own display (R4.1, R6.1, R6.5); and beside
+   them quitting at logout and shutdown (R7.3), the pictures dropped as a HUD is given back (R8.4),
+   names for screen readers (R9.2), and one HudKata at a time (R1.3, but its Settings). Once it does
+   all that, and the final look is done again with it, one pull request makes it HudKata,
+   `com.mojokata.hudkata`, in the `dev` build, and removes `poc/`.
+4. **The rest of the requirements on macOS:** Settings (R7.2) and all that hangs on it (R1.3's,
+   R2.4's starting the app, R3.6's choices, R4.3's durations, R4.7's switch, R5.5), reversing a slide
+   (R4.6), windows brought back after a crash (R2.7), reduced motion (R9.1), and full-screen apps
+   (R6.4, once the final look answers A2.6).
 5. **Linux,** in this order, each with a small proof of concept first for what A4 leaves open:
    X11, built for and tested on Linux Mint; KDE Plasma on Wayland, through the KWin script; GNOME on
    Wayland, through the GNOME Shell extension.
@@ -74,10 +80,15 @@ Mac as an app of its own. They run one at a time, as both take the same prefix.
   top-level one, whose window has room for Finder's bars (#48, 3.6), and the frozen copy keeps the
   proof of concept's.
 
-**Built so far** (`crates/app`): the menu bar item (a window's top half filled, and "Next"), whose
-menu says what it is and quits it; and one at a time, which `crates/app/tests/one_at_a_time.rs` shows
-on CI's Mac with a stand-in for the proof of concept. It slides nothing yet: that comes as the macOS
-driver is built (step 3), with the permissions it asks for.
+**Built** (step 3): all the proof of concept does, as the requirements have it since the owner
+settled where the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in,
+parking and hiding, staying docked, the frame and its tab, the id picker, the focus, each HUD on its
+own display, the HUDs kept across a restart, the menus, quitting at logout and shutdown, and one at a
+time beside the proof of concept. The core's manager does it through the macOS driver
+(`crates/core`, `crates/macos`); `crates/app/tests/huds.rs` drives it on CI's Mac as a person would,
+and `crates/app/tests/one_at_a_time.rs` keeps it out of the proof of concept's way. What only a real
+Mac shows (the slide at 120 Hz, real keyboards and displays of other scales, Spaces) is the final
+look, done again with it before it replaces the proof of concept.
 
 ## Tests
 

@@ -1,0 +1,250 @@
+//! The id picker's window (R10.6): the disc, its pieces in their colors, the HUD's id pulsing, the
+//! others' dimmed. It takes the keyboard; its keys, its clicks and the mouse coming near it are
+//! posted as events.
+
+use std::cell::{Cell, RefCell};
+use std::ptr;
+
+use hudkata_core::driver::{Event, PickerView};
+use hudkata_core::geometry::Rect;
+use hudkata_core::picker::{self, Piece, RADIUS, Shape};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{
+    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+};
+use objc2_app_kit::{NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::{
+    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, CATransaction,
+    kCAMediaTimingFunctionEaseInEaseOut,
+};
+
+use crate::dispatch::post;
+use crate::draw::{self, NAVY, Path};
+use crate::panels::{self, KeyPanel};
+
+/// The picker's pieces and their center.
+#[derive(Default)]
+pub struct PickerIvars {
+    pieces: RefCell<Vec<Piece>>,
+    center: Cell<(f64, f64)>,
+    tracking: RefCell<Option<Retained<NSTrackingArea>>>,
+}
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "HudKataPickerView"]
+    #[ivars = PickerIvars]
+    /// The picker's content.
+    pub struct PickerContent;
+
+    impl PickerContent {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _e: Option<&NSEvent>) -> bool {
+            true
+        }
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> *mut NSView {
+            // SAFETY: its superview, if any, as AppKit has it.
+            let sup = unsafe { self.superview() };
+            let p = self.convertPoint_fromView(point, sup.as_deref());
+            let (cx, cy) = self.ivars().center.get();
+            // Clicks outside the disc pass through.
+            if (p.x - cx).hypot(p.y - cy) <= RADIUS { self as *const Self as *mut NSView } else { ptr::null_mut() }
+        }
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, e: &NSEvent) {
+            post(Event::PickerKey(draw::key(e)));
+        }
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _e: &NSEvent) {}
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, e: &NSEvent) {
+            let p = self.convertPoint_fromView(e.locationInWindow(), None);
+            let (cx, cy) = self.ivars().center.get();
+            if let Some(id) = picker::hit(&self.ivars().pieces.borrow(), p.x - cx, p.y - cy) {
+                post(Event::PickerClick(id));
+            }
+        }
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            // SAFETY: the superclass's own.
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+            if let Some(t) = self.ivars().tracking.borrow_mut().take() {
+                self.removeTrackingArea(&t);
+            }
+            let options = NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::MouseMoved
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect;
+            // SAFETY: the view owns its tracking area.
+            let t = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    self.bounds(),
+                    options,
+                    Some(&*(self as *const Self as *const AnyObject)),
+                    None,
+                )
+            };
+            self.addTrackingArea(&t);
+            *self.ivars().tracking.borrow_mut() = Some(t);
+        }
+        // The mouse near it, its square's corners too, keeps it open (R10.6).
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _e: &NSEvent) {
+            post(Event::PickerNear);
+        }
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, _e: &NSEvent) {
+            post(Event::PickerNear);
+        }
+    }
+);
+
+/// The id picker.
+pub struct Picker {
+    mtm: MainThreadMarker,
+    panel: Retained<KeyPanel>,
+    view: Retained<PickerContent>,
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
+    CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
+}
+
+impl Picker {
+    /// The picker, closed.
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        let side = (RADIUS + 2.0) * 2.0;
+        let panel = panels::key_panel(mtm, Rect::new(0.0, 0.0, side, side));
+        panel.setHasShadow(true);
+        let this = PickerContent::alloc(mtm).set_ivars(PickerIvars::default());
+        let r = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side));
+        // SAFETY: NSView's designated initializer.
+        let view: Retained<PickerContent> = unsafe { msg_send![super(this), initWithFrame: r] };
+        view.setWantsLayer(true);
+        panel.setContentView(Some(&view));
+        Self { mtm, panel, view }
+    }
+
+    /// Opens it on `v`.
+    pub fn open(&mut self, v: &PickerView) {
+        let side = (RADIUS + 2.0) * 2.0;
+        let r = side / 2.0;
+        panels::place(
+            self.mtm,
+            &self.panel,
+            Rect::new(v.center.0 - r, v.center.1 - r, side, side),
+        );
+        self.view
+            .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side, side)));
+        self.view.ivars().center.set((r, r));
+        let pieces = picker::layout();
+        self.draw(&pieces, v, (r, r));
+        *self.view.ivars().pieces.borrow_mut() = pieces;
+        self.panel.makeKeyAndOrderFront(None);
+        self.panel.makeFirstResponder(Some(&self.view));
+    }
+
+    /// Closes it.
+    pub fn close(&mut self) {
+        self.panel.orderOut(None);
+    }
+
+    fn draw(&self, pieces: &[Piece], v: &PickerView, c: (f64, f64)) {
+        let root = self.view.layer().expect("layer-backed");
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        // SAFETY: its sublayers, as Core Animation has them.
+        // Collected first: removing them changes the array being read.
+        let old: Vec<_> = unsafe { root.sublayers() }
+            .map(|s| s.to_vec())
+            .unwrap_or_default();
+        for l in old {
+            l.removeFromSuperlayer();
+        }
+        let disc = Path::new().ellipse(c.0 - RADIUS, c.1 - RADIUS, RADIUS * 2.0, RADIUS * 2.0);
+        root.addSublayer(&draw::shape(
+            &disc,
+            Some(&draw::color(NAVY, 0.98)),
+            None,
+            0.0,
+        ));
+        let scale =
+            crate::displays::scale_at(self.mtm, Rect::new(v.center.0, v.center.1, 1.0, 1.0));
+        for p in pieces {
+            let path = match p.shape {
+                Shape::Arc { r0, r1, a0, a1 } => Path::new()
+                    .arc(c.0, c.1, r1, a0, a1, false)
+                    .arc(c.0, c.1, r0, a1, a0, true)
+                    .close(),
+                Shape::Pill(b) => Path::new().rounded(c.0 + b.x, c.1 + b.y, b.w, b.h, b.h / 2.0),
+            };
+            let rgb = draw::hud_color(p.id);
+            let taken = v.used.contains(&p.id);
+            let fill = if taken {
+                draw::muted(rgb)
+            } else {
+                draw::color(rgb, 1.0)
+            };
+            let shape = draw::shape(&path, Some(&fill), None, 0.0);
+            if p.id == v.current {
+                // The HUD's own id pulses gently.
+                let pulse =
+                    CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("fillColor")));
+                let from = draw::color(rgb, 1.0);
+                let to = draw::lighter(rgb, 0.45);
+                // SAFETY: colors, as a fill color's values are.
+                unsafe {
+                    pulse.setFromValue(Some(
+                        &*(objc2_core_foundation::CFRetained::as_ptr(&from).as_ptr()
+                            as *const AnyObject),
+                    ));
+                    pulse.setToValue(Some(
+                        &*(objc2_core_foundation::CFRetained::as_ptr(&to).as_ptr()
+                            as *const AnyObject),
+                    ));
+                }
+                pulse.setDuration(0.7);
+                pulse.setAutoreverses(true);
+                pulse.setRepeatCount(f32::INFINITY);
+                // SAFETY: a constant Core Animation defines.
+                pulse.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
+                    kCAMediaTimingFunctionEaseInEaseOut
+                })));
+                shape.addAnimation_forKey(&pulse, Some(&NSString::from_str("pulse")));
+            }
+            root.addSublayer(&shape);
+            let fg = if taken {
+                draw::rgba(0.59, 0.61, 0.71, 1.0)
+            } else {
+                draw::color(NAVY, 1.0)
+            };
+            let weight = 0.56; // heavy
+            let frame = rect(
+                c.0 + p.at.0 - 16.0,
+                c.1 + p.at.1 - p.size * 0.68,
+                32.0,
+                p.size * 1.3,
+            );
+            root.addSublayer(&draw::text(
+                &p.id.to_string(),
+                frame,
+                p.size,
+                Some(weight),
+                &fg,
+                scale,
+            ));
+        }
+        CATransaction::commit();
+    }
+}

@@ -15,8 +15,10 @@ R3.2. **The toggle.** A HUD's id in HUD mode does what the HUD's state calls for
 | Sliding | Reverses the slide from where it is (R4.6) |
 
 R3.3. **Focus.** A HUD that slides in becomes the front window of its app, and its app the active
-one. A HUD that slides out leaves the focus where it was before the HUD slid in, if that window
-still exists, and else with the window under it.
+one; HudKata notes the window that had the focus just before (whatever held the keyboard, a panel
+that takes it without its app becoming the active one included, as iTerm2's hotkey window does). A
+HUD that slides out, however it was told to (its id, Esc, a click on its sector, its menu), gives
+the focus back to exactly that window, if it still exists, and else to the window under it.
 
 R3.4. **HudKata's keys,** all after the prefix (R10.4):
 
@@ -27,7 +29,7 @@ R3.4. **HudKata's keys,** all after the prefix (R10.4):
 - **Esc**: slides out the HUD that had the focus, if it is shown, and closes HUD mode (R10.4).
 
 R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
-second begun within half a second of the first: **Cmd, Cmd** by default. Settings (R7.2) picks the
+second let go within half a second of the first: **Cmd, Cmd** by default. Settings (R7.2) picks the
 modifier (Cmd, Ctrl or Option) or turns the double tap off, and its side (left, right, or either,
 the default). It drops no key: whatever is typed between, or after, reaches the app in front as
 always; HUD mode then takes the keys only because its window takes the keyboard (R10.2). While

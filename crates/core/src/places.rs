@@ -1,0 +1,226 @@
+//! Where things go on the displays: the display a window is on, the parking corner (R5.2), the HUD
+//! window's spot by the Dock (R10.1), a notice by a HUD's edge (R2.4), a window capped to a display
+//! (R4.1). Frames are in points from the main display's top left, y down.
+
+use crate::geometry::Rect;
+use crate::slide::Edge;
+
+/// A display, as HudKata needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    /// What knows it again: across a restart, and unplugged and back (R6.1).
+    pub key: String,
+    /// Its name, as the system gives it, for the menus.
+    pub name: String,
+    /// Its frame.
+    pub frame: Rect,
+    /// Its usable area: less the menu bar and the Dock (R4.4).
+    pub usable: Rect,
+    /// Its pixels a point.
+    pub scale: f64,
+}
+
+/// The HUD window's size, fixed (R10.1): over what macOS keeps on screen of a window parked in the
+/// corner (87 points tall at the bottom, 40 wide at the side) and its shadow.
+pub const HUD_WINDOW: (f64, f64) = (64.0, 108.0);
+
+fn overlap(a: Rect, b: Rect) -> f64 {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
+}
+
+/// The display that holds most of `frame` (R4.1), or, none holding any of it, the main display (the
+/// first). None when there are no displays.
+pub fn display_holding(displays: &[Display], frame: Rect) -> Option<&Display> {
+    let best = displays
+        .iter()
+        .map(|d| (overlap(d.frame, frame), d))
+        .filter(|(a, _)| *a > 0.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, d)| d);
+    best.or(displays.first())
+}
+
+/// The display with `key`, or, it being gone, the main display (R6.5).
+pub fn display_or_main<'a>(displays: &'a [Display], key: &str) -> Option<&'a Display> {
+    displays.iter().find(|d| d.key == key).or(displays.first())
+}
+
+/// The bottom-right corner of the right-most display, of those as far right the lowest: no display
+/// joins it there. Where windows are parked (R5.2), and the HUD window sits (R10.1).
+pub fn parking_corner(displays: &[Display]) -> (f64, f64) {
+    displays
+        .iter()
+        .map(|d| (d.frame.x + d.frame.w, d.frame.y + d.frame.h))
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .unwrap_or((0.0, 0.0))
+}
+
+/// The HUD window's spot (R10.1): the parking corner, unless the Dock lies over it: then just above
+/// a Dock along the bottom, or just left of one on the right. Whether it is flush with the corner,
+/// rounded on its open side only, or beside the Dock, rounded all round.
+pub fn hud_window_spot(displays: &[Display], dock: Option<Rect>) -> (Rect, bool) {
+    let (cx, cy) = parking_corner(displays);
+    let (w, h) = HUD_WINDOW;
+    let mut r = Rect::new(cx - w, cy - h, w, h);
+    if let Some(d) = dock {
+        let near = Rect::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0);
+        if overlap(d, near) > 0.0 {
+            if d.w >= d.h {
+                r.y = d.y - h;
+            } else {
+                r.x = d.x - w;
+            }
+            return (r, false);
+        }
+    }
+    (r, true)
+}
+
+/// Whether a window at `frame` is parked: its top-left by the parking corner's side, the rest past
+/// the display (A2.3), as a HUD taken back after a restart may find it.
+pub fn looks_parked(frame: Rect, corner: (f64, f64)) -> bool {
+    frame.x >= corner.0 - 60.0 && frame.x + frame.w > corner.0
+}
+
+/// A window's size, no more than 90% of `display` either way; never larger (R4.1).
+pub fn capped(size: (f64, f64), display: &Display) -> (f64, f64) {
+    (
+        size.0.min((display.frame.w * 0.9).floor()),
+        size.1.min((display.frame.h * 0.9).floor()),
+    )
+}
+
+/// A window's size, made to fit `area` (R6.1); never larger.
+pub fn fitted(size: (f64, f64), area: Rect) -> (f64, f64) {
+    (size.0.min(area.w), size.1.min(area.h))
+}
+
+/// Where a notice for a HUD on `edge` of `display` goes (R2.4): 360 by 44 points, 24 in from that
+/// edge of its usable area, centered along it.
+pub fn notice(display: &Display, edge: Edge) -> Rect {
+    let (w, h, inset) = (360.0, 44.0, 24.0);
+    let u = display.usable;
+    let (mx, my) = (u.x + u.w / 2.0, u.y + u.h / 2.0);
+    let (cx, cy) = match edge {
+        Edge::Top => (mx, u.y + inset + h / 2.0),
+        Edge::Bottom => (mx, u.y + u.h - inset - h / 2.0),
+        Edge::Left => (u.x + inset + w / 2.0, my),
+        Edge::Right => (u.x + u.w - inset - w / 2.0, my),
+    };
+    Rect::new(cx - w / 2.0, cy - h / 2.0, w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display(key: &str, frame: Rect) -> Display {
+        let usable = Rect::new(frame.x, frame.y + 25.0, frame.w, frame.h - 25.0);
+        Display {
+            key: key.into(),
+            name: key.into(),
+            frame,
+            usable,
+            scale: 2.0,
+        }
+    }
+
+    fn three() -> Vec<Display> {
+        vec![
+            display("main", Rect::new(0.0, 0.0, 1440.0, 900.0)),
+            display("left", Rect::new(-1920.0, 0.0, 1920.0, 1080.0)),
+            display("right", Rect::new(1440.0, 0.0, 1280.0, 800.0)),
+        ]
+    }
+
+    /// R4.1: a HUD takes the display holding most of its window.
+    #[test]
+    fn the_display_holding_most_of_a_window() {
+        let d = three();
+        let frame = Rect::new(1300.0, 100.0, 400.0, 300.0); // 140 on main, 260 on right
+        assert_eq!(display_holding(&d, frame).unwrap().key, "right");
+        let off = Rect::new(9000.0, 9000.0, 10.0, 10.0);
+        assert_eq!(display_holding(&d, off).unwrap().key, "main");
+        assert!(display_holding(&[], frame).is_none());
+    }
+
+    /// R6.5: a HUD whose display has gone goes to the main display.
+    #[test]
+    fn a_gone_display_falls_back_to_the_main() {
+        let d = three();
+        assert_eq!(display_or_main(&d, "left").unwrap().key, "left");
+        assert_eq!(display_or_main(&d, "unplugged").unwrap().key, "main");
+    }
+
+    /// R5.2: the parking corner is the right-most display's bottom right.
+    #[test]
+    fn the_parking_corner_is_the_right_most_displays() {
+        assert_eq!(parking_corner(&three()), (2720.0, 800.0));
+        // Two as far right: the lower.
+        let stacked = vec![
+            display("a", Rect::new(0.0, 0.0, 1000.0, 800.0)),
+            display("b", Rect::new(0.0, 800.0, 1000.0, 800.0)),
+        ];
+        assert_eq!(parking_corner(&stacked), (1000.0, 1600.0));
+        assert_eq!(parking_corner(&[]), (0.0, 0.0));
+    }
+
+    /// R10.1: in the corner, or just above a Dock along the bottom, or left of one on the right.
+    #[test]
+    fn the_hud_window_sits_by_the_dock() {
+        let d = vec![display("main", Rect::new(0.0, 0.0, 1440.0, 900.0))];
+        assert_eq!(
+            hud_window_spot(&d, None),
+            (Rect::new(1376.0, 792.0, 64.0, 108.0), true)
+        );
+        let bottom = Rect::new(300.0, 830.0, 840.0, 70.0);
+        assert_eq!(
+            hud_window_spot(&d, Some(bottom)),
+            (Rect::new(1376.0, 792.0, 64.0, 108.0), true)
+        );
+        let wide = Rect::new(100.0, 830.0, 1340.0, 70.0);
+        assert_eq!(
+            hud_window_spot(&d, Some(wide)),
+            (Rect::new(1376.0, 722.0, 64.0, 108.0), false)
+        );
+        let right = Rect::new(1370.0, 100.0, 70.0, 800.0);
+        assert_eq!(
+            hud_window_spot(&d, Some(right)),
+            (Rect::new(1306.0, 792.0, 64.0, 108.0), false)
+        );
+    }
+
+    #[test]
+    fn a_parked_window_is_known_by_where_it_is() {
+        let corner = (1440.0, 900.0);
+        assert!(looks_parked(Rect::new(1400.0, 813.0, 600.0, 400.0), corner));
+        assert!(!looks_parked(Rect::new(400.0, 300.0, 600.0, 400.0), corner));
+    }
+
+    /// R4.1: no more than 90% of the display, never larger. R6.1: fitted to its area.
+    #[test]
+    fn caps_and_fits() {
+        let d = display("main", Rect::new(0.0, 0.0, 1440.0, 900.0));
+        assert_eq!(capped((2000.0, 300.0), &d), (1296.0, 300.0));
+        assert_eq!(fitted((2000.0, 300.0), d.usable), (1440.0, 300.0));
+        assert_eq!(fitted((200.0, 2000.0), d.usable), (200.0, 875.0));
+    }
+
+    /// R2.4: a notice near the edge it would have come from.
+    #[test]
+    fn a_notice_sits_by_its_edge() {
+        let d = display("main", Rect::new(0.0, 0.0, 1440.0, 900.0));
+        assert_eq!(notice(&d, Edge::Top), Rect::new(540.0, 49.0, 360.0, 44.0));
+        assert_eq!(
+            notice(&d, Edge::Bottom),
+            Rect::new(540.0, 832.0, 360.0, 44.0)
+        );
+        assert_eq!(notice(&d, Edge::Left), Rect::new(24.0, 440.5, 360.0, 44.0));
+        assert_eq!(
+            notice(&d, Edge::Right),
+            Rect::new(1056.0, 440.5, 360.0, 44.0)
+        );
+    }
+}

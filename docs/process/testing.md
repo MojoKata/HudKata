@@ -116,7 +116,11 @@ its `ci` job is the one check the master branch requires.
   They check what came of what they did (the window moved, the still's size, HudKata Next refusing
   to start beside the proof of concept and stepping aside when it starts); what they measured
   (times, pixels) is kept as the run's `macos-results` and fails nothing, as it varies with the
-  runner's load. Then it packages HudKata Next's `.dmg` (`packaging/package.sh`), so a change that
+  runner's load. `crates/app/tests/huds.rs` runs HudKata Next as the app, with TextEdit and Finder,
+  pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
+  and reads what came of each step from the windows, through Accessibility, and from the state the
+  app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
+  panicked. Then it packages HudKata Next's `.dmg` (`packaging/package.sh`), so a change that
   breaks the packaging fails before it merges.
 - **`next`,** on a push to master that changes the Rust app or its packaging: that `.dmg` as the
   draft pre-release `next` (`packaging/release-next.sh`; DEVELOP.md, "HudKata Next").

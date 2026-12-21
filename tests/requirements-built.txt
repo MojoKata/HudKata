@@ -1,9 +1,41 @@
 # The requirement items whose code is built: scripts/requirements.py lists each one no test names
 # (docs/process/testing.md, "Requirements"). A change that builds an item, whole or in part, adds it.
-R2.2    a HUD's id and its color (crates/core/src/id.rs); binding itself is not built yet
-R3.2    the toggle (crates/core/src/toggle.rs)
-R4.2    the path (crates/core/src/slide.rs)
-R4.3    duration and easing (crates/core/src/slide.rs)
-R4.4    docked (crates/core/src/slide.rs)
-R4.5    smooth: the slide's clock (crates/core/src/slide.rs)
-R4.6    reversing (crates/core/src/slide.rs)
+R1.3    one at a time; its Settings come with them (step 4)
+R1.4    the HUDs kept (crates/core/src/store.rs, manager.rs)
+R2.1    a HUD: a window, its id, edge and display
+R2.2    binding, a HUD's id and its color
+R2.3    knowing the window again (crates/core/src/fingerprint.rs, manager.rs)
+R2.4    a window that has gone; starting its app comes with Settings (step 4)
+R2.5    giving it back
+R2.6    staying docked, resized by its tab
+R2.8    after a restart
+R3.1    one prefix
+R3.2    the toggle
+R3.3    the focus
+R3.4    HudKata's keys
+R3.6    the prefix (Cmd, Cmd; its choices come with Settings, step 4)
+R4.1    the edge and the display
+R4.2    the path
+R4.3    duration and easing (200 ms; set per HUD with Settings, step 4)
+R4.4    docked
+R4.5    smooth: the slide's clock
+R4.6    reversing: the core's slide only; pressing during a slide comes in step 4
+R4.7    sliding out when the focus leaves
+R4.8    a picture looks like the window
+R4.9    the frame and its tab
+R5.1    the way to slide: on macOS, a still picture
+R5.2    out of sight
+R5.3    the handover
+R6.1    which display
+R6.3    Spaces
+R6.5    a display that goes away
+R7.1    the menu bar item's menu (Settings… with Settings, step 4)
+R7.3    quitting brings every window back
+R8.1    permissions on macOS
+R8.4    pictures dropped when a HUD is given back
+R10.1   the HUD window
+R10.2   opening HUD mode
+R10.3   the HUDs on rings
+R10.4   the keys in HUD mode
+R10.5   closing HUD mode
+R10.6   the id picker

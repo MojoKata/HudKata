@@ -1,0 +1,98 @@
+//! The displays, in points from the main display's top left (Accessibility's coordinates), and where
+//! the Dock is.
+
+use hudkata_core::geometry::Rect;
+use hudkata_core::places::Display;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSRunningApplication, NSScreen};
+use objc2_core_graphics::{CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber};
+use objc2_foundation::{NSNumber, NSRect, NSString};
+
+use crate::ax;
+
+/// The main display's height: AppKit's frames grow up from its bottom, Accessibility's down from its
+/// top.
+pub fn main_height(mtm: MainThreadMarker) -> f64 {
+    NSScreen::screens(mtm)
+        .iter()
+        .next()
+        .map(|s| s.frame().size.height)
+        .unwrap_or(0.0)
+}
+
+/// An AppKit frame as Accessibility's.
+pub fn to_ax(r: NSRect, main_height: f64) -> Rect {
+    Rect::new(
+        r.origin.x,
+        main_height - (r.origin.y + r.size.height),
+        r.size.width,
+        r.size.height,
+    )
+}
+
+/// An Accessibility frame as AppKit's.
+pub fn to_appkit(r: Rect, main_height: f64) -> NSRect {
+    NSRect::new(
+        objc2_foundation::NSPoint::new(r.x, main_height - (r.y + r.h)),
+        objc2_foundation::NSSize::new(r.w, r.h),
+    )
+}
+
+fn display_id(s: &NSScreen) -> u32 {
+    let desc = s.deviceDescription();
+    desc.objectForKey(&NSString::from_str("NSScreenNumber"))
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .map(|n| n.unsignedIntValue())
+        .unwrap_or(0)
+}
+
+/// The displays, the main one first.
+pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
+    let h = main_height(mtm);
+    NSScreen::screens(mtm)
+        .iter()
+        .map(|s| {
+            let id = display_id(&s);
+            // What knows a display again: its maker, model and serial; the system's own id for one
+            // with none of them.
+            let (v, m, n) = (
+                CGDisplayVendorNumber(id),
+                CGDisplayModelNumber(id),
+                CGDisplaySerialNumber(id),
+            );
+            let key = if v == 0 && m == 0 && n == 0 {
+                format!("display-{id}")
+            } else {
+                format!("{v:x}-{m:x}-{n:x}")
+            };
+            Display {
+                key,
+                name: s.localizedName().to_string(),
+                frame: to_ax(s.frame(), h),
+                usable: to_ax(s.visibleFrame(), h),
+                scale: s.backingScaleFactor(),
+            }
+        })
+        .collect()
+}
+
+/// The Dock's bar, as Accessibility has it (an AXList among the Dock's children), if it shows on a
+/// display; none while it's hidden.
+pub fn dock(mtm: MainThreadMarker) -> Option<Rect> {
+    let dock = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
+        "com.apple.dock",
+    ));
+    let pid = dock.iter().next()?.processIdentifier();
+    let screens: Vec<Rect> = displays(mtm).into_iter().map(|d| d.frame).collect();
+    ax::children_frames(pid, "AXList")
+        .into_iter()
+        .find(|f| f.w > 20.0 && f.h > 20.0 && screens.iter().any(|s| s.intersects(*f)))
+}
+
+/// The pixels a point of the display holding most of `r`.
+pub fn scale_at(mtm: MainThreadMarker, r: Rect) -> f64 {
+    let all = displays(mtm);
+    hudkata_core::places::display_holding(&all, r)
+        .map(|d| d.scale)
+        .unwrap_or(2.0)
+}

@@ -1,0 +1,387 @@
+//! The one way from the core to a platform (A1.2): everything HudKata does to other apps' windows,
+//! its pictures and overlay, its own windows, and its clock, behind the [`Driver`] trait; and what the
+//! platform tells it, as [`Event`]s the app hands to the [`crate::manager::Manager`]. A fake driver,
+//! whose windows are records, runs the core's tests.
+//!
+//! Frames are in points from the main display's top left, y down.
+
+use std::time::Duration;
+
+use crate::geometry::Rect;
+use crate::id::HudId;
+use crate::places::Display;
+use crate::prefix::Modifiers;
+use crate::rings::Sector;
+use crate::slide::{Direction, Edge};
+
+/// A process.
+pub type Pid = i32;
+
+/// A window of another app, as the driver knows it: the same window has the same reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowRef(pub u64);
+
+/// A picture of a window the driver holds (R8.4: in memory only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PictureRef(pub u64);
+
+/// What a window is now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    /// Its app.
+    pub app: Pid,
+    /// Its frame.
+    pub frame: Rect,
+    /// Its title.
+    pub title: String,
+    /// The file it shows, if it says.
+    pub document: Option<String>,
+    /// Whether it is minimized.
+    pub minimized: bool,
+}
+
+/// A key pressed while one of HudKata's own windows has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// A letter or digit, as typed (either case).
+    Char(char),
+    /// Esc.
+    Escape,
+    /// Return or Enter.
+    Return,
+    /// ⌫.
+    Delete,
+    /// ⌦.
+    ForwardDelete,
+    /// ↑.
+    Up,
+    /// ↓.
+    Down,
+    /// ←.
+    Left,
+    /// →.
+    Right,
+    /// Any other.
+    Other,
+}
+
+/// A key and the modifiers held with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPress {
+    /// The key.
+    pub key: Key,
+    /// The modifiers.
+    pub mods: Modifiers,
+}
+
+impl KeyPress {
+    /// `key` with no modifiers.
+    pub fn plain(key: Key) -> Self {
+        Self {
+            key,
+            mods: Modifiers::NONE,
+        }
+    }
+}
+
+/// A choice in one of HudKata's menus.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Choice {
+    /// A HUD to another edge (R4.1, R10.3).
+    Edge(HudId, Edge),
+    /// A HUD to another display, by its key (R4.1, R10.3).
+    Display(HudId, String),
+    /// A HUD's pin on or off (R4.9).
+    Pin(HudId),
+    /// The id picker on a HUD (R10.6).
+    ChangeId(HudId),
+    /// A HUD given back (R2.5).
+    Remove(HudId),
+    /// A HUD slid in or out, from the menu bar item's menu (R7.1).
+    Toggle(HudId),
+    /// The front window made a HUD, from the menu bar item's menu (R7.1).
+    MakeHud,
+    /// HudKata quits (R7.3).
+    Quit,
+}
+
+/// A line of a menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuEntry {
+    /// A choice, with a check by it or not.
+    Item {
+        /// What it says.
+        title: String,
+        /// Whether it is checked.
+        checked: bool,
+        /// What it does.
+        choice: Choice,
+    },
+    /// A line between groups.
+    Separator,
+}
+
+/// A time HudKata asked the driver to wake it at.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Timer {
+    /// HUD mode closes, five seconds after its last key, unless a later key moved it (R10.5).
+    CloseMode(u64),
+    /// The id picker closes by itself (R10.6), unless the mouse came near it since.
+    ClosePicker(u64),
+    /// The focus has settled for a HUD: judged now (R4.7).
+    Settle(HudId, u64),
+    /// A HUD's window moved or resized by the user: put back on its edge once still (R2.6).
+    Redock(HudId),
+    /// A parked window moved by the system: put back once still (R5.2).
+    Repark(HudId),
+    /// A look at which app has the keyboard, while a HUD is shown (R4.7).
+    Keyboard,
+    /// The HUDs written, if they changed (R1.4).
+    Save,
+    /// A look at where the Dock is (R10.1).
+    Dock,
+}
+
+/// What the platform tells HudKata.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The modifiers held changed, anywhere (R3.6).
+    Flags(Modifiers),
+    /// A key went down, anywhere.
+    KeyDown,
+    /// The HUD window clicked (R10.1).
+    HudWindowClick,
+    /// The HUD window right-clicked (R10.1).
+    HudWindowMenu,
+    /// The HUD window let the keyboard go: a click outside, in HUD mode (R10.5).
+    HudWindowResigned,
+    /// A key in HUD mode (R10.4).
+    ModeKey(KeyPress),
+    /// A HUD's sector clicked in HUD mode (R10.3).
+    SectorClick(HudId),
+    /// A HUD's sector right-clicked in HUD mode (R10.3).
+    SectorMenu(HudId),
+    /// A HUD's frame's tab clicked (R4.9).
+    TabClick(HudId),
+    /// A HUD's frame's tab grabbed (true) or let go.
+    TabGrab(HudId, bool),
+    /// A HUD's frame's tab dragged: the whole drag since it was grabbed, x right, y down.
+    TabDrag(HudId, f64, f64),
+    /// A HUD's frame's tab right-clicked (R4.9).
+    TabMenu(HudId),
+    /// A menu's choice.
+    Chose(Choice),
+    /// A key while the id picker has the keyboard (R10.6).
+    PickerKey(KeyPress),
+    /// An id's piece clicked in the id picker.
+    PickerClick(HudId),
+    /// The mouse came near the id picker.
+    PickerNear,
+    /// A watched window moved.
+    Moved(WindowRef),
+    /// A watched window resized.
+    Resized(WindowRef),
+    /// A watched window closed.
+    Closed(WindowRef),
+    /// The focus moved in an app with a watched window: another window, or the app activated or
+    /// not.
+    FocusMoved(Pid),
+    /// An app quit.
+    AppQuit(Pid),
+    /// The user went to another Space (R6.3).
+    SpaceChanged,
+    /// The displays changed (R6.5, R10.1).
+    DisplaysChanged,
+    /// A mouse button went down outside HudKata, at a point (R4.9).
+    MouseDown(f64, f64),
+    /// A time HudKata asked for.
+    Timer(Timer),
+    /// HudKata is to quit: Quit, Cmd+Q, Ctrl+C in a terminal, logging out or shutting down (R7.3).
+    Quit,
+}
+
+/// What a press outside HudKata lands on, for a shown HUD's frame (R4.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressTarget {
+    /// The HUD's own window, its sheets or menus, the menu bar or the Dock: the frame stays.
+    Keeps,
+    /// Another window: the frame goes at once.
+    Other,
+}
+
+/// A HUD's sector in HUD mode (R10.3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectorView {
+    /// The HUD's id.
+    pub id: HudId,
+    /// Its window's app, for the icon; none, its window has gone.
+    pub app: Option<Pid>,
+    /// Its app's bundle id, for the icon of a HUD whose window has gone.
+    pub bundle: Option<String>,
+    /// Where it is on the rings.
+    pub sector: Sector,
+}
+
+/// A shown HUD's frame (R4.9).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameView {
+    /// The HUD's id: the tab shows it, in its color.
+    pub id: HudId,
+    /// Its window's frame.
+    pub window: Rect,
+    /// Its edge: the frame is open there.
+    pub edge: Edge,
+    /// Pinned: the tab's colors flipped.
+    pub pinned: bool,
+    /// Just above this window, at the windows' level, as a pinned HUD's is without the focus; none,
+    /// above every window.
+    pub above: Option<WindowRef>,
+}
+
+/// The id picker as it opens (R10.6).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerView {
+    /// Its center.
+    pub center: (f64, f64),
+    /// The HUD's id, which pulses.
+    pub current: HudId,
+    /// The other HUDs' ids, dimmed.
+    pub used: Vec<HudId>,
+}
+
+/// Everything the core needs of a platform. Calls that wait (a slide, a window going) run the
+/// platform's event loop meanwhile; events that come then reach the manager after.
+pub trait Driver {
+    /// Now, on a clock that only goes forward.
+    fn now(&self) -> Duration;
+    /// Says what happened, for a developer (R1.4: to standard output, never to a file).
+    fn log(&mut self, text: &str);
+    /// Wakes HudKata with `timer` after `delay`.
+    fn after(&mut self, delay: Duration, timer: Timer);
+    /// Lets the platform run for `seconds`.
+    fn pump(&mut self, seconds: f64);
+
+    /// The displays, the main one first.
+    fn displays(&self) -> Vec<Display>;
+    /// The Dock's frame, if it shows.
+    fn dock(&self) -> Option<Rect>;
+
+    /// HudKata's own process.
+    fn our_app(&self) -> Pid;
+    /// The app that has the keyboard: a panel can take it without its app being the active one.
+    fn keyboard_app(&self) -> Option<Pid>;
+    /// The active app.
+    fn frontmost_app(&self) -> Option<Pid>;
+    /// Makes `app` the active one.
+    fn activate(&mut self, app: Pid);
+    /// Whether `app` is hidden.
+    fn app_hidden(&self, app: Pid) -> bool;
+    /// Hides `app` or shows it, and waits until it is.
+    fn set_app_hidden(&mut self, app: Pid, hidden: bool);
+    /// `app`'s name.
+    fn app_name(&self, app: Pid) -> Option<String>;
+    /// `app`'s bundle id.
+    fn bundle(&self, app: Pid) -> Option<String>;
+    /// The running apps with bundle id `bundle`.
+    fn apps_with(&self, bundle: &str) -> Vec<Pid>;
+    /// When `app` started, in seconds since 1970; none, no such process.
+    fn started(&self, app: Pid) -> Option<f64>;
+
+    /// `app`'s focused window, or else its main window.
+    fn focused_window(&self, app: Pid) -> Option<WindowRef>;
+    /// `app`'s windows that the platform lists on the Space the user is on.
+    fn windows(&self, app: Pid) -> Vec<WindowRef>;
+    /// A window as it is now; none, it has gone.
+    fn window(&self, w: WindowRef) -> Option<Window>;
+    /// The window server's number for `w` while it is on the screen here; none, it isn't.
+    fn number(&self, w: WindowRef) -> Option<u32>;
+    /// The window of `app` with `number`, if it lives, on any Space (R2.3).
+    fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef>;
+    /// The frames of `app`'s windows on the screen, front to back.
+    fn front_to_back(&self, app: Pid) -> Vec<Rect>;
+    /// Moves `w`'s top left to (x, y).
+    fn set_position(&mut self, w: WindowRef, x: f64, y: f64);
+    /// Sizes `w`.
+    fn set_size(&mut self, w: WindowRef, width: f64, height: f64);
+    /// Minimizes `w` or not.
+    fn set_minimized(&mut self, w: WindowRef, minimized: bool);
+    /// Brings `w` to the front of its app's windows.
+    fn raise(&mut self, w: WindowRef);
+    /// Starts telling HudKata of `w` moving, resizing and closing, and of its app's focus moving.
+    fn watch(&mut self, w: WindowRef);
+    /// Stops.
+    fn unwatch(&mut self, w: WindowRef);
+    /// Whether a mouse button is down.
+    fn mouse_down(&self) -> bool;
+    /// What a press at `at` lands on, for the HUD of `w`, a window of `app`.
+    fn press_target(&self, at: (f64, f64), app: Pid, w: WindowRef) -> PressTarget;
+    /// Waits up to `seconds` for `w` to be on the screen, or off it; how long it took, in ms.
+    fn wait_on_screen(&mut self, w: WindowRef, on: bool, seconds: f64) -> f64;
+    /// Waits up to a second for `w` to be away from `from`, or at `to`; how long, in ms.
+    fn wait_moved(&mut self, w: WindowRef, from: Option<(f64, f64)>, to: Option<(f64, f64)>)
+    -> f64;
+
+    /// A still of `w`, at `frame`, with its own shadow, at `scale`, and where the window is in it
+    /// (R4.8, A2.4); none if it can't be had.
+    fn picture(&mut self, w: WindowRef, frame: Rect, scale: f64) -> Option<(PictureRef, Rect)>;
+    /// A still of `w` alone, for a window on another Space (R6.3.2).
+    fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef>;
+    /// Lets a picture go (R8.4).
+    fn drop_picture(&mut self, p: PictureRef);
+    /// Shows `p` in the overlay of `display`, the window in it (`window_in`) at `at`, or past `beyond`;
+    /// with its shadow or not; just above window `above`, or above every window.
+    #[allow(clippy::too_many_arguments)]
+    fn overlay_show(
+        &mut self,
+        display: &Display,
+        p: PictureRef,
+        window_in: Rect,
+        at: Rect,
+        beyond: Option<Edge>,
+        shadow: bool,
+        above: Option<WindowRef>,
+    );
+    /// The picture with its shadow, or without, the window staying where it is.
+    fn overlay_shadow(&mut self, on: bool);
+    /// Slides the picture to the window at `to`, or past `beyond`, over `duration`, easing as
+    /// `direction` does (R4.3), and returns once it has.
+    fn overlay_slide(
+        &mut self,
+        to: Rect,
+        beyond: Option<Edge>,
+        direction: Direction,
+        duration: Duration,
+    );
+    /// Hides the overlay.
+    fn overlay_hide(&mut self);
+
+    /// Places the HUD window (R10.1), flush with its corner or not.
+    fn place_hud_window(&mut self, spot: Rect, flush: bool);
+    /// Opens HUD mode: the quarter-disc, the sectors, the keyboard (R10.2).
+    fn open_mode(&mut self, sectors: Vec<SectorView>);
+    /// Closes HUD mode (R10.5).
+    fn close_mode(&mut self);
+    /// Whether HudKata's HUD window has the keyboard: HUD mode, or the HUD window pressed.
+    fn hud_window_has_keyboard(&self) -> bool;
+    /// Opens the id picker (R10.6).
+    fn open_picker(&mut self, view: PickerView);
+    /// Closes it.
+    fn close_picker(&mut self);
+    /// Shows a HUD's frame (R4.9), or moves it.
+    fn show_frame(&mut self, view: FrameView);
+    /// Hides a HUD's frame.
+    fn hide_frame(&mut self, id: HudId);
+    /// Shows a short notice (R2.4).
+    fn notice(&mut self, text: &str, at: Rect);
+    /// Pops up a menu where the mouse is.
+    fn menu(&mut self, entries: Vec<MenuEntry>);
+    /// Sets the menu bar item's menu (R7.1).
+    fn status_menu(&mut self, entries: Vec<MenuEntry>);
+
+    /// Writes the settings file (R1.4).
+    fn save(&mut self, text: &str);
+    /// Reads it.
+    fn load(&self) -> Option<String>;
+    /// Ends HudKata, once the manager has brought every window back.
+    fn quit(&mut self);
+}

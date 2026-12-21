@@ -1,12 +1,14 @@
 # R2. HUDs
 
-R2.1. A **HUD** is one window bound to a hotkey (R3), an edge (R4.1) and a display (R6.1). The user
+R2.1. A **HUD** is one window bound to a hotkey (R3), an edge (R4.1) and a display (R4.1, R6.1). The user
 has as many HUDs as they like, each with its own hotkey. A window is in one HUD at most.
 
 R2.2. **Binding.** The user binds the window that has the focus: in HUD mode, by an arrow key, which
 picks the edge it slides on (R10.4). It takes the next free **id**, 1 to 9, then 0, then A to Z (36
-HUDs at most), and that id's color, slides to its docked place on the HUD's edge (R4.4), and stays
-shown; the id picker then opens on it, to choose another id (R10.6). Letters are typed in either
+HUDs at most), and that id's color, and is docked at once on the HUD's edge of the display it is
+on (R4.1, R4.4), and stays shown; the id picker then opens on it, to choose another id (R10.6).
+HudKata keeps the frame the window had before it was bound, so giving the HUD back (R2.5) puts the
+window there, even after a restart. Letters are typed in either
 case and shown in capitals. The colors are six from the LCARS palette, the id in place *n* of that
 order taking color (*n* − 1) mod 6, the same in HUD mode, on the frame, on its tab and in the id
 picker: blue #5F94D5, amber #E2B149, pale blue #8EB4C8, slate #65809E, rose #BC6D68, grey-blue
@@ -24,14 +26,17 @@ R2.3. **Knowing the window again.** A HUD knows its window in two ways:
   fingerprint.** The window's app must match: its bundle id on macOS, its executable path on
   Windows, its app id or `WM_CLASS` on Linux. Then the windows of that app are scored, in this
   order, by the strongest hint the platform gives (on macOS the file a document window shows,
-  `AXDocument`; on X11 `WM_WINDOW_ROLE`; on Windows the window's class), the title pattern (by
-  default any title), and the window's last shown frame (an app that restores its windows puts them
-  back where they were). The best score wins; of windows that tie, the front-most.
+  `AXDocument`; on X11 `WM_WINDOW_ROLE`; on Windows the window's class), the title (its title
+  pattern, R7.2, or by default the title the window last had), and the window's last shown frame (an
+  app that restores its windows puts them back where they were). Every running copy of the app is
+  searched, and a minimized window isn't a candidate. The best score wins; of windows that tie, the
+  front-most.
 
 R2.4. **A window that has gone.** When a HUD's id (R10.4) finds no window:
 
 - if its app runs and has a window that matches its fingerprint (R2.3), the HUD binds the best one
-  and slides it in;
+  and slides it in from its edge, as its id slides any HUD in: its picture taken where it stands,
+  the window put out of sight, then slid in;
 - else, if the user turned on **Start the app when it isn't running** for this HUD, HudKata starts
   the app and binds its first window that matches, sliding it in once it shows;
 - else HudKata shows a short notice saying the window has gone, near the edge it would have come
@@ -47,9 +52,10 @@ R2.6. **A shown HUD stays on its edge.** The user uses it as any other window, b
 
 - **It isn't moved.** HudKata keeps the window from being dragged away from its place; where the
   platform can't stop a drag, HudKata puts the window back on its edge when the user lets go.
-- **It is resized on its other sides.** The user can resize the window on every side but the one
-  against the edge, and HudKata keeps the size; where the platform can't stop a resize on that
-  side, HudKata keeps the window against its edge, at its new size.
+- **It is resized by its frame's tab** (R4.9), staying docked and centered on its edge, never by its
+  own edges; where the platform can't stop a resize by an edge, HudKata puts the window back on its
+  edge at its new size. The tab keeps the window at least 160 × 120 points, and within the
+  display's usable area (R4.4).
 - **A drag the system tiles keeps its size.** macOS 15 tiles a window dragged near a display's
   edge (to half the display, say); a HUD's window goes back to its edge at the size it had before
   the drag.
@@ -65,5 +71,6 @@ R2.8. **After a restart.** When HudKata starts, each HUD in its settings (R1.4) 
 (R2.3): by the system's id while the window lives; by its fingerprint only on a strong match, the
 hint or the last shown frame. A weaker match waits for the HUD's id (R2.4), so a wrong guess never
 hides a window the user didn't ask for. Each HUD that has its window then goes out of sight with no
-slide, but a pinned one (R4.9), which stays shown at its docked place, with no slide. A HUD whose
-window isn't found keeps its id, and waits for it.
+slide (docked first, for its picture), but a pinned one (R4.9), which stays shown at its docked
+place, with no slide, and a minimized one, which is left as it is. A HUD whose window isn't found
+keeps its id, and waits for it.

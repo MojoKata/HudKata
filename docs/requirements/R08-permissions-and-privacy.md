@@ -1,9 +1,12 @@
 # R8. Permissions and privacy
 
 R8.1. **macOS.** HudKata needs **Accessibility** to move, hide and focus other apps' windows, and
-asks for it when the first HUD is bound. It asks for **Screen Recording** when a HUD first needs a
-picture (R5.1), and says that macOS will ask the user again from time to time (A2.4). Without Screen
-Recording, a HUD that needs a picture shows and hides at once (R5.1).
+**Screen Recording** for its pictures (R5.1; every slide on macOS needs one, and the permission
+takes effect only once HudKata starts again). So it asks for both together as it starts, when
+either is missing: one alert, with a button to each one's place in System Settings, that says to
+turn HudKata on in both and open it again, and that macOS will ask the user again from time to time
+whether to keep allowing Screen Recording (A2.4); then it quits. If Screen Recording is lost later
+(that reminder declined), a HUD shows and hides at once (R5.1) instead of failing.
 
 R8.2. **Windows.** HudKata needs no permission. It can't move a window of an app running as
 administrator while HudKata isn't, so binding one is refused, with that reason (A3.2).

@@ -29,7 +29,7 @@ impl std::fmt::Display for AxFailed {
 
 impl std::error::Error for AxFailed {}
 
-fn check(call: &'static str, error: AXError) -> Result<(), AxFailed> {
+pub(crate) fn check(call: &'static str, error: AXError) -> Result<(), AxFailed> {
     if error == AXError::Success {
         Ok(())
     } else {
@@ -91,7 +91,10 @@ impl Window {
     }
 }
 
-fn attribute(element: &AXUIElement, name: &'static str) -> Result<CFRetained<CFType>, AxFailed> {
+pub(crate) fn attribute(
+    element: &AXUIElement,
+    name: &'static str,
+) -> Result<CFRetained<CFType>, AxFailed> {
     let name_cf = CFString::from_static_str(name);
     let mut out: *const CFType = ptr::null();
     // SAFETY: `out` is a valid place for the value, which the call returns retained.
@@ -105,7 +108,7 @@ fn attribute(element: &AXUIElement, name: &'static str) -> Result<CFRetained<CFT
     Ok(unsafe { CFRetained::from_raw(out) })
 }
 
-fn value<T: Default>(value: &CFType, kind: AXValueType) -> Result<T, AxFailed> {
+pub(crate) fn value<T: Default>(value: &CFType, kind: AXValueType) -> Result<T, AxFailed> {
     let value = value.downcast_ref::<AXValue>().ok_or(AxFailed {
         call: "an AXValue",
         error: 0,
@@ -214,4 +217,40 @@ pub fn run_until(seconds: f64, mut done: impl FnMut() -> bool) {
         // SAFETY: reading a constant CFString CoreFoundation defines.
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, left.min(0.05), true);
     }
+}
+
+/// The frames of `pid`'s children with `role` (the Dock's bar is its AXList).
+pub fn children_frames(pid: libc::pid_t, role: &'static str) -> Vec<Rect> {
+    // SAFETY: any pid makes an element.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    let Ok(children) = attribute(&app, "AXChildren") else {
+        return Vec::new();
+    };
+    let Ok(children) = children.downcast::<objc2_core_foundation::CFArray>() else {
+        return Vec::new();
+    };
+    // SAFETY: AXChildren is an array of elements.
+    let children: CFRetained<objc2_core_foundation::CFArray<AXUIElement>> =
+        unsafe { CFRetained::cast_unchecked(children) };
+    let mut out = Vec::new();
+    for child in children.iter() {
+        let is = attribute(&child, "AXRole")
+            .ok()
+            .and_then(|r| r.downcast::<CFString>().ok())
+            .is_some_and(|r| r.to_string() == role);
+        if !is {
+            continue;
+        }
+        let (Ok(p), Ok(s)) = (attribute(&child, "AXPosition"), attribute(&child, "AXSize")) else {
+            continue;
+        };
+        let (Ok(origin), Ok(size)) = (
+            value::<CGPoint>(&p, AXValueType::CGPoint),
+            value::<CGSize>(&s, AXValueType::CGSize),
+        ) else {
+            continue;
+        };
+        out.push(convert::rect(CGRect { origin, size }));
+    }
+    out
 }

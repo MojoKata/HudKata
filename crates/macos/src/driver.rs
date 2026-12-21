@@ -1,0 +1,444 @@
+//! The core's driver on macOS (A2): the [`Driver`] trait over the pieces of this crate.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use hudkata_core::driver::{
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView,
+    Timer, Window, WindowRef,
+};
+use hudkata_core::geometry::Rect;
+use hudkata_core::id::HudId;
+use hudkata_core::places::Display;
+use hudkata_core::slide::{Direction, Edge};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
+};
+use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
+use objc2_foundation::NSString;
+
+use crate::cg::{self, Listed};
+use crate::dispatch::post;
+use crate::framing::Frames;
+use crate::hudwindow::HudWindow;
+use crate::notice::Notice;
+use crate::overlay::Overlay;
+use crate::pickerui::Picker;
+use crate::still::{self, Image};
+use crate::{ax, displays, menus, timers, windows};
+
+/// The driver.
+pub struct MacDriver {
+    mtm: MainThreadMarker,
+    start: Instant,
+    store: PathBuf,
+    numbers: HashMap<WindowRef, u32>,
+    pictures: HashMap<u64, Image>,
+    next_picture: u64,
+    overlay: Option<Overlay>,
+    hud_window: HudWindow,
+    picker: Picker,
+    frames: Frames,
+    notice: Notice,
+}
+
+impl MacDriver {
+    /// The driver, its settings file at `store`.
+    pub fn new(mtm: MainThreadMarker, store: PathBuf) -> Self {
+        Self {
+            mtm,
+            start: Instant::now(),
+            store,
+            numbers: HashMap::new(),
+            pictures: HashMap::new(),
+            next_picture: 0,
+            overlay: None,
+            hud_window: HudWindow::new(mtm),
+            picker: Picker::new(mtm),
+            frames: Frames::default(),
+            notice: Notice::new(mtm),
+        }
+    }
+
+    fn running(app: Pid) -> Option<objc2::rc::Retained<NSRunningApplication>> {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(app)
+    }
+
+    /// `w`'s entry in the window server's list of windows on the screen: by the number it had, or, if
+    /// that one isn't there (an app may show another for it), by its frame.
+    fn listed(&self, w: WindowRef) -> Option<Listed> {
+        let win = windows::window(w)?;
+        let list = cg::on_screen();
+        if let Some(n) = self.numbers.get(&w)
+            && let Some(l) = list.iter().find(|l| l.number == *n && l.owner == win.app)
+        {
+            return Some(l.clone());
+        }
+        list.into_iter()
+            .find(|l| l.owner == win.app && l.layer == 0 && cg::near(l.frame, win.frame, 2.0))
+    }
+
+    fn on_screen_now(number: u32) -> Option<Listed> {
+        cg::on_screen().into_iter().find(|l| l.number == number)
+    }
+}
+
+impl Driver for MacDriver {
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+    fn log(&mut self, text: &str) {
+        println!("{text}");
+    }
+    fn after(&mut self, delay: Duration, timer: Timer) {
+        timers::after(delay.as_secs_f64(), move || {
+            post(Event::Timer(timer.clone()))
+        });
+    }
+    fn pump(&mut self, seconds: f64) {
+        ax::run_until(seconds, || false);
+    }
+
+    fn displays(&self) -> Vec<Display> {
+        displays::displays(self.mtm)
+    }
+    fn dock(&self) -> Option<Rect> {
+        displays::dock(self.mtm)
+    }
+
+    fn our_app(&self) -> Pid {
+        std::process::id() as Pid
+    }
+    fn keyboard_app(&self) -> Option<Pid> {
+        windows::keyboard_app()
+    }
+    fn frontmost_app(&self) -> Option<Pid> {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|a| a.processIdentifier())
+    }
+    fn activate(&mut self, app: Pid) {
+        if let Some(a) = Self::running(app) {
+            a.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    }
+    fn app_hidden(&self, app: Pid) -> bool {
+        windows::app_hidden(app)
+    }
+    fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
+        if windows::app_hidden(app) == hidden {
+            return;
+        }
+        windows::set_app_hidden(app, hidden);
+        let end = Instant::now() + Duration::from_secs(2);
+        while windows::app_hidden(app) != hidden && Instant::now() < end {
+            ax::run_until(0.005, || false);
+        }
+    }
+    fn app_name(&self, app: Pid) -> Option<String> {
+        Self::running(app)?.localizedName().map(|s| s.to_string())
+    }
+    fn bundle(&self, app: Pid) -> Option<String> {
+        Self::running(app)?
+            .bundleIdentifier()
+            .map(|s| s.to_string())
+    }
+    fn apps_with(&self, bundle: &str) -> Vec<Pid> {
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle))
+            .iter()
+            .filter(|a| !a.isTerminated())
+            .map(|a| a.processIdentifier())
+            .collect()
+    }
+    fn started(&self, app: Pid) -> Option<f64> {
+        // SAFETY: an all-zero proc_bsdinfo is valid, and the call fills it.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is `size` bytes.
+        let got = unsafe {
+            libc::proc_pidinfo(app, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        (app > 0 && got == size)
+            .then(|| info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
+    }
+
+    fn focused_window(&self, app: Pid) -> Option<WindowRef> {
+        windows::focused_window(app)
+    }
+    fn windows(&self, app: Pid) -> Vec<WindowRef> {
+        windows::windows(app)
+    }
+    fn window(&self, w: WindowRef) -> Option<Window> {
+        windows::window(w)
+    }
+    fn number(&self, w: WindowRef) -> Option<u32> {
+        let n = self.listed(w)?.number;
+        Some(n)
+    }
+    fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
+        let listed = cg::all()
+            .into_iter()
+            .find(|l| l.number == number && l.owner == app)?;
+        windows::windows(app)
+            .into_iter()
+            .find(|w| windows::window(*w).is_some_and(|win| cg::near(win.frame, listed.frame, 4.0)))
+    }
+    fn front_to_back(&self, app: Pid) -> Vec<Rect> {
+        cg::on_screen()
+            .into_iter()
+            .filter(|l| l.owner == app && l.layer == 0)
+            .map(|l| l.frame)
+            .collect()
+    }
+    fn set_position(&mut self, w: WindowRef, x: f64, y: f64) {
+        if let Some(l) = self.listed(w) {
+            self.numbers.insert(w, l.number);
+        }
+        windows::set_position(w, x, y);
+    }
+    fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
+        windows::set_size(w, width, height);
+    }
+    fn set_minimized(&mut self, w: WindowRef, minimized: bool) {
+        windows::set_minimized(w, minimized);
+    }
+    fn raise(&mut self, w: WindowRef) {
+        windows::raise(w);
+    }
+    fn watch(&mut self, w: WindowRef) {
+        if let Some(l) = self.listed(w) {
+            self.numbers.insert(w, l.number);
+        }
+        windows::watch(w);
+    }
+    fn unwatch(&mut self, w: WindowRef) {
+        windows::unwatch(w);
+        self.numbers.remove(&w);
+    }
+    fn mouse_down(&self) -> bool {
+        NSEvent::pressedMouseButtons() != 0
+            || CGEventSource::button_state(
+                CGEventSourceStateID::CombinedSessionState,
+                CGMouseButton::Left,
+            )
+    }
+    fn press_target(&self, at: (f64, f64), app: Pid, w: WindowRef) -> PressTarget {
+        let ours = self.our_app();
+        let own = self.numbers.get(&w).copied();
+        for l in cg::on_screen() {
+            if l.owner == ours
+                || l.alpha <= 0.0
+                || !l.frame.contains(Rect::new(at.0, at.1, 0.0, 0.0))
+            {
+                continue;
+            }
+            // A menu, the menu bar and the Dock are above the windows' level.
+            if l.layer != 0 {
+                return PressTarget::Keeps;
+            }
+            if l.owner == app {
+                // Another of its app's windows, which Accessibility lists, as it doesn't a sheet.
+                let other = Some(l.number) != own
+                    && windows::windows(app).into_iter().any(|o| {
+                        o != w
+                            && windows::window(o)
+                                .is_some_and(|win| cg::near(win.frame, l.frame, 4.0))
+                    });
+                return if other {
+                    PressTarget::Other
+                } else {
+                    PressTarget::Keeps
+                };
+            }
+            return PressTarget::Other;
+        }
+        PressTarget::Keeps
+    }
+    fn wait_on_screen(&mut self, w: WindowRef, on: bool, seconds: f64) -> f64 {
+        let t0 = Instant::now();
+        let number = self
+            .numbers
+            .get(&w)
+            .copied()
+            .or_else(|| self.listed(w).map(|l| l.number));
+        let Some(number) = number else { return 0.0 };
+        while t0.elapsed().as_secs_f64() < seconds {
+            if Self::on_screen_now(number).is_some() == on {
+                break;
+            }
+            ax::run_until(0.004, || false);
+        }
+        t0.elapsed().as_secs_f64() * 1000.0
+    }
+    fn wait_moved(
+        &mut self,
+        w: WindowRef,
+        from: Option<(f64, f64)>,
+        to: Option<(f64, f64)>,
+    ) -> f64 {
+        let t0 = Instant::now();
+        let Some(number) = self.numbers.get(&w).copied() else {
+            return 0.0;
+        };
+        while t0.elapsed() < Duration::from_secs(1) {
+            if let Some(l) = Self::on_screen_now(number) {
+                if let Some(f) = from
+                    && ((l.frame.x - f.0).abs() > 0.5 || (l.frame.y - f.1).abs() > 0.5)
+                {
+                    break;
+                }
+                if let Some(t) = to
+                    && (l.frame.x - t.0).abs() < 0.5
+                    && (l.frame.y - t.1).abs() < 0.5
+                {
+                    break;
+                }
+            }
+            ax::run_until(0.004, || false);
+        }
+        t0.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn picture(&mut self, w: WindowRef, frame: Rect, scale: f64) -> Option<(PictureRef, Rect)> {
+        let app = windows::window(w)?.app;
+        match still::still(app, frame, scale, Duration::from_secs(5)) {
+            Ok(s) => {
+                self.next_picture += 1;
+                self.pictures.insert(self.next_picture, s.image);
+                Some((PictureRef(self.next_picture), s.window))
+            }
+            Err(e) => {
+                println!("no picture: {e}");
+                None
+            }
+        }
+    }
+    fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef> {
+        let number = self.numbers.get(&w).copied()?;
+        match still::alone(number, scale, Duration::from_secs(1)) {
+            Ok(image) => {
+                self.next_picture += 1;
+                self.pictures.insert(self.next_picture, image);
+                Some(PictureRef(self.next_picture))
+            }
+            Err(e) => {
+                println!("no picture on another Space: {e}");
+                None
+            }
+        }
+    }
+    fn drop_picture(&mut self, p: PictureRef) {
+        self.pictures.remove(&p.0);
+    }
+    fn overlay_show(
+        &mut self,
+        display: &Display,
+        p: PictureRef,
+        window_in: Rect,
+        at: Rect,
+        beyond: Option<Edge>,
+        shadow: bool,
+        above: Option<WindowRef>,
+    ) {
+        let Some(image) = self.pictures.get(&p.0) else {
+            return;
+        };
+        let image = image.0.clone();
+        if !self.overlay.as_ref().is_some_and(|o| o.is_for(display)) {
+            if let Some(mut o) = self.overlay.take() {
+                o.hide();
+            }
+            self.overlay = Some(Overlay::new(self.mtm, display));
+        }
+        let above = above.and_then(|w| {
+            self.numbers
+                .get(&w)
+                .copied()
+                .or_else(|| self.listed(w).map(|l| l.number))
+        });
+        if let Some(o) = self.overlay.as_mut() {
+            o.show(&image, window_in, at, beyond, shadow, above);
+        }
+    }
+    fn overlay_shadow(&mut self, on: bool) {
+        if let Some(o) = self.overlay.as_mut() {
+            o.set_shadow(on);
+        }
+    }
+    fn overlay_slide(
+        &mut self,
+        to: Rect,
+        beyond: Option<Edge>,
+        direction: Direction,
+        duration: Duration,
+    ) {
+        if let Some(o) = self.overlay.as_mut() {
+            o.slide(to, beyond, direction, duration);
+        }
+    }
+    fn overlay_hide(&mut self) {
+        if let Some(o) = self.overlay.as_mut() {
+            o.hide();
+        }
+    }
+
+    fn place_hud_window(&mut self, spot: Rect, flush: bool) {
+        self.hud_window.place(spot, flush);
+    }
+    fn open_mode(&mut self, sectors: Vec<SectorView>) {
+        self.hud_window.open(sectors);
+    }
+    fn close_mode(&mut self) {
+        self.hud_window.close();
+    }
+    fn hud_window_has_keyboard(&self) -> bool {
+        self.hud_window.has_keyboard()
+    }
+    fn open_picker(&mut self, view: PickerView) {
+        self.picker.open(&view);
+    }
+    fn close_picker(&mut self) {
+        self.picker.close();
+    }
+    fn show_frame(&mut self, view: FrameView) {
+        let above = view.above.and_then(|w| {
+            self.numbers
+                .get(&w)
+                .copied()
+                .or_else(|| self.listed(w).map(|l| l.number))
+        });
+        self.frames.show(self.mtm, &view, above);
+    }
+    fn hide_frame(&mut self, id: HudId) {
+        self.frames.hide(id);
+    }
+    fn notice(&mut self, text: &str, at: Rect) {
+        self.notice.show(text, at);
+    }
+    fn menu(&mut self, entries: Vec<MenuEntry>) {
+        // After the event that asked for it: a menu runs its own loop until it is chosen from.
+        let mtm = self.mtm;
+        timers::after(0.0, move || menus::pop_up(mtm, entries.clone()));
+    }
+    fn status_menu(&mut self, entries: Vec<MenuEntry>) {
+        menus::status(self.mtm, entries);
+    }
+
+    fn save(&mut self, text: &str) {
+        if let Some(dir) = self.store.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.store.with_extension("json.new");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.store);
+        }
+    }
+    fn load(&self) -> Option<String> {
+        std::fs::read_to_string(&self.store).ok()
+    }
+    fn quit(&mut self) {
+        NSApplication::sharedApplication(self.mtm).terminate(None);
+    }
+}

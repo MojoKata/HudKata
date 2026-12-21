@@ -1,0 +1,782 @@
+//! HudKata Next's HUDs, end to end, on a Mac (the ci workflow's macos job): HudKata Next started as
+//! the app, TextEdit and Finder as the apps whose windows become HUDs, and the keys and mouse pressed
+//! as a person would (synthetic events through the HID event tap). What came of each step is read
+//! from the windows themselves, through Accessibility, and from the state HudKata Next writes for the
+//! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
+//! folder given (or `results`), as `huds.json`. Exits with 1 if a check failed.
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, seconds] = args.as_slice()
+        && flag == "--key-panel"
+    {
+        mac::key_panel(seconds.parse().unwrap_or(3.0));
+    }
+    std::process::exit(mac::run());
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use hudkata_core::frame;
+    use hudkata_core::geometry::Rect;
+    use hudkata_core::rings;
+    use hudkata_core::slide::Edge;
+    use hudkata_macos::synth::{self, code};
+    use hudkata_macos::{ax, windows};
+    use objc2_core_graphics::CGEventFlags;
+    use serde_json::{Value, json};
+
+    const NEXT: &str = env!("CARGO_BIN_EXE_hudkata");
+    /// The ceiling on any wait: only a failure reaches it (docs/process/testing.md, "The rules").
+    const CEILING: f64 = 30.0;
+    const NONE: CGEventFlags = CGEventFlags(0);
+
+    struct Run {
+        dir: PathBuf,
+        report: PathBuf,
+        app: Option<Child>,
+        passed: bool,
+        seen: Vec<Value>,
+    }
+
+    fn pid_of(name: &str) -> Option<i32> {
+        let out = Command::new("pgrep").args(["-x", name]).output().ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    fn sleep(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn osascript(script: &str) {
+        let _ = Command::new("osascript").args(["-e", script]).status();
+    }
+
+    fn activate(app: &str) {
+        osascript(&format!("tell application \"{app}\" to activate"));
+        sleep(600);
+    }
+
+    fn frame(pid: i32) -> Option<Rect> {
+        ax::Window::focused(pid).ok()?.frame().ok()
+    }
+
+    fn near(a: Rect, b: Rect) -> bool {
+        a.distance(b) < 3.0
+    }
+
+    fn rect(v: &Value) -> Option<Rect> {
+        let a = v.as_array()?;
+        Some(Rect::new(
+            a.first()?.as_f64()?,
+            a.get(1)?.as_f64()?,
+            a.get(2)?.as_f64()?,
+            a.get(3)?.as_f64()?,
+        ))
+    }
+
+    fn mid(r: Rect) -> (f64, f64) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    fn id_key(n: usize) {
+        synth::key(code::DIGITS[n - 1], NONE);
+    }
+
+    impl Run {
+        fn check(&mut self, what: &str, passed: bool, detail: Value) {
+            let why = if passed {
+                String::new()
+            } else {
+                format!(": {detail}")
+            };
+            println!("{} {what}{why}", if passed { "ok  " } else { "FAIL" });
+            self.passed &= passed;
+            self.seen
+                .push(json!({ "check": what, "passed": passed, "seen": detail }));
+        }
+
+        fn state(&self) -> Value {
+            std::fs::read_to_string(&self.report)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null)
+        }
+
+        fn hud(&self, id: &str) -> Value {
+            let s = self.state();
+            s["huds"]
+                .as_array()
+                .and_then(|h| h.iter().find(|x| x["id"] == id).cloned())
+                .unwrap_or(Value::Null)
+        }
+
+        fn shown(&self, id: &str) -> Option<bool> {
+            self.hud(id)["shown"].as_bool()
+        }
+
+        /// Waits for `done`, polling, up to `seconds`; whether it came.
+        fn within(&self, seconds: f64, mut done: impl FnMut(&Self) -> bool) -> bool {
+            let end = Instant::now() + Duration::from_secs_f64(seconds);
+            while Instant::now() < end {
+                if done(self) {
+                    return true;
+                }
+                sleep(100);
+            }
+            done(self)
+        }
+
+        fn until(&self, done: impl FnMut(&Self) -> bool) -> bool {
+            self.within(CEILING, done)
+        }
+
+        fn start_next(&mut self) {
+            let _ = std::fs::remove_file(&self.report);
+            let file = |name: &str| {
+                std::fs::File::create(self.dir.join(name))
+                    .map(Stdio::from)
+                    .unwrap_or(Stdio::null())
+            };
+            let child = Command::new(NEXT)
+                .env("HUDKATA_HEADLESS", "1")
+                .env("HUDKATA_REPORT", &self.report)
+                .env("HUDKATA_STORE", self.dir.join("kept.json"))
+                .stdout(file(&format!("next-{}.log", self.seen.len())))
+                .stderr(file(&format!("next-{}.err", self.seen.len())))
+                .spawn()
+                .expect("HudKata Next starts");
+            self.app = Some(child);
+        }
+
+        /// Ctrl+C, as in a terminal: every window back, then it quits (R7.3).
+        fn stop_next(&mut self) -> bool {
+            let Some(mut child) = self.app.take() else {
+                return true;
+            };
+            let _ = Command::new("kill")
+                .args(["-INT", &child.id().to_string()])
+                .status();
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            while Instant::now() < end {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return true;
+                }
+                sleep(100);
+            }
+            let _ = child.kill();
+            false
+        }
+
+        /// HUD `n` in or out by its id in HUD mode; whether it came to be `shown`.
+        fn press_id(&self, n: usize, shown: bool) -> bool {
+            synth::prefix();
+            id_key(n);
+            self.until(|r| r.shown(&n.to_string()) == Some(shown))
+        }
+
+        /// The focused window bound by `arrow` as HUD `id`, the picker closed.
+        fn bind(&self, arrow: u16, id: &str) -> bool {
+            synth::prefix();
+            synth::key(arrow, NONE);
+            let bound = self.until(|r| r.hud(id)["bound"] == true);
+            synth::key(code::RETURN, NONE);
+            self.until(|r| r.state()["picking"].is_null());
+            bound
+        }
+    }
+
+    /// Another app's panel that takes the keyboard without making its app the active one, as iTerm2's
+    /// hotkey window does (R4.7): this test's own program, run again with `--key-panel SECONDS`.
+    pub fn key_panel(seconds: f64) -> ! {
+        let mtm = objc2::MainThreadMarker::new().expect("the main thread");
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+        let panel = hudkata_macos::panels::key_panel(mtm, Rect::new(200.0, 300.0, 420.0, 180.0));
+        panel.setLevel(3);
+        panel.makeKeyAndOrderFront(None);
+        hudkata_macos::timers::after(seconds, || std::process::exit(0));
+        app.run();
+        std::process::exit(0);
+    }
+
+    fn quit_app(name: &str) {
+        osascript(&format!("quit app \"{name}\" saving no"));
+    }
+
+    pub fn run() -> i32 {
+        let dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "results".into()));
+        std::fs::create_dir_all(&dir).expect("the results folder");
+        let dir = std::fs::canonicalize(&dir).expect("the results folder");
+        let mut run = Run {
+            report: dir.join("report.json"),
+            dir: dir.clone(),
+            app: None,
+            passed: true,
+            seen: Vec::new(),
+        };
+        let note = dir.join("note.txt");
+        std::fs::write(&note, "A HudKata test window.\n").expect("the note");
+        quit_app("TextEdit");
+        sleep(1000);
+        let _ = Command::new("open")
+            .args(["-a", "TextEdit"])
+            .arg(&note)
+            .status();
+        let Some(text) = (0..100).find_map(|_| {
+            sleep(100);
+            pid_of("TextEdit").filter(|p| frame(*p).is_some())
+        }) else {
+            println!("FAIL TextEdit didn't open");
+            return 1;
+        };
+        let original = frame(text).expect("TextEdit's window");
+
+        run.start_next();
+        let started = run.until(|r| r.state() != Value::Null);
+        run.check("HudKata Next starts", started, json!(null));
+        activate("TextEdit");
+
+        // R3.6: Option, Option isn't the prefix; Cmd, Cmd is.
+        synth::tap(code::OPTION);
+        sleep(90);
+        synth::tap(code::OPTION);
+        let opened = run.within(1.5, |r| r.state()["modeOpen"] == true);
+        run.check(
+            "Option, Option doesn't open HUD mode",
+            !opened,
+            run.state()["modeOpen"].clone(),
+        );
+        synth::prefix();
+        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        run.check(
+            "Cmd, Cmd opens HUD mode",
+            opened,
+            run.state()["events"].clone(),
+        );
+
+        // R2.2: ↑ binds TextEdit's window, docked at once at the top, the picker on it.
+        synth::key(code::UP, NONE);
+        let bound = run.until(|r| r.hud("1")["bound"] == true);
+        run.check("↑ binds the focused window as HUD 1", bound, run.state());
+        let docked = rect(&run.hud("1")["frame"]);
+        let now = frame(text);
+        let at_top = matches!((now, docked), (Some(n), Some(d)) if near(n, d) && n.y < 60.0);
+        run.check(
+            "it is docked at the top, at its size",
+            at_top,
+            json!({ "window": format!("{now:?}"), "kept": format!("{docked:?}") }),
+        );
+        let framed = run.hud("1")["framed"] == true;
+        run.check("its frame shows", framed, run.hud("1"));
+        let picking = run.state()["picking"] == "1";
+        run.check(
+            "the id picker opens on it",
+            picking,
+            run.state()["picking"].clone(),
+        );
+        synth::key(code::RETURN, NONE);
+        let closed = run.until(|r| r.state()["picking"].is_null());
+        run.check(
+            "Return closes the picker",
+            closed,
+            run.state()["picking"].clone(),
+        );
+
+        // R3.2: its id slides it out (its app hidden, its only window) and in again.
+        let out = run.press_id(1, false) && run.until(|_| windows::app_hidden(text));
+        run.check("1 slides it out", out, run.hud("1"));
+        let back = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
+        let again = frame(text);
+        run.check(
+            "1 slides it in, where it was",
+            back && matches!((again, docked), (Some(a), Some(d)) if near(a, d)),
+            json!(format!("{again:?}")),
+        );
+
+        // R2.6, R4.9: the tab resizes it, centered on its edge; its own right edge doesn't.
+        sleep(800);
+        if let Some(w) = frame(text) {
+            let tab = frame::frame(w, Edge::Top).tab;
+            synth::drag(mid(tab), (mid(tab).0 + 40.0, mid(tab).1 + 30.0), 12);
+            sleep(600);
+            let after = frame(text);
+            let grew = after.is_some_and(|a| {
+                (a.w - (w.w + 80.0)).abs() < 4.0 && (a.h - (w.h + 30.0)).abs() < 4.0 && a.y < 60.0
+            });
+            let centered =
+                after.is_some_and(|a| ((a.x + a.w / 2.0) - (w.x + w.w / 2.0)).abs() < 3.0);
+            run.check(
+                "the tab resizes it, both ways along its edge",
+                grew && centered,
+                json!({ "before": format!("{w:?}"), "after": format!("{after:?}") }),
+            );
+            let w = after.unwrap_or(w);
+            synth::drag(
+                (w.x + w.w + 1.0, w.y + w.h / 2.0),
+                (w.x + w.w + 61.0, w.y + w.h / 2.0),
+                10,
+            );
+            sleep(800);
+            let after = frame(text);
+            run.check(
+                "its own edge doesn't resize it",
+                after.is_some_and(|a| (a.w - w.w).abs() < 3.0),
+                json!(format!("{after:?}")),
+            );
+            // R2.6: dragged away by its title bar, it goes back to its edge.
+            let w = after.unwrap_or(w);
+            synth::drag(
+                (w.x + w.w / 2.0, w.y + 12.0),
+                (w.x + w.w / 2.0 + 150.0, w.y + 200.0),
+                15,
+            );
+            let redocked = run.until(|_| frame(text).is_some_and(|f| near(f, w)));
+            run.check(
+                "dragged away, it goes back to its edge",
+                redocked,
+                json!(format!("{:?}", frame(text))),
+            );
+        }
+
+        // R4.9: a click on its tab pins it: the focus leaving, it stays; a click again, it slides out.
+        if let Some(w) = frame(text) {
+            let tab = frame::frame(w, Edge::Top).tab;
+            synth::click(mid(tab));
+            let pinned = run.until(|r| r.hud("1")["pinned"] == true);
+            activate("Finder");
+            sleep(1500);
+            let stays = run.shown("1") == Some(true);
+            run.check(
+                "a click on its tab pins it; it stays as the focus leaves",
+                pinned && stays,
+                run.hud("1"),
+            );
+            synth::click(mid(tab));
+            let unpinned =
+                run.until(|r| r.hud("1")["pinned"] == false && r.shown("1") == Some(false));
+            run.check(
+                "a click again takes the pin away and slides it out",
+                unpinned,
+                run.hud("1"),
+            );
+        }
+
+        // R4.7: in, then the focus leaving slides it out.
+        run.press_id(1, true);
+        sleep(800);
+        activate("Finder");
+        let left = run.until(|r| r.shown("1") == Some(false));
+        run.check("the focus leaving slides it out", left, run.hud("1"));
+
+        // R10.1, R10.3: the HUD window clicked opens HUD mode; HUD 1's sector clicked slides it in.
+        if let Some(spot) = rect(&run.state()["hudWindow"]) {
+            synth::click(mid(spot));
+            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            run.check(
+                "a click on the HUD window opens HUD mode",
+                opened,
+                run.state()["hudWindow"].clone(),
+            );
+            let corner = (spot.x + spot.w, spot.y + spot.h);
+            let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
+            let (rm, am) = rings::layout(count)[0].middle();
+            synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
+            let in_ = run.until(|r| r.shown("1") == Some(true) && r.state()["modeOpen"] == false);
+            run.check("a click on its sector slides it in", in_, run.hud("1"));
+        }
+
+        // R4.1, R10.4: the arrows move it to each edge.
+        sleep(800);
+        activate("TextEdit");
+        for (arrow, edge) in [
+            (code::LEFT, "left"),
+            (code::RIGHT, "right"),
+            (code::DOWN, "bottom"),
+            (code::UP, "top"),
+        ] {
+            synth::prefix();
+            synth::key(arrow, NONE);
+            let moved = run.until(|r| r.hud("1")["edge"] == edge);
+            let f = frame(text);
+            let kept = rect(&run.hud("1")["frame"]);
+            run.check(
+                &format!("{edge}: docked there"),
+                moved && matches!((f, kept), (Some(a), Some(b)) if near(a, b)),
+                json!({ "window": format!("{f:?}"), "kept": format!("{kept:?}") }),
+            );
+            sleep(500);
+        }
+
+        // R5.2: a window with others in its app is parked in the corner, and back at its size.
+        osascript("tell application \"Finder\" to make new Finder window");
+        osascript("tell application \"Finder\" to make new Finder window");
+        sleep(1000);
+        activate("Finder");
+        if let Some(finder) = pid_of("Finder") {
+            let bound = run.bind(code::DOWN, "2");
+            let docked = frame(finder);
+            let out = run.press_id(2, false);
+            let parked = frame(finder);
+            let in_corner = parked.is_some_and(|p| p.x > 500.0) && !windows::app_hidden(finder);
+            run.check(
+                "a Finder window binds, and is parked when out",
+                bound && out && in_corner,
+                json!({ "docked": format!("{docked:?}"), "parked": format!("{parked:?}") }),
+            );
+            let back = run.press_id(2, true);
+            let again = frame(finder);
+            run.check(
+                "back, at its size",
+                back && matches!((again, docked), (Some(a), Some(d)) if near(a, d)),
+                json!(format!("{again:?}")),
+            );
+        }
+
+        // R4.7, R5.2: another app's panel taking the keyboard slides HUD 1 out, parked, its app left
+        // active for the panel; once the panel lets the keyboard go, its app is hidden.
+        activate("TextEdit");
+        run.press_id(1, true);
+        activate("TextEdit");
+        sleep(800);
+        let me = std::env::current_exe().expect("this program");
+        let panel = Command::new(me).args(["--key-panel", "4"]).spawn();
+        let out = run.until(|r| r.shown("1") == Some(false));
+        let parked = run.hud("1")["away"] == "Parked" && !windows::app_hidden(text);
+        run.check(
+            "a panel taking the keyboard slides it out, parked",
+            out && parked,
+            run.hud("1"),
+        );
+        if let Ok(mut p) = panel {
+            let _ = p.wait();
+        }
+        let hidden = run.until(|_| windows::app_hidden(text));
+        run.check(
+            "and once the panel lets go, its app is hidden",
+            hidden,
+            run.hud("1"),
+        );
+
+        // R10.1: the HUD window follows the Dock.
+        let before = rect(&run.state()["hudWindow"]);
+        osascript(
+            "tell application \"System Events\" to tell dock preferences to set screen edge to right",
+        );
+        let moved = run.within(10.0, |r| rect(&r.state()["hudWindow"]) != before);
+        let beside = rect(&run.state()["hudWindow"]);
+        osascript(
+            "tell application \"System Events\" to tell dock preferences to set screen edge to bottom",
+        );
+        let back = run.within(10.0, |r| rect(&r.state()["hudWindow"]) == before);
+        run.check(
+            "the HUD window follows the Dock, and back",
+            moved && back,
+            json!({ "before": format!("{before:?}"), "beside": format!("{beside:?}") }),
+        );
+
+        // R4.9, R2.8: HUD 2 pinned by its tab stays shown across the restart.
+        if run.shown("2") != Some(true) {
+            run.press_id(2, true);
+        }
+        if let Some(w) = rect(&run.hud("2")["frame"]) {
+            synth::click(mid(frame::frame(w, Edge::Bottom).tab));
+        }
+        let pinned = run.until(|r| r.hud("2")["pinned"] == true);
+        run.check("HUD 2 pinned by its tab", pinned, run.hud("2"));
+
+        // R1.4, R2.8: kept across a restart: taken back, out of sight; pinned, shown.
+        let stopped = run.stop_next();
+        run.check(
+            "quitting brings the windows back",
+            stopped && !windows::app_hidden(text),
+            json!({ "stopped": stopped }),
+        );
+        run.start_next();
+        let taken = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(false));
+        run.check(
+            "restarted, HUD 1 takes its window back, out of sight",
+            taken,
+            run.state(),
+        );
+        let pinned = run.until(|r| r.hud("2")["bound"] == true && r.shown("2") == Some(true));
+        run.check("and HUD 2, pinned, stays shown", pinned, run.hud("2"));
+        let in_ = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
+        run.check("and 1 slides it in", in_, run.hud("1"));
+
+        // R2.5: ⌫ gives it back, at the frame it had before.
+        sleep(800);
+        synth::prefix();
+        synth::key(code::DELETE, NONE);
+        let gone = run.until(|r| r.hud("1").is_null());
+        let after = frame(text);
+        run.check(
+            "⌫ gives it back where it was",
+            gone && after.is_some_and(|a| near(a, original)),
+            json!(format!("{after:?}")),
+        );
+
+        // R6.3: on another Space, a HUD left in view there is put away; its sector clicked here slides it
+        // in and takes the user to its Space (R6.3.1, R6.3.2).
+        activate("TextEdit");
+        run.bind(code::UP, "1");
+        sleep(800);
+        let spaces = hudkata_macos::missioncontrol::add();
+        run.check(
+            "a second Space, made through Mission Control",
+            spaces.is_some_and(|n| n >= 2),
+            json!(spaces),
+        );
+        if spaces.is_some_and(|n| n >= 2) {
+            let went = hudkata_macos::missioncontrol::go(1);
+            let away = run.until(|r| r.shown("1") == Some(false));
+            run.check(
+                "on the second Space, HUD 1 is put away",
+                went && away,
+                run.hud("1"),
+            );
+            if let Some(spot) = rect(&run.state()["hudWindow"]) {
+                synth::click(mid(spot));
+                run.until(|r| r.state()["modeOpen"] == true);
+                let corner = (spot.x + spot.w, spot.y + spot.h);
+                let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
+                let (rm, am) = rings::layout(count)[0].middle();
+                synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
+                let back = run.until(|r| r.shown("1") == Some(true))
+                    && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+                run.check(
+                    "its sector slides it in, on its Space",
+                    back,
+                    json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+                );
+            }
+        }
+
+        // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display unplugged, the HUD docks on
+        // the main one; plugged back, it goes back.
+        let main = hudkata_macos::virtualdisplay::frames()
+            .first()
+            .map(|(_, f)| *f);
+        let second = hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7);
+        run.check(
+            "a second display, in software",
+            second.is_some() && main.is_some(),
+            json!(null),
+        );
+        if let (Some(vd), Some(main)) = (second, main) {
+            let placed = vd.place(main.w as i32, 0);
+            // The displays as they are now: a second one can change the main one's size.
+            let id = vd.id;
+            let find = || {
+                hudkata_macos::virtualdisplay::frames()
+                    .into_iter()
+                    .find(|(d, _)| *d == id)
+                    .map(|(_, f)| f)
+            };
+            let main_now = || {
+                hudkata_macos::virtualdisplay::frames()
+                    .first()
+                    .map(|(_, f)| *f)
+            };
+            let seen = run.within(10.0, |_| find().is_some());
+            let sd = find();
+            run.check("the second display is there", seen, json!({ "placed": placed, "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()) }));
+            if let Some(sd) = sd {
+                sleep(2000);
+                synth::prefix();
+                synth::key(code::DELETE, NONE);
+                run.until(|r| r.hud("1").is_null());
+                activate("TextEdit");
+                if let Ok(w) = ax::Window::focused(text) {
+                    let _ = w.set_position(sd.x + 100.0, sd.y + 100.0);
+                }
+                sleep(600);
+                let there = frame(text).is_some_and(|f| sd.intersects(f));
+                run.bind(code::UP, "1");
+                let on_second = run.hud("1")["display"] == "3456-1234-7";
+                let f = frame(text);
+                run.check(
+                    "bound on the second display, it docks there",
+                    there && on_second && f.is_some_and(|f| f.x >= sd.x && f.y <= sd.y + 60.0),
+                    json!({ "second": format!("{sd:?}"), "hud": run.hud("1"), "window": format!("{f:?}") }),
+                );
+                let out = run.press_id(1, false);
+                let in_ = run.press_id(1, true)
+                    && run.until(|_| frame(text).is_some_and(|f| f.x >= sd.x));
+                run.check(
+                    "out and in, on the second display",
+                    out && in_,
+                    run.hud("1"),
+                );
+                vd.unplug();
+                let moved = run.until(|_| match (frame(text), main_now()) {
+                    (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
+                    _ => false,
+                });
+                run.check(
+                    "its display unplugged, it docks on the main one",
+                    moved,
+                    json!(format!("{:?}", frame(text))),
+                );
+                if let Some(again) =
+                    hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7)
+                {
+                    let m = main_now().unwrap_or(main);
+                    again.place(m.w as i32, 0);
+                    let back = run.until(|_| match (frame(text), find()) {
+                        (Some(f), Some(sd)) => f.x >= sd.x,
+                        _ => false,
+                    });
+                    run.check(
+                        "plugged back, it goes back to it",
+                        back,
+                        json!(format!("{:?}", frame(text))),
+                    );
+                    again.unplug();
+                    sleep(3000);
+                }
+                synth::prefix();
+                synth::key(code::DELETE, NONE);
+                run.until(|r| r.hud("1").is_null());
+            } else {
+                vd.unplug();
+            }
+        }
+
+        // R2.3, R2.4: its window closed, a HUD's id says it has gone; the document opened again, its id
+        // finds it and slides it in from its edge.
+        activate("TextEdit");
+        run.bind(code::UP, "1");
+        let closed = windows::focused_window(text).is_some_and(windows::close);
+        let lost = closed && run.until(|r| r.hud("1")["bound"] == false);
+        synth::prefix();
+        id_key(1);
+        let said = |r: &Run| {
+            r.state()["events"].as_array().is_some_and(|e| {
+                e.iter().any(|x| {
+                    x.as_str()
+                        .is_some_and(|s| s.contains("its window has gone"))
+                })
+            })
+        };
+        let noticed = run.until(said);
+        run.check(
+            "its window closed, its id says it has gone",
+            lost && noticed,
+            run.hud("1"),
+        );
+        let _ = Command::new("open")
+            .args(["-a", "TextEdit"])
+            .arg(&note)
+            .status();
+        let reopened = run.until(|_| frame(text).is_some());
+        sleep(800);
+        synth::prefix();
+        id_key(1);
+        let found = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true))
+            && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+        run.check(
+            "opened again, its id finds it and slides it in",
+            reopened && found,
+            json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+        );
+
+        // R10.4: Esc slides out the focused HUD.
+        sleep(800);
+        activate("TextEdit");
+        synth::prefix();
+        synth::key(code::ESCAPE, NONE);
+        let out = run.until(|r| r.shown("1") == Some(false));
+        run.check(
+            "Esc slides out the HUD that has the focus",
+            out,
+            run.hud("1"),
+        );
+
+        // R10.6: a click on an id's piece in the picker gives the HUD that id.
+        run.press_id(1, true);
+        sleep(800);
+        activate("TextEdit");
+        synth::prefix();
+        synth::key(code::DELETE, NONE);
+        run.until(|r| r.hud("1").is_null());
+        activate("TextEdit");
+        synth::prefix();
+        synth::key(code::UP, NONE);
+        run.until(|r| r.state()["picking"] == "1");
+        let at = run.state()["pickerAt"]
+            .as_array()
+            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+        if let Some((cx, cy)) = at {
+            let five = hudkata_core::picker::layout()
+                .into_iter()
+                .find(|p| p.id.to_string() == "5");
+            if let Some(p) = five {
+                synth::click((cx + p.at.0, cy - p.at.1));
+            }
+        }
+        let renamed = run.until(|r| r.hud("5")["bound"] == true && r.hud("1").is_null());
+        run.check(
+            "a click on 5 in the picker makes it HUD 5",
+            renamed,
+            run.state()["huds"].clone(),
+        );
+
+        // R7.3, R10.4: Cmd+Q in HUD mode quits, every window back first.
+        let out = run.press_id(5, false) && run.until(|_| windows::app_hidden(text));
+        run.check("HUD 5 slides out", out, run.hud("5"));
+        synth::prefix();
+        synth::key(code::Q, CGEventFlags::MaskCommand);
+        let ended = {
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            let mut done = false;
+            while Instant::now() < end && !done {
+                done = run
+                    .app
+                    .as_mut()
+                    .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
+                sleep(100);
+            }
+            done
+        };
+        let visible = run.until(|_| !windows::app_hidden(text));
+        run.check(
+            "Cmd+Q in HUD mode quits, bringing it back",
+            ended && visible,
+            json!({ "ended": ended }),
+        );
+        run.app = None;
+
+        let mut errors = String::new();
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if e.path().extension().is_some_and(|x| x == "err") {
+                errors += &std::fs::read_to_string(e.path()).unwrap_or_default();
+            }
+        }
+        run.check(
+            "HudKata Next never panicked",
+            !errors.contains("panicked"),
+            json!(errors),
+        );
+        quit_app("TextEdit");
+        osascript("tell application \"Finder\" to close every window");
+        let _ = std::fs::write(
+            dir.join("huds.json"),
+            serde_json::to_string_pretty(&run.seen).unwrap_or_default(),
+        );
+        if run.passed { 0 } else { 1 }
+    }
+}

@@ -19,11 +19,13 @@ import sys
 # each area: its patterns, and whether coverage measures it (the drivers are system calls, which the
 # end-to-end tests exercise: docs/process/testing.md, "Coverage")
 AREAS = {
-    "geometry": (["crates/core/src/geometry.rs", "crates/core/src/geometry/*"], True),
-    "ids": (["crates/core/src/id.rs", "crates/core/src/id/*"], True),
+    "geometry": (["crates/core/src/geometry.rs", "crates/core/src/frame.rs", "crates/core/src/places.rs"], True),
+    "ids": (["crates/core/src/id.rs", "crates/core/src/picker.rs"], True),
     "slide": (["crates/core/src/slide.rs", "crates/core/src/slide/*"], True),
-    "toggle": (["crates/core/src/toggle.rs", "crates/core/src/toggle/*"], True),
-    "test support": (["crates/core/src/props.rs"], True),
+    "huds": (["crates/core/src/manager.rs", "crates/core/src/toggle.rs", "crates/core/src/fingerprint.rs",
+              "crates/core/src/store.rs", "crates/core/src/driver.rs"], True),
+    "hud mode": (["crates/core/src/prefix.rs", "crates/core/src/rings.rs"], True),
+    "test support": (["crates/core/src/props.rs", "crates/core/src/fake.rs", "crates/core/src/manager_tests.rs"], True),
     "macos": (["crates/macos/*"], False),
     "app": (["crates/app/*"], False),
 }
