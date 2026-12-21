@@ -23,6 +23,24 @@ pub enum Edge {
 }
 
 impl Edge {
+    /// Every edge, in the order HUD mode's menu lists them (R10.3).
+    pub const ALL: [Edge; 4] = [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom];
+
+    /// Its name, as kept (R1.4) and shown: "top", "bottom", "left" or "right".
+    pub fn name(self) -> &'static str {
+        match self {
+            Edge::Top => "top",
+            Edge::Bottom => "bottom",
+            Edge::Left => "left",
+            Edge::Right => "right",
+        }
+    }
+
+    /// The edge `name` names; none if it names none.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.name() == name)
+    }
+
     /// Where a window `w` by `h` shows (R4.4): flush with this edge of `area`, centered along it.
     /// `area` is the part of the display the window shows in: below the menu bar, for the top of a
     /// display that has one (R4.2.2).
@@ -273,6 +291,14 @@ mod tests {
     }
 
     /// R4.1: the top edge by default.
+    #[test]
+    fn edges_read_back_by_name() {
+        for e in Edge::ALL {
+            assert_eq!(Edge::from_name(e.name()), Some(e));
+        }
+        assert_eq!(Edge::from_name("middle"), None);
+    }
+
     #[test]
     fn the_default_edge_is_the_top() {
         assert_eq!(Edge::default(), Edge::Top);
