@@ -105,3 +105,33 @@ pub fn place(mtm: MainThreadMarker, p: &NSPanel, frame: Rect) {
         false,
     );
 }
+
+/// Follows the mouse over `view`, whether or not HudKata is the active app: its `mouseEntered:`,
+/// `mouseMoved:` and `mouseExited:` are called. Replaces `old`, the area it had, in
+/// `updateTrackingAreas`.
+pub fn track(
+    view: &NSView,
+    old: Option<Retained<objc2_app_kit::NSTrackingArea>>,
+) -> Retained<objc2_app_kit::NSTrackingArea> {
+    use objc2::AllocAnyThread;
+    use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions};
+    if let Some(t) = old {
+        view.removeTrackingArea(&t);
+    }
+    let options = NSTrackingAreaOptions::MouseEnteredAndExited
+        | NSTrackingAreaOptions::MouseMoved
+        | NSTrackingAreaOptions::ActiveAlways
+        | NSTrackingAreaOptions::InVisibleRect;
+    // SAFETY: the view owns its tracking area.
+    let t = unsafe {
+        NSTrackingArea::initWithRect_options_owner_userInfo(
+            NSTrackingArea::alloc(),
+            view.bounds(),
+            options,
+            Some(&*(view as *const NSView as *const objc2::runtime::AnyObject)),
+            None,
+        )
+    };
+    view.addTrackingArea(&t);
+    t
+}

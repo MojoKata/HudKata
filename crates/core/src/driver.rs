@@ -159,6 +159,8 @@ pub enum Event {
     ModeKey(KeyPress),
     /// A HUD's sector clicked in HUD mode (R10.3).
     SectorClick(HudId),
+    /// The mouse moved over HUD mode's rings: onto a HUD's sector, or off them (R10.3, R10.5).
+    ModePointer(Option<HudId>),
     /// A HUD's sector right-clicked in HUD mode (R10.3).
     SectorMenu(HudId),
     /// A HUD's frame's tab clicked (R4.9).
@@ -220,6 +222,8 @@ pub struct SectorView {
     pub bundle: Option<String>,
     /// Where it is on the rings.
     pub sector: Sector,
+    /// Its label, shown as the mouse rests on it: its line in the menu bar item's menu (R10.3).
+    pub hint: String,
 }
 
 /// A shown HUD's frame (R4.9).

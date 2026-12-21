@@ -1,6 +1,7 @@
 //! The HUD window (R10.1): a dark tab in the corner of the right-most display, with HudKata's mark;
 //! in HUD mode (R10.2) a navy quarter-disc, the HUDs on LCARS rings round it (R10.3), taking the
-//! keyboard. Its views post their clicks and keys as events.
+//! keyboard. Its views post their clicks and keys as events. A sector under the mouse brightens, and
+//! after a moment its label shows beside it: the HUD's line in the menu bar item's menu (R10.3).
 
 use std::cell::{Cell, RefCell};
 use std::ptr;
@@ -12,8 +13,10 @@ use hudkata_core::id::HudId;
 use hudkata_core::rings::{QUARTER, Sector};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSEvent, NSImage, NSPanel, NSRunningApplication, NSView, NSWorkspace};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::{
+    NSEvent, NSImage, NSPanel, NSRunningApplication, NSTrackingArea, NSView, NSWorkspace,
+};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSNotificationCenter, NSOperationQueue, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{
@@ -25,13 +28,22 @@ use objc2_quartz_core::{
 use crate::dispatch::post;
 use crate::draw::{self, NAVY, Path};
 use crate::panels::{self, KeyPanel};
-use crate::{displays, menus};
+use crate::{displays, menus, timers};
+
+/// The HUD window's content's own: the rings' view, told when the mouse comes onto the HUD window,
+/// off the rings.
+#[derive(Default)]
+pub struct HudIvars {
+    drops: RefCell<Option<Retained<DropsView>>>,
+    tracking: RefCell<Option<Retained<NSTrackingArea>>>,
+}
 
 define_class!(
     // SAFETY: NSView has no subclassing requirements.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
     #[name = "HudKataHudView"]
+    #[ivars = HudIvars]
     /// The HUD window's content: its clicks, the first one too, and, in HUD mode, the keys.
     pub struct HudView;
 
@@ -59,15 +71,50 @@ define_class!(
         fn key_down(&self, e: &NSEvent) {
             post(Event::ModeKey(draw::key(e)));
         }
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            // SAFETY: the superclass's own.
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+            let old = self.ivars().tracking.borrow_mut().take();
+            *self.ivars().tracking.borrow_mut() = Some(panels::track(self, old));
+        }
+        // On the quarter-disc, the mouse is off the sectors, though on HUD mode (R10.5).
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _e: &NSEvent) {
+            if let Some(d) = &*self.ivars().drops.borrow() {
+                d.pointer(None, None);
+            }
+        }
     }
 );
 
-/// The rings' sectors as laid out, and their center in the view (y up).
+/// A sector's look: its HUD, its shape, its color and its label (R10.3).
+struct Look {
+    id: HudId,
+    shape: Retained<CAShapeLayer>,
+    rgb: u32,
+    hint: String,
+}
+
+/// The rings' sectors as laid out, and their center in the view (y up); what the mouse is on.
 #[derive(Default)]
 pub struct DropsIvars {
     sectors: RefCell<Vec<(HudId, Sector)>>,
     center: Cell<(f64, f64)>,
+    looks: RefCell<Vec<Look>>,
+    tracking: RefCell<Option<Retained<NSTrackingArea>>>,
+    /// The sector under the mouse, and whether the core has heard of the mouse since HUD mode opened.
+    hovered: Cell<Option<HudId>>,
+    told: Cell<bool>,
+    /// The sector's label: shown, or to show once the mouse has rested a moment (`label_gen` tells a
+    /// late timer it's no longer wanted).
+    label: RefCell<Option<Retained<CALayer>>>,
+    label_up: Cell<bool>,
+    label_gen: Cell<u64>,
 }
+
+/// How long the mouse rests on a sector before its label shows (R10.3).
+const LABEL_DELAY: f64 = 0.5;
 
 define_class!(
     // SAFETY: NSView has no subclassing requirements.
@@ -107,6 +154,25 @@ define_class!(
                 post(Event::SectorMenu(id));
             }
         }
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            // SAFETY: the superclass's own.
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+            let old = self.ivars().tracking.borrow_mut().take();
+            *self.ivars().tracking.borrow_mut() = Some(panels::track(self, old));
+        }
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, e: &NSEvent) {
+            self.moved(e);
+        }
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, e: &NSEvent) {
+            self.moved(e);
+        }
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _e: &NSEvent) {
+            self.pointer(None, None);
+        }
     }
 );
 
@@ -118,6 +184,136 @@ impl DropsView {
             .iter()
             .find(|(_, s)| s.contains(p.x - cx, p.y - cy))
             .map(|(id, _)| *id)
+    }
+
+    /// Whether `p` is on the rings, its sectors or the black lines between them.
+    fn on_rings(&self, p: NSPoint) -> bool {
+        let (cx, cy) = self.ivars().center.get();
+        let outer = self
+            .ivars()
+            .sectors
+            .borrow()
+            .iter()
+            .map(|(_, s)| s.r1)
+            .fold(0.0, f64::max);
+        (p.x - cx).hypot(p.y - cy) <= outer
+    }
+
+    fn moved(&self, e: &NSEvent) {
+        let p = self.convertPoint_fromView(e.locationInWindow(), None);
+        if self.on_rings(p) {
+            self.pointer(self.at(p), Some(p));
+        } else if self.ivars().told.get() {
+            self.pointer(None, None);
+        }
+    }
+
+    /// The mouse onto the sector `at`, at `p`, or off the sectors: the sector brightened, the one
+    /// before as it was, its label to show, and the core told (R10.3, R10.5). Nothing outside HUD mode.
+    fn pointer(&self, at: Option<HudId>, p: Option<NSPoint>) {
+        let iv = self.ivars();
+        if iv.looks.borrow().is_empty() || iv.told.get() && iv.hovered.get() == at {
+            return;
+        }
+        iv.told.set(true);
+        let before = iv.hovered.replace(at);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        for l in iv.looks.borrow().iter() {
+            if Some(l.id) == before {
+                l.shape.setFillColor(Some(&draw::color(l.rgb, 1.0)));
+            }
+            if Some(l.id) == at {
+                l.shape
+                    .setFillColor(Some(&draw::lighter(l.rgb, draw::HOVER)));
+            }
+        }
+        CATransaction::commit();
+        post(Event::ModePointer(at));
+        self.drop_label();
+        let (Some(id), Some(p)) = (at, p) else {
+            iv.label_up.set(false);
+            return;
+        };
+        let Some((rgb, hint)) = iv
+            .looks
+            .borrow()
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| (l.rgb, l.hint.clone()))
+        else {
+            return;
+        };
+        if iv.label_up.get() {
+            // A label showed already: the next one at once, as the mouse moves along.
+            self.show_label(&hint, rgb, p);
+        } else {
+            let wanted = iv.label_gen.get();
+            let me = self.retain();
+            timers::after(LABEL_DELAY, move || {
+                if me.ivars().label_gen.get() == wanted && me.ivars().hovered.get() == Some(id) {
+                    me.show_label(&hint, rgb, p);
+                }
+            });
+        }
+    }
+
+    fn drop_label(&self) {
+        let iv = self.ivars();
+        iv.label_gen.set(iv.label_gen.get() + 1);
+        if let Some(l) = iv.label.borrow_mut().take() {
+            l.removeFromSuperlayer();
+        }
+    }
+
+    /// The label: a navy pill, `text` in the HUD's color, above and left of the mouse at `p`, toward
+    /// the display's middle, inside the view.
+    fn show_label(&self, text: &str, rgb: u32, p: NSPoint) {
+        let Some(root) = self.layer() else { return };
+        let scale = self.window().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
+        let color = draw::color(rgb, 1.0);
+        let t = draw::text(text, rect(0.0, 0.0, 10.0, 10.0), 13.0, None, &color, scale);
+        let size = t.preferredFrameSize();
+        let (pad, h) = (12.0, 24.0);
+        let b = self.bounds().size;
+        let w = (size.width.ceil() + pad * 2.0).min(b.width - 8.0);
+        let x = (p.x - w - 6.0).min(b.width - w - 4.0).max(4.0);
+        let y = (p.y + 14.0).min(b.height - h - 4.0).max(4.0);
+        let label = CALayer::new();
+        label.setFrame(rect(x, y, w, h));
+        label.setZPosition(10.0);
+        let pill = draw::shape(
+            &Path::new().rounded(0.0, 0.0, w, h, h / 2.0),
+            Some(&draw::color(NAVY, 0.96)),
+            Some(&color),
+            1.0,
+        );
+        label.addSublayer(&pill);
+        t.setFrame(rect(
+            pad,
+            (h - size.height) / 2.0,
+            w - pad * 2.0,
+            size.height,
+        ));
+        label.addSublayer(&t);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        root.addSublayer(&label);
+        CATransaction::commit();
+        let iv = self.ivars();
+        iv.label_up.set(true);
+        *iv.label.borrow_mut() = Some(label);
+    }
+
+    /// Out of HUD mode: no sectors, no hover, no label.
+    fn forget(&self) {
+        let iv = self.ivars();
+        self.drop_label();
+        iv.looks.borrow_mut().clear();
+        iv.sectors.borrow_mut().clear();
+        iv.hovered.set(None);
+        iv.told.set(false);
+        iv.label_up.set(false);
     }
 }
 
@@ -150,7 +346,7 @@ impl HudWindow {
     pub fn new(mtm: MainThreadMarker) -> Self {
         let panel = panels::key_panel(mtm, Rect::new(0.0, 0.0, 64.0, 108.0));
         let view: Retained<HudView> = {
-            let this = HudView::alloc(mtm).set_ivars(());
+            let this = HudView::alloc(mtm).set_ivars(HudIvars::default());
             // SAFETY: NSView's designated initializer.
             unsafe {
                 msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(108.0, 108.0))]
@@ -181,6 +377,7 @@ impl HudWindow {
         };
         drops_view.setWantsLayer(true);
         drops.setContentView(Some(&drops_view));
+        *view.ivars().drops.borrow_mut() = Some(drops_view.clone());
         // The HUD window losing the keyboard: a click elsewhere, in HUD mode (R10.5).
         let block = RcBlock::new(|_n| post(Event::HudWindowResigned));
         // SAFETY: the notification and object are AppKit's; the block outlives nothing it holds.
@@ -379,6 +576,7 @@ impl HudWindow {
         self.drops_view.ivars().center.set(c);
         *self.drops_view.ivars().sectors.borrow_mut() =
             sectors.iter().map(|s| (s.id, s.sector)).collect();
+        let mut looks = Vec::new();
         let now = CACurrentMediaTime();
         let scale = displays::scale_at(self.mtm, self.spot);
         for v in sectors {
@@ -391,13 +589,20 @@ impl HudWindow {
                 .arc(c.0, c.1, s.r1, s.a0, s.a1, false)
                 .arc(c.0, c.1, s.r0, s.a1, s.a0, true)
                 .close();
-            let color = draw::color(draw::hud_color(v.id), 1.0);
-            container.addSublayer(&draw::shape(
+            let rgb = draw::hud_color(v.id);
+            let shape = draw::shape(
                 &path,
-                Some(&color),
+                Some(&draw::color(rgb, 1.0)),
                 Some(&draw::rgba(0.0, 0.0, 0.0, 1.0)),
                 1.0,
-            ));
+            );
+            container.addSublayer(&shape);
+            looks.push(Look {
+                id: v.id,
+                shape,
+                rgb,
+                hint: v.hint.clone(),
+            });
             if let Some(img) = Self::icon(v) {
                 let ((ix, iy), side) = s.icon();
                 let icon = CALayer::new();
@@ -464,6 +669,7 @@ impl HudWindow {
             container.addAnimation_forKey(&fade, Some(&NSString::from_str("fade")));
             self.rings.push(container);
         }
+        *self.drops_view.ivars().looks.borrow_mut() = looks;
         self.drops.setIgnoresMouseEvents(false);
         self.drops.orderFrontRegardless();
         self.panel.orderFrontRegardless();
@@ -473,12 +679,12 @@ impl HudWindow {
         for l in self.rings.drain(..) {
             l.removeFromSuperlayer();
         }
-        self.drops_view.ivars().sectors.borrow_mut().clear();
+        self.drops_view.forget();
     }
 
     fn hide_rings(&mut self) {
         let leaving: Vec<Retained<CALayer>> = std::mem::take(&mut self.rings);
-        self.drops_view.ivars().sectors.borrow_mut().clear();
+        self.drops_view.forget();
         self.drops.setIgnoresMouseEvents(true);
         let drops = self.drops.clone();
         let gone = leaving.clone();

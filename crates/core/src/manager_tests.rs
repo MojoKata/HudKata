@@ -873,3 +873,62 @@ fn the_picture_has_the_windows_shadow() {
     let back = calls.iter().position(|c| c == "shadow false").unwrap();
     assert!(slide < back, "{calls:?}");
 }
+
+/// R10.5: opened by the prefix, HUD mode closes after a pause; a key that doesn't act starts the
+/// pause again.
+#[test]
+fn hud_mode_by_the_prefix_closes_after_a_pause() {
+    let (mut m, _, _) = setup();
+    prefix(&mut m);
+    wait(&mut m, 4_000);
+    key(&mut m, Key::Char('7'));
+    wait(&mut m, 4_000);
+    assert!(m.mode_open(), "the key started the pause again");
+    wait(&mut m, 1_100);
+    assert!(!m.mode_open());
+}
+
+/// R10.5: opened by a click on the HUD window, HUD mode waits, a key that doesn't act too.
+#[test]
+fn hud_mode_by_a_click_waits() {
+    let (mut m, _, _) = setup();
+    m.handle(Event::HudWindowClick);
+    key(&mut m, Key::Char('7'));
+    wait(&mut m, 12_000);
+    assert!(m.mode_open());
+    assert!(m.report().contains(r#""modeWaits":true"#));
+    m.handle(Event::HudWindowClick);
+    prefix(&mut m);
+    wait(&mut m, 5_100);
+    assert!(
+        !m.mode_open(),
+        "closed and opened again by the prefix, it doesn't wait"
+    );
+}
+
+/// R10.3, R10.5: the mouse onto the rings, HUD mode waits; resting on a sector, its label is the
+/// HUD's line in the menu bar item's menu; off HUD mode, the mouse does nothing.
+#[test]
+fn the_mouse_on_the_rings_holds_hud_mode_open() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    m.handle(Event::ModePointer(Some(id('1'))));
+    assert!(
+        m.report().contains(r#""hovered":null"#),
+        "HUD mode closed: no hover"
+    );
+    prefix(&mut m);
+    let hint = m.driver().mode.as_ref().unwrap()[0].hint.clone();
+    assert_eq!(hint, "1  TextEdit — note");
+    wait(&mut m, 3_000);
+    m.handle(Event::ModePointer(None));
+    m.handle(Event::ModePointer(Some(id('1'))));
+    wait(&mut m, 10_000);
+    assert!(m.mode_open());
+    let r = m.report();
+    assert!(r.contains(r#""hovered":"1""#), "{r}");
+    assert!(r.contains(r#""hint":"1  TextEdit — note""#), "{r}");
+    m.handle(Event::ModeKey(KeyPress::plain(Key::Escape)));
+    assert!(!m.mode_open());
+    assert!(m.report().contains(r#""hovered":null"#));
+}

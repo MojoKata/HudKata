@@ -394,9 +394,54 @@ mod mac {
             let corner = (spot.x + spot.w, spot.y + spot.h);
             let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
             let (rm, am) = rings::layout(count)[0].middle();
-            synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
+            let one = (corner.0 + rm * am.cos(), corner.1 - rm * am.sin());
+            // R10.5: opened by a click, it waits past the pause.
+            sleep(6_000);
+            run.check(
+                "opened by a click, HUD mode waits past 5 s",
+                run.state()["modeOpen"] == true,
+                run.state()["modeWaits"].clone(),
+            );
+            // R10.3: resting on HUD 1's sector, its label is its line in the menu bar item's menu.
+            synth::hover(one);
+            let labeled = run.until(|r| {
+                r.state()["hovered"] == "1"
+                    && r.state()["hint"]
+                        .as_str()
+                        .is_some_and(|h| h.starts_with("1  TextEdit"))
+            });
+            run.check(
+                "the mouse on HUD 1's sector: its label is its menu line",
+                labeled,
+                json!({ "hovered": run.state()["hovered"], "hint": run.state()["hint"] }),
+            );
+            sleep(700);
+            synth::click(one);
             let in_ = run.until(|r| r.shown("1") == Some(true) && r.state()["modeOpen"] == false);
             run.check("a click on its sector slides it in", in_, run.hud("1"));
+
+            // R10.5: opened by the prefix, the mouse onto the rings holds HUD mode open; the prefix
+            // again closes it.
+            synth::hover((spot.x - 700.0, spot.y - 400.0));
+            sleep(300);
+            synth::prefix();
+            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            synth::hover(one);
+            let waits = run.until(|r| r.state()["modeWaits"] == true);
+            sleep(6_000);
+            run.check(
+                "by the prefix, the mouse on the rings holds HUD mode open",
+                opened && waits && run.state()["modeOpen"] == true,
+                json!({ "modeOpen": run.state()["modeOpen"], "modeWaits": run.state()["modeWaits"] }),
+            );
+            synth::hover((spot.x - 700.0, spot.y - 400.0));
+            synth::prefix();
+            let closed = run.until(|r| r.state()["modeOpen"] == false);
+            run.check(
+                "the prefix again closes it",
+                closed,
+                run.state()["modeOpen"].clone(),
+            );
         }
 
         // R4.1, R10.4: the arrows move it to each edge.

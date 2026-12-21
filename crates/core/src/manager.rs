@@ -135,6 +135,9 @@ pub struct Manager<D: Driver> {
     prefix: Prefix,
     mode_open: bool,
     mode_gen: u64,
+    /// HUD mode waits, not closing by itself: opened by a click, or the mouse on its rings (R10.5).
+    mode_waits: bool,
+    hovered: Option<HudId>,
     remembered: Option<(Pid, WindowRef)>,
     picking: Option<HudId>,
     picker_gen: u64,
@@ -161,6 +164,8 @@ impl<D: Driver> Manager<D> {
             prefix: Prefix::new(Modifier::Cmd),
             mode_open: false,
             mode_gen: 0,
+            mode_waits: false,
+            hovered: None,
             remembered: None,
             picking: None,
             picker_gen: 0,
@@ -228,6 +233,9 @@ impl<D: Driver> Manager<D> {
         serde_json::json!({
             "hudWindow": self.spot.map(|(r, _)| store::kept(r)),
             "modeOpen": self.mode_open,
+            "modeWaits": self.mode_open && self.mode_waits,
+            "hovered": self.hovered.map(|h| h.to_string()),
+            "hint": self.hovered.and_then(|h| self.index(h)).map(|i| self.hud_line(&self.huds[i])),
             "picking": self.picking.map(|p| p.to_string()),
             "pickerAt": self.picking.and(self.picker_at).map(|(x, y)| vec![x, y]),
             "huds": huds,
@@ -322,7 +330,7 @@ impl<D: Driver> Manager<D> {
                     if self.mode_open {
                         self.close_mode(true)
                     } else {
-                        self.open_mode()
+                        self.open_mode(false)
                     }
                 }
             }
@@ -331,7 +339,17 @@ impl<D: Driver> Manager<D> {
                 if self.mode_open {
                     self.close_mode(true)
                 } else {
-                    self.open_mode()
+                    self.open_mode(true)
+                }
+            }
+            Event::ModePointer(at) => {
+                if self.mode_open {
+                    self.hovered = at;
+                    if !self.mode_waits {
+                        self.mode_waits = true;
+                        self.mode_gen += 1;
+                        self.note("the mouse on the rings: HUD mode waits".into());
+                    }
                 }
             }
             Event::HudWindowMenu => {
@@ -473,7 +491,9 @@ impl<D: Driver> Manager<D> {
         self.driver.number(w).map(|_| (holder, w))
     }
 
-    fn open_mode(&mut self) {
+    /// HUD mode (R10.2): `clicked`, by a click on the HUD window, it waits; by the prefix, it closes
+    /// by itself after a pause, until the mouse comes onto its rings (R10.5).
+    fn open_mode(&mut self, clicked: bool) {
         if self.picking.is_some() {
             self.close_picker("HUD mode");
         }
@@ -488,23 +508,30 @@ impl<D: Driver> Manager<D> {
                 app: h.window.map(|_| h.app),
                 bundle: h.saved.as_ref().and_then(|s| s.bundle_id.clone()),
                 sector,
+                hint: self.hud_line(h),
             })
             .collect();
         self.mode_open = true;
+        self.mode_waits = clicked;
+        self.hovered = None;
         self.driver.open_mode(sectors);
         let what = match self.remembered {
             Some((_, w)) => self.driver.window(w).map(|w| w.title).unwrap_or_default(),
             None => "nothing".into(),
         };
         self.note(format!(
-            "open ({} HUDs; remembered {what})",
-            self.huds.len()
+            "open ({} HUDs; remembered {what}{})",
+            self.huds.len(),
+            if clicked { "; clicked, it waits" } else { "" }
         ));
         self.restart_mode_pause();
     }
 
     fn restart_mode_pause(&mut self) {
         self.mode_gen += 1;
+        if self.mode_waits {
+            return;
+        }
         self.driver
             .after(MODE_PAUSE, Timer::CloseMode(self.mode_gen));
     }
@@ -515,6 +542,8 @@ impl<D: Driver> Manager<D> {
         }
         self.mode_open = false;
         self.mode_gen += 1;
+        self.mode_waits = false;
+        self.hovered = None;
         self.driver.close_mode();
         if give_focus_back
             && let Some((app, w)) = self.remembered
@@ -1820,17 +1849,21 @@ impl<D: Driver> Manager<D> {
         self.driver.menu(items);
     }
 
+    /// A HUD's line in the menu bar item's menu (R7.1), and its sector's label (R10.3).
+    fn hud_line(&self, h: &Hud) -> String {
+        let app = h.window.and_then(|_| self.driver.app_name(h.app));
+        match (app, h.window.and_then(|w| self.driver.window(w))) {
+            (Some(a), Some(w)) if !w.title.is_empty() => format!("{}  {a} — {}", h.id, w.title),
+            (Some(a), _) => format!("{}  {a}", h.id),
+            _ => format!("{}  (its window has gone)", h.id),
+        }
+    }
+
     fn status_menu(&mut self) {
         let mut items = Vec::new();
         for h in &self.huds {
-            let app = h.window.and_then(|_| self.driver.app_name(h.app));
-            let title = match (app, h.window.and_then(|w| self.driver.window(w))) {
-                (Some(a), Some(w)) if !w.title.is_empty() => format!("{}  {a} — {}", h.id, w.title),
-                (Some(a), _) => format!("{}  {a}", h.id),
-                _ => format!("{}  (its window has gone)", h.id),
-            };
             items.push(MenuEntry::Item {
-                title,
+                title: self.hud_line(h),
                 checked: false,
                 choice: Choice::Toggle(h.id),
             });

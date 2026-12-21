@@ -27,7 +27,11 @@ split evenly among them, in id order (R2.2) from 12 o'clock. A HUD's sector is i
 1-point black line between sectors and rings, its app's icon in it, 70% of its depth or
 width, whichever is less, and 4 points out from its middle, clear of its id, and its id, in navy,
 on its inner edge in the corner nearest 9 o'clock. They spring out as HUD mode opens, each ring 50 ms
-after the one inside it, and fade and shrink back over 0.15 s as it closes. A click on a sector slides its HUD in or out, as its id does (R10.4), going to
+after the one inside it, and fade and shrink back over 0.15 s as it closes. The sector under the
+mouse brightens, 35% toward white, at once; after the mouse rests on it half a second, its label
+shows beside it, above and left of the mouse: a navy pill holding, in the HUD's color, its line in
+the menu bar item's menu (R7.1), its id, app and window's title. Once a label shows, moving onto
+another sector shows that one's at once. A click on a sector slides its HUD in or out, as its id does (R10.4), going to
 its Space if that's another (R6.3.1); a right click
 opens the HUD's menu: Left, Top, Right and Bottom, its edge checked, that moves it to another edge
 (R4.1); the displays, by name, its own checked, that move it to the same edge of another display
@@ -50,16 +54,21 @@ R10.4. **The keys in HUD mode.**
 Other keys do nothing yet.
 
 R10.5. **Closing HUD mode.** A key of R10.4 that acts, Esc, the prefix again, a click outside the HUD
-window, or five seconds since the last key close it: the rings fade back, the HUD window goes back to
+window, or, opened by the prefix, five seconds since the last key close it: the rings fade back, the HUD window goes back to
 its tab, and the focus goes back to the remembered window, unless a HUD slid in, which takes it, or
 the remembered window is on another Space, which the user isn't taken back to. A click outside
-leaves the focus where the click put it.
+leaves the focus where the click put it. Opened by a click on the HUD window, HUD mode waits, never
+closing by itself; opened by the prefix, it waits too once the mouse comes onto the HUD window or
+its rings, the hand having gone to the mouse.
 
 R10.6. **The id picker** (`docs/mockups/hud-mode`, 7). A disc in LCARS's style, 360 points across,
 centered on the HUD's window and moved where needed to stay on its display. The digits are in its
 navy core, in four rows (0 1, 2 3 4, 5 6 7, 8 9), and the letters on two rings round it, 13 each,
 from A at 12 o'clock clockwise, the inner ring first; each id is in its color (R2.2), with navy
-between them. The HUD's id pulses gently; the ids of the other HUDs are dimmed, and can't be picked.
+between them. The HUD's id has a 2-point border in its color, 60% toward white, and it and its border
+pulse together, 0.6 s each way: its fill from 25% darker than its color to 60% toward white, its border
+from 60% to 90% toward white. The ids of the other HUDs are dimmed, and can't be picked; an id that
+can be picked brightens under the mouse, as a sector does (R10.3).
 It takes the keyboard, as HUD mode does (R10.2): an id's key, or a click on the id, gives the HUD that
 id and its color, and closes the picker; Enter or Esc closes it, keeping the HUD's id. Opened by an
 arrow binding a new HUD (R10.4), it closes by itself after 5 seconds, unless the mouse has moved into
