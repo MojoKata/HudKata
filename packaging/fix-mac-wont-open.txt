@@ -1,0 +1,18 @@
+If macOS won't open HudKata Next
+
+HudKata Next isn't notarized by Apple yet, so the first time it opens, macOS stops it. Once:
+
+1. Drag HudKata Next to Applications, and open it.
+2. When macOS says it can't check HudKata Next, open System Settings > Privacy & Security,
+   and click Open Anyway beside HudKata Next. Open it again.
+
+HudKata Next runs only while HudKata, the proof of concept, doesn't: quit HudKata from its
+menu bar item first. When HudKata starts, HudKata Next quits.
+
+Once it slides windows, HudKata Next asks for two permissions: turn it on under Accessibility
+and under Screen & System Audio Recording (System Settings > Privacy & Security), then open it
+again. If it is listed and turned on in both, but still asks, permissions from an older build
+are in the way. Clear them, then open HudKata Next and turn it on again:
+
+    tccutil reset Accessibility com.mojokata.hudkata.next
+    tccutil reset ScreenCapture com.mojokata.hudkata.next

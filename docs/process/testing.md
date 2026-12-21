@@ -61,11 +61,11 @@ left out: they are nearly all system calls, which the end-to-end tests exercise.
 ## Areas
 
 The code is split into **areas** by subject, in `scripts/areas.py`: today `geometry`, `ids`,
-`slide`, `toggle` and `test support` in the core, one module each, and `macos`, the driver, which coverage
-doesn't measure. As the core grows an area holds several modules (`hud`, say, once there are a
-HUD's state and settings). Every module of a measured crate is in exactly one measured area, and
-the coverage check fails on one that isn't: a pull request that adds a module puts it in an area, or
-starts one.
+`slide`, `toggle` and `test support` in the core, one module each; and `macos`, the driver, and
+`app`, the app, which coverage doesn't measure. As the core grows an area holds several modules
+(`hud`, say, once there are a HUD's state and settings). Every module of a measured crate is in
+exactly one measured area, and the coverage check fails on one that isn't: a pull request that adds
+a module puts it in an area, or starts one.
 
 ## A pull request's coverage impact
 
@@ -113,9 +113,13 @@ its `ci` job is the one check the master branch requires.
   warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
 - **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
   Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
-  They check what came of what they did (the window moved, the still's size); what they measured
+  They check what came of what they did (the window moved, the still's size, HudKata Next refusing
+  to start beside the proof of concept and stepping aside when it starts); what they measured
   (times, pixels) is kept as the run's `macos-results` and fails nothing, as it varies with the
-  runner's load.
+  runner's load. Then it packages HudKata Next's `.dmg` (`packaging/package.sh`), so a change that
+  breaks the packaging fails before it merges.
+- **`next`,** on a push to master that changes the Rust app or its packaging: that `.dmg` as the
+  draft pre-release `next` (`packaging/release-next.sh`; DEVELOP.md, "HudKata Next").
 - **`ci`** passes only when every job before it did.
 
 The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.

@@ -1,6 +1,6 @@
 #!/bin/sh
-# repo-admin.sh: this repository's GitHub settings, as code. Needs gh, logged in; apply needs an admin
-# of the repository (the owner's own account).
+# repo-admin.sh: this repository's GitHub settings, as code. Needs gh, logged in, and jq; apply
+# needs an admin of the repository (the owner's own account).
 #
 #   repo-admin.sh check    read each setting back: exit 1 when one differs, 3 when the rest are right
 #                          but some couldn't be read (GitHub shows some only to admins), else 0
@@ -112,6 +112,18 @@ ruleset_json() {
     printf '],\n "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}\n'
 }
 
+# The ruleset above, keeping each parameter of the live ruleset's rules that it doesn't set itself:
+# settings GitHub adds to its rules over time, or an admin sets by hand
+# (require_extra_approval_for_unattributed_changes, say), which a plain rewrite would reset.
+ruleset_json_keeping() {
+    gh api "repos/$REPO/rulesets/$1" | jq --argjson want "$(ruleset_json)" '
+        .rules as $live
+        | $want | .rules |= map(
+            . as $rule
+            | (first($live[] | select(.type == $rule.type) | .parameters) // {}) as $kept
+            | if $rule.parameters then .parameters = ($kept + $rule.parameters) else . end)'
+}
+
 apply() {
     [ "$(gh api "repos/$REPO" --jq .permissions.admin)" = true ] || die "apply needs an admin of $REPO (gh is logged in as $(gh api user --jq .login))"
     changed() { say "set      $1"; }
@@ -120,7 +132,8 @@ apply() {
     if [ -z "$id" ]; then
         ruleset_json | gh api -X POST "repos/$REPO/rulesets" --input - >/dev/null; changed "$BRANCH ruleset (made)"
     elif [ "$(ruleset_now "$id")" != "$want_ruleset" ] || [ "$(bypass_now "$id")" != 1 ]; then
-        ruleset_json | gh api -X PUT "repos/$REPO/rulesets/$id" --input - >/dev/null; changed "$BRANCH ruleset"
+        ruleset_json_keeping "$id" | gh api -X PUT "repos/$REPO/rulesets/$id" --input - >/dev/null
+        changed "$BRANCH ruleset"
     fi
     if [ "$(merging_now)" != "$want_merging" ]; then
         gh api -X PATCH "repos/$REPO" -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false \

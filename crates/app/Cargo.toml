@@ -1,0 +1,27 @@
+[package]
+name = "hudkata-app"
+description = "HudKata as an app: HudKata Next, the Rust app beside the proof of concept (DEVELOP.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hudkata"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-foundation = "0.3.2"
+
+# The one-at-a-time guard against the proof of concept, on a Mac: run by the ci workflow's macos
+# job, never by a plain `cargo test` (docs/process/testing.md, "CI").
+[[test]]
+name = "one_at_a_time"
+harness = false
+test = false

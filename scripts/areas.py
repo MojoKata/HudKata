@@ -25,6 +25,7 @@ AREAS = {
     "toggle": (["crates/core/src/toggle.rs", "crates/core/src/toggle/*"], True),
     "test support": (["crates/core/src/props.rs"], True),
     "macos": (["crates/macos/*"], False),
+    "app": (["crates/app/*"], False),
 }
 
 
