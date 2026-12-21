@@ -12,7 +12,7 @@ later ([`LICENSE`](LICENSE)).
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
 | The macOS proof of concept | Run in CI (below), and frozen; the final look on the owner's Mac under way ([#39](https://github.com/MojoKata/HudKata/issues/39)) |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
-| Code | The macOS proof of concept, in `poc/`; the Rust workspace, in `crates/`: the core's first modules (ids, the slide, the toggle) and the macOS driver's three calls; HudKata Next (below) next |
+| Code | The macOS proof of concept, in `poc/`; the Rust workspace, in `crates/`: the core's first modules (geometry, ids, the slide, the toggle), the macOS driver's three calls, and HudKata Next (below), the app, so far its menu bar item and one at a time, in the `next` draft |
 
 ## The plan of attack
 
@@ -69,7 +69,13 @@ Mac as an app of its own. They run one at a time, as both take the same prefix.
   its grants last from build to build. Its packaging is the top-level `packaging/`, begun from a copy
   of the proof of concept's. The `dev` draft stays the proof of concept's.
 - **At the end of step 3,** the pull request that removes `poc/` makes it HudKata: `HudKata.app`,
-  `com.mojokata.hudkata`, its HUDs in `HudKata/`, in the `dev` draft, and `next` goes.
+  `com.mojokata.hudkata`, its HUDs in `HudKata/`, in the `dev` draft, and `next` goes. Until then
+  `packaging/dmg_art.py` is a copy of `poc/packaging/dmg_art.py`, which the mockup draws through.
+
+**Built so far** (`crates/app`): the menu bar item (a window's top half filled, and "Next"), whose
+menu says what it is and quits it; and one at a time, which `crates/app/tests/one_at_a_time.rs` shows
+on CI's Mac with a stand-in for the proof of concept. It slides nothing yet: that comes as the macOS
+driver is built (step 3), with the permissions it asks for.
 
 ## Tests
 
@@ -97,7 +103,11 @@ measured to the folder given:
 
 ```sh
 cargo test --package hudkata-macos --test three_calls -- results
+cargo test --package hudkata-app --test one_at_a_time   # HudKata Next beside a stand-in
 ```
+
+HudKata Next itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI
+does, `packaging/package.sh` (its header says what it needs).
 
 ## The macOS proof of concept
 
