@@ -87,6 +87,8 @@ HUDKATA_DEEP=1 cargo test --workspace  # the properties 10,000 cases each, from 
 python3 scripts/coverage.py check      # the coverage, against 80% and the floors (cargo-llvm-cov)
 python3 scripts/coverage.py floor      # raise the floors to what it measures
 python3 scripts/requirements.py        # the built requirement items no test names
+python3 scripts/areas.py               # the areas the code is split into
+python3 scripts/coverage_impact.py --pr N  # a pull request's test coverage impact, once ci passed
 ```
 
 On a Mac, with Accessibility and Screen Recording turned on for the terminal (as for the proof of

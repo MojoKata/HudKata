@@ -2,8 +2,10 @@
 """coverage.py: the unit tests' coverage of the measured crates (docs/process/testing.md, "Coverage").
 
     coverage.py check [--base REF]   measure, then fail unless each module reaches 80% of its lines
-                                     and of its regions, and each crate its floor; with --base, a note
-                                     on each stretch of lines changed since REF that no test reaches
+                                     and of its regions, and each crate its floor; print the table of
+                                     the areas (scripts/areas.py), which coverage_impact.py reads; with
+                                     --base, a note on each stretch of lines changed since REF that no
+                                     test reaches
     coverage.py floor                measure, then raise each crate's floor to it (never lowering one)
 
 Needs cargo-llvm-cov. Writes target/coverage.json, target/lcov.info and the HTML report in
@@ -18,6 +20,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import areas
 
 ROOT = Path(__file__).resolve().parent.parent
 CRATES = {"hudkata-core": "crates/core"}  # the drivers are left out: their code is system calls
@@ -77,6 +81,44 @@ def totals(summary):
                 out[crate][k][0] += f["summary"][k]["covered"]
                 out[crate][k][1] += f["summary"][k]["count"]
     return out
+
+
+def area_table(summary):
+    """The table of the areas: each one's files, lines and regions, then the total. An area coverage
+    doesn't measure has dashes. Fails when a measured module is in no area, or in one that isn't
+    measured."""
+    ok, rows = True, {a: [0, 0, 0, 0, 0] for a in areas.AREAS}
+    for f in summary["files"]:
+        path = relative(f["filename"])
+        if not crate_of(path):
+            continue
+        area = areas.area_of(path)
+        if area is None or not areas.measured(area):
+            ok = False
+            say("error", f"{path} is in no measured area: add it to one in scripts/areas.py", file=path)
+            continue
+        row = rows[area]
+        row[0] += 1
+        for i, k in enumerate(KINDS):
+            row[1 + 2 * i] += f["summary"][k]["covered"]
+            row[2 + 2 * i] += f["summary"][k]["count"]
+    total = [sum(r[i] for r in rows.values()) for i in range(5)]
+    lines = ["| Area | Files | Lines | Lines reached | Regions | Regions reached |",
+             "|---|---|---|---|---|---|"]
+    for name, row in list(rows.items()) + [("**all**", total)]:
+        if name != "**all**" and not areas.measured(name):
+            lines.append(f"| {name} | — | — | — | — | — |")
+            continue
+        cells = [f"{percent(row[1 + 2 * i], row[2 + 2 * i]):.1f}% | {row[1 + 2 * i]:,} of {row[2 + 2 * i]:,}"
+                 for i in range(2)]
+        lines.append(f"| {name} | {row[0]} | {cells[0]} | {cells[1]} |")
+    table = "\n".join(lines)
+    print(table)
+    summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_file:
+        with open(summary_file, "a") as out:
+            out.write("## Coverage by area\n\n" + table + "\n")
+    return ok
 
 
 def floor_for(covered, count):
@@ -192,6 +234,8 @@ def main():
         return 0
     say("info", "Modules (each needs 80% of its lines and of its regions):")
     ok = modules(summary)
+    say("info", "Areas (scripts/areas.py):")
+    ok = area_table(summary) and ok
     say("info", "Crates (each needs its floor, tests/coverage-floor.json):")
     ok = floors(measured) and ok
     if args.base:

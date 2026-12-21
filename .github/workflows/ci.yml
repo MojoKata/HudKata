@@ -1,12 +1,13 @@
 # HudKata's CI (docs/process/testing.md, "CI"), on every pull request and push to master. `unit`:
 # the format, the lints and the unit tests of the workspace, on Linux and macOS; and on Linux the
 # core's coverage (scripts/coverage.py: 80% of each module's lines and regions, each crate's floor,
-# and a note on each stretch of a pull request's changed lines no test reaches) and the built
-# requirement items no test names (scripts/requirements.py, a report). `macos`: the end-to-end tests
-# on an Apple silicon runner, whose image grants Accessibility and Screen Recording to /bin/bash and
-# the runner's agent, so each is started straight from a step; so far the three calls of A1.1
-# (crates/macos/tests), what they measured kept as the run's `macos-results`. `ci` is the one check
-# the branch requires, and passes only when every job before it did.
+# the table of the areas that scripts/coverage_impact.py reads, and a note on each stretch of a pull
+# request's changed lines no test reaches) and the built requirement items no test names
+# (scripts/requirements.py, a report). `macos`: the end-to-end tests on an Apple silicon runner,
+# whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent, so each
+# is started straight from a step; so far the three calls of A1.1 (crates/macos/tests), what they
+# measured kept as the run's `macos-results`. `ci` is the one check the branch requires, and passes
+# only when every job before it did.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
 name: ci
