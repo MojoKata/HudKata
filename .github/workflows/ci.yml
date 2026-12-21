@@ -121,11 +121,18 @@ jobs:
         run: |
           mkdir -p results
           "$(cat one_at_a_time-path)" 2>&1 | tee results/one-at-a-time.txt
+      # Recorded, as a person would see it: the run's macos-results keep the film
       - name: The HUDs, end to end
         if: success() || failure()
         run: |
           mkdir -p results/huds
-          "$(cat huds-path)" results/huds 2>&1 | tee results/huds.txt
+          screencapture -v -V 600 -x results/huds/run.mov > results/huds/recording.log 2>&1 &
+          recording=$!
+          status=0
+          "$(cat huds-path)" results/huds 2>&1 | tee results/huds.txt || status=$?
+          kill -INT "$recording" 2>/dev/null || true
+          wait "$recording" || true
+          exit "$status"
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

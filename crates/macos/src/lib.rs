@@ -17,7 +17,7 @@ pub mod menus;
 pub mod monitors;
 mod notice;
 mod overlay;
-mod panels;
+pub mod panels;
 mod pickerui;
 pub mod still;
 pub mod synth;

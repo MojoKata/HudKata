@@ -109,7 +109,7 @@ fn starting_places_the_hud_window_and_the_menu() {
     assert_eq!(titles, vec!["Make the front window a HUD", "Quit"]);
 }
 
-/// R10.2: the prefix opens HUD mode, remembering the focused window; R10.5: Esc closes it.
+/// R3.1, R10.2, R10.5: the prefix opens HUD mode, remembering the focused window; Esc closes it.
 #[test]
 fn the_prefix_opens_hud_mode_and_esc_closes_it() {
     let (mut m, note, _) = setup();
@@ -127,7 +127,8 @@ fn the_prefix_opens_hud_mode_and_esc_closes_it() {
     assert!(!m.mode_open());
 }
 
-/// R2.2, R4.4: an arrow binds the focused window, docked at once on its display's usable area.
+/// R2.1, R2.2, R3.4, R4.4: an arrow binds the focused window, docked at once on its display's usable
+/// area.
 #[test]
 fn an_arrow_binds_the_window_docked_at_once() {
     let (mut m, note, _) = setup();
@@ -420,7 +421,7 @@ fn the_hud_window_opens_hud_mode_and_has_quit() {
     assert_eq!(m.driver().menu, Some(vec![quit]));
 }
 
-/// R2.5: ⌫ gives the HUD back, its window where it was before, its picture let go (R8.4).
+/// R2.5, R8.4: ⌫ gives the HUD back, its window where it was before, its picture let go.
 #[test]
 fn delete_gives_the_hud_back() {
     let (mut m, note, _) = setup();
@@ -686,7 +687,7 @@ fn a_window_too_big_is_fitted_as_it_slides_in() {
     assert!(hud(&m, '1').shown);
 }
 
-/// R6.3.2: a HUD left in view on another Space is put away, parked; its id there goes to it.
+/// R6.3, R6.3.2: a HUD left in view on another Space is put away, parked; its id there goes to it.
 #[test]
 fn a_hud_left_on_another_space() {
     let (mut m, note, _) = setup();
@@ -842,4 +843,33 @@ fn the_report_says_what_it_holds() {
     assert_eq!(r["huds"][0]["shown"], true);
     assert_eq!(r["modeOpen"], false);
     assert!(r["events"].as_array().unwrap().len() > 2);
+}
+
+/// R4.8, R5.3: the picture over the window without its shadow, then with it as the window goes; back
+/// in, the window's own shadow back before the picture goes.
+#[test]
+fn the_picture_has_the_windows_shadow() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let calls = m.driver().calls.clone();
+    let over = calls
+        .iter()
+        .position(|c| c.starts_with("overlay") && c.ends_with("shadow false"))
+        .unwrap();
+    let shadow = calls.iter().position(|c| c == "shadow true").unwrap();
+    let slide = calls
+        .iter()
+        .position(|c| c.starts_with("slide Out"))
+        .unwrap();
+    assert!(over < shadow && shadow < slide, "{calls:?}");
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = m.driver().calls.clone();
+    let slide = calls
+        .iter()
+        .position(|c| c.starts_with("slide In"))
+        .unwrap();
+    let back = calls.iter().position(|c| c == "shadow false").unwrap();
+    assert!(slide < back, "{calls:?}");
 }

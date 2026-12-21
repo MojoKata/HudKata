@@ -10,6 +10,12 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, seconds] = args.as_slice()
+        && flag == "--key-panel"
+    {
+        mac::key_panel(seconds.parse().unwrap_or(3.0));
+    }
     std::process::exit(mac::run());
 }
 
@@ -191,6 +197,20 @@ mod mac {
             self.until(|r| r.state()["picking"].is_null());
             bound
         }
+    }
+
+    /// Another app's panel that takes the keyboard without making its app the active one, as iTerm2's
+    /// hotkey window does (R4.7): this test's own program, run again with `--key-panel SECONDS`.
+    pub fn key_panel(seconds: f64) -> ! {
+        let mtm = objc2::MainThreadMarker::new().expect("the main thread");
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+        let panel = hudkata_macos::panels::key_panel(mtm, Rect::new(200.0, 300.0, 420.0, 180.0));
+        panel.setLevel(3);
+        panel.makeKeyAndOrderFront(None);
+        hudkata_macos::timers::after(seconds, || std::process::exit(0));
+        app.run();
+        std::process::exit(0);
     }
 
     fn quit_app(name: &str) {
@@ -426,7 +446,59 @@ mod mac {
             );
         }
 
-        // R1.4, R2.8: kept across a restart: taken back, out of sight.
+        // R4.7, R5.2: another app's panel taking the keyboard slides HUD 1 out, parked, its app left
+        // active for the panel; once the panel lets the keyboard go, its app is hidden.
+        activate("TextEdit");
+        run.press_id(1, true);
+        activate("TextEdit");
+        sleep(800);
+        let me = std::env::current_exe().expect("this program");
+        let panel = Command::new(me).args(["--key-panel", "4"]).spawn();
+        let out = run.until(|r| r.shown("1") == Some(false));
+        let parked = run.hud("1")["away"] == "Parked" && !windows::app_hidden(text);
+        run.check(
+            "a panel taking the keyboard slides it out, parked",
+            out && parked,
+            run.hud("1"),
+        );
+        if let Ok(mut p) = panel {
+            let _ = p.wait();
+        }
+        let hidden = run.until(|_| windows::app_hidden(text));
+        run.check(
+            "and once the panel lets go, its app is hidden",
+            hidden,
+            run.hud("1"),
+        );
+
+        // R10.1: the HUD window follows the Dock.
+        let before = rect(&run.state()["hudWindow"]);
+        osascript(
+            "tell application \"System Events\" to tell dock preferences to set screen edge to right",
+        );
+        let moved = run.within(10.0, |r| rect(&r.state()["hudWindow"]) != before);
+        let beside = rect(&run.state()["hudWindow"]);
+        osascript(
+            "tell application \"System Events\" to tell dock preferences to set screen edge to bottom",
+        );
+        let back = run.within(10.0, |r| rect(&r.state()["hudWindow"]) == before);
+        run.check(
+            "the HUD window follows the Dock, and back",
+            moved && back,
+            json!({ "before": format!("{before:?}"), "beside": format!("{beside:?}") }),
+        );
+
+        // R4.9, R2.8: HUD 2 pinned by its tab stays shown across the restart.
+        if run.shown("2") != Some(true) {
+            run.press_id(2, true);
+        }
+        if let Some(w) = rect(&run.hud("2")["frame"]) {
+            synth::click(mid(frame::frame(w, Edge::Bottom).tab));
+        }
+        let pinned = run.until(|r| r.hud("2")["pinned"] == true);
+        run.check("HUD 2 pinned by its tab", pinned, run.hud("2"));
+
+        // R1.4, R2.8: kept across a restart: taken back, out of sight; pinned, shown.
         let stopped = run.stop_next();
         run.check(
             "quitting brings the windows back",
@@ -440,6 +512,8 @@ mod mac {
             taken,
             run.state(),
         );
+        let pinned = run.until(|r| r.hud("2")["bound"] == true && r.shown("2") == Some(true));
+        run.check("and HUD 2, pinned, stays shown", pinned, run.hud("2"));
         let in_ = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
         run.check("and 1 slides it in", in_, run.hud("1"));
 
