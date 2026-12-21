@@ -20,5 +20,6 @@ mod overlay;
 mod panels;
 mod pickerui;
 pub mod still;
+pub mod synth;
 pub mod timers;
 pub mod windows;
