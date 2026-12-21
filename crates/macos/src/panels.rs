@@ -42,7 +42,12 @@ fn setup(p: &NSPanel, ignores_mouse: bool) {
     p.setOpaque(false);
     p.setBackgroundColor(Some(&NSColor::clearColor()));
     p.setHasShadow(false);
-    p.setIgnoresMouseEvents(ignores_mouse);
+    // Set only to ignore the mouse: set to take it, a window takes clicks on its clear pixels too,
+    // where by default they pass through to the window under it (the HUD window's corner round its
+    // quarter-disc, over the rings).
+    if ignores_mouse {
+        p.setIgnoresMouseEvents(true);
+    }
     p.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary
