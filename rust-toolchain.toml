@@ -1,0 +1,5 @@
+# The Rust every build uses, locally and in CI: rustup reads it and installs this one.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt", "llvm-tools-preview"]
+profile = "minimal"

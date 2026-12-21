@@ -1,0 +1,18 @@
+# HudKata's Rust workspace (A1.1, A1.2): the core, which holds no platform code, and a driver per
+# platform. Only macOS's so far (DEVELOP.md, the plan of attack, step 2).
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/macos"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

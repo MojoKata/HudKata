@@ -29,10 +29,15 @@ What was weighed against it:
   reach. That cost would last as long as the app does; porting the proof of concept's Swift is paid
   once, and what it found (A2) holds in any language.
 - **A Rust core with the macOS driver in Swift.** Each platform at its best, at the cost of a second
-  language and a boundary that every macOS feature crosses. It is the fallback if the macOS driver
-  goes badly in Rust, which three calls are to show first: the still of a window
-  (`SCScreenshotManager`, whose answer comes later, on another thread), an Accessibility observer's
-  notifications on the main run loop, and the cursor's private property (A2.11).
+  language and a boundary that every macOS feature crosses. It is the fallback should the macOS
+  driver go badly in Rust, and three calls show it doesn't; all three work in Rust (`crates/macos`,
+  run by the `ci` workflow's `macos` job on an Apple silicon runner):
+  - **The still of a window** (`SCScreenshotManager`, A2.4): its answer comes on a thread of
+    ScreenCaptureKit's, and is carried back over a channel, with a time limit. The capture takes a
+    median of 14 ms, as the proof of concept's does.
+  - **An Accessibility observer** (A2.8): its `AXMoved` arrives on the main run loop 1–2 ms after
+    the move.
+  - **The cursor's private property** (A2.11): looked up at run time and set.
 - **Each platform's own language,** with the shared core written three times.
 - **Python with PySide6.** Qt gives the overlay, settings window and animation on all three, but
   every system call goes through a binding (PyObjC, `ctypes`, `python-xlib`), and a resident Python

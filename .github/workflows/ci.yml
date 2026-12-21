@@ -1,0 +1,125 @@
+# HudKata's CI (DEVELOP.md, "Tests"), on every pull request and push to master. `unit`: the format, the
+# lints and the unit tests of the workspace, on Linux and macOS, and on Linux the core's coverage,
+# 80% of each of its modules (scripts/coverage.sh). `macos`: the end-to-end tests on an Apple silicon
+# runner, whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent,
+# so each is started straight from a step; so far the three calls of A1.1 (crates/macos/tests),
+# what they measured kept as the run's `macos-results`. `ci` is the one check the branch requires,
+# and passes only when every job before it did.
+# Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
+# installs the toolchain rust-toolchain.toml names.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # bash -eo pipefail: a step piped through tee fails when its command does
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-unit-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --workspace --all-targets
+      - name: Unit tests
+        run: cargo test --workspace
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Linux'
+        id: llvm-cov
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: cargo-llvm-cov-0.9.4-${{ hashFiles('rust-toolchain.toml') }}
+      - name: cargo-llvm-cov
+        if: runner.os == 'Linux' && steps.llvm-cov.outputs.cache-hit != 'true'
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - name: Coverage
+        if: runner.os == 'Linux'
+        run: sh scripts/coverage.sh
+      - name: Keep the coverage report
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: target/llvm-cov/html
+          if-no-files-found: ignore
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-e2e-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Build the end-to-end tests
+        id: build
+        run: |
+          cargo test --package hudkata-macos --test three_calls --no-run --message-format=json |
+            jq -r 'select(.profile.test == true and .target.name == "three_calls") | .executable' > three-calls-path
+          cat three-calls-path
+      - name: The three calls of A1.1
+        run: |
+          mkdir -p results
+          "$(cat three-calls-path)" results 2>&1 | tee results/log.txt
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-results
+          path: results
+          if-no-files-found: ignore
+
+  ci:
+    if: always()
+    needs: [unit, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

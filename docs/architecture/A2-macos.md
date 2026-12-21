@@ -83,7 +83,8 @@ which R8.1 tells the user. `CGWindowListCreateImage` is gone in macOS 15.
   includes only the window (`SCContentFilter(display:including:)`), over the window's frame and a
   60-point margin for its shadow (`sourceRect`), on a clear background. A still of the window alone
   with its shadow (`desktopIndependentWindow`) comes back squeezed into the window's size (to
-  70–79%). A still takes 10–15 ms (median; 31 ms p95).
+  70–79%). A still takes 10–15 ms (median; 31 ms p95), but the first a process takes is slow,
+  0.75–1.3 s, while ScreenCaptureKit starts.
 - **The background color must be the system's constant** (`CGColor.clear`): a `CGColor` made for the
   configuration was freed before ScreenCaptureKit read it, and crashed it.
 - **Only windows in view can be captured.** A capture of a hidden or minimized window never answers;
