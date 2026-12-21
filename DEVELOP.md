@@ -26,11 +26,17 @@ found by trying it, not by reading. So the order is:
    the core with its tests. If the three calls go badly, only the driver crate becomes Swift. From
    its first build the app is **HudKata Next** (below), installed beside the proof of concept.
 3. **The Mac app:** the core and its fake driver (A1.2), and the macOS driver, moved over from the
-   proof of concept piece by piece, each with its tests. Once it does all that the proof of concept
-   does, one pull request makes it HudKata, `com.mojokata.hudkata`, in the `dev` build, and removes
-   `poc/`.
-4. **The rest of the requirements on macOS:** Settings (R7.2), reversing a slide (R4.6), the HUDs kept
-   across a restart (R1.4, R2.3), windows brought back after a crash (R2.7), reduced motion (R9.1).
+   proof of concept piece by piece, each with its tests, following the requirements where the two
+   differed as the owner settled them (Dec 20): all the proof of concept does, the HUDs kept across a
+   restart (R1.4, R2.3) among it, and each HUD on its own display (R4.1, R6.1, R6.5); and beside
+   them quitting at logout and shutdown (R7.3), the pictures dropped as a HUD is given back (R8.4),
+   names for screen readers (R9.2), and one HudKata at a time (R1.3, but its Settings). Once it does
+   all that, and the final look is done again with it, one pull request makes it HudKata,
+   `com.mojokata.hudkata`, in the `dev` build, and removes `poc/`.
+4. **The rest of the requirements on macOS:** Settings (R7.2) and all that hangs on it (R1.3's,
+   R2.4's starting the app, R3.6's choices, R4.3's durations, R4.7's switch, R5.5), reversing a slide
+   (R4.6), windows brought back after a crash (R2.7), reduced motion (R9.1), and full-screen apps
+   (R6.4, once the final look answers A2.6).
 5. **Linux,** in this order, each with a small proof of concept first for what A4 leaves open:
    X11, built for and tested on Linux Mint; KDE Plasma on Wayland, through the KWin script; GNOME on
    Wayland, through the GNOME Shell extension.

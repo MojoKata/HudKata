@@ -9,8 +9,9 @@ HUD's window and edge on this platform, with the permissions it has (A1.3):
 3. **A still picture.** HudKata's overlay slides a picture of the window taken as it slid out, while
    the real window is out of sight.
 
-When none works (a still picture needs a permission the user hasn't given), the HUD shows and hides
-at once, without a slide.
+When none works (a still picture needs a permission the user hasn't given, or the picture can't be
+taken: its capture fails, then fails again), the HUD shows and hides at once, without a slide, so
+its hotkey always does what was asked.
 
 R5.2. **Out of sight.** While a HUD is out, its real window is where the user can't see it, put there
 by the least disruptive means the platform has for that window and edge: moved beyond every display,
@@ -21,7 +22,8 @@ and other windows left as they are; what the system keeps of it on the display i
 parked once it is still. While another app's panel holds the keyboard without that app being the
 active one (iTerm2's hotkey window), an only window is parked too, its app hidden only once the panel
 lets the keyboard go: hiding the active app would make the system activate another, and the panel,
-losing the keyboard, would close. A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
+losing the keyboard, would close. When the window of a HUD whose app HudKata hid closes, HudKata
+shows the app again. A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
 platform uses.
 
 R5.3. **The handover.** A picture slide hands over to the real window without a visible step:

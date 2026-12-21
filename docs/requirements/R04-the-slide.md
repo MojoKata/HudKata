@@ -1,10 +1,12 @@
 # R4. The slide
 
-R4.1. **The edge.** Each HUD slides from one edge of the desktop: the top by default, or the bottom,
-left or right. The top and the bottom are the main display's; the left is the left-most display's,
-the right the right-most's. A right click on its sector in HUD mode (R10.3) picks the edge; moving
-there, a HUD that's out slides in first, and its window is made no more than 90% of that display's
-width and height (never larger), then docked on the new edge.
+R4.1. **The edge and the display.** Each HUD slides from one edge of one display: the top by
+default, or the bottom, left or right. A HUD takes the display its window is on as it is bound (the
+one holding most of the window), and keeps it (R6.1); its edges are that display's, so any display
+can have HUDs on each of its edges, and nothing needs setting. A right click on its sector in HUD
+mode (R10.3) picks another edge, or another display; moving there, a HUD that's out slides in first,
+and its window is made no more than 90% of that display's width and height (never larger), then
+docked on the new edge.
 
 R4.2. **The path.** Sliding in, the window moves straight from just beyond its edge to its shown
 frame (R4.4), along the line square to the edge, and sliding out it goes back the same way. It
@@ -23,8 +25,9 @@ R4.3. **Duration and easing.** A slide takes 200 ms by default, and the user can
 for each HUD; 0 shows and hides it at once. Sliding in eases out (fast, then settling); sliding out
 eases in.
 
-R4.4. **Docked.** A HUD always shows docked to its edge: flush with it, centered along it, at the
-window's own size. It has no other place to show: a slide from an edge only looks right for a
+R4.4. **Docked.** A HUD always shows docked to its edge: flush with its edge of the display's usable
+area (below the menu bar at the top, clear of the Dock on its side; with the Dock hidden, the
+display's own edge), centered along it, at the window's own size. It has no other place to show: a slide from an edge only looks right for a
 window that comes to rest against that edge. The window keeps the size it had when bound, or that
 the user gave it since (R2.6).
 
@@ -39,7 +42,9 @@ R4.7. **Sliding out when the focus leaves.** A shown HUD slides out when the foc
 for another of its app's windows or another app, once the focus has settled (a quarter second). That
 includes another app's panel taking the keyboard without that app becoming the active one, as
 iTerm2's hotkey window does. The HUD window pressed, HUD mode or the id picker (R10.6) taking the
-keyboard doesn't count: the HUD stays in view until they close, and the focus is judged then. **Slide out when the focus leaves** turns it off for a HUD.
+keyboard doesn't count: the HUD stays in view until they close, and the focus is judged then; nor
+does the focus moving in the 600 ms after the HUD slid in or the user changed Space, while the
+system settles it. **Slide out when the focus leaves** turns it off for a HUD.
 Pinning a HUD (R4.9, R10.3) turns it off until the pin is taken away, through every slide in and out
 by other means; taking the pin away judges the focus at once.
 

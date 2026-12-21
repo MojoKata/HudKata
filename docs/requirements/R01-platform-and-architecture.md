@@ -13,10 +13,13 @@ It starts at login when the user turns that on (R7.2). Its language and toolkit 
 
 R1.3. One HudKata runs at a time. Starting it again brings up the running one's Settings window.
 
-R1.4. **Local data.** HudKata keeps its settings (its HUDs: each one's id, edge and options, whether it is pinned, and
-what knows its window again, R2.3) in one file in
-the platform's settings folder, and the list of windows it has out of sight (R2.7) beside it. It
-keeps nothing else: no pictures (R8.4), no logs of what the user does.
+R1.4. **Local data.** HudKata keeps its settings (its HUDs: each one's id, edge, display and options,
+whether it is pinned, what knows its window again, R2.3, and the frame the window had before it was
+bound, R2.2) in one file in the platform's settings folder, written within 3 seconds of a change,
+and the list of windows it has out of sight (R2.7) beside it, written before each one goes. It keeps
+nothing else: no pictures (R8.4), no logs of what the user does. (What it does, window titles
+included, goes to its standard output, which is nowhere when it is opened as an app, for a
+developer running it from a terminal; there, Ctrl+C brings every window back and quits.)
 
 R1.5. **Distribution.**
 
