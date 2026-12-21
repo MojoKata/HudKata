@@ -106,6 +106,9 @@ pub struct DropsIvars {
     /// The sector under the mouse, and whether the core has heard of the mouse since HUD mode opened.
     hovered: Cell<Option<HudId>>,
     told: Cell<bool>,
+    /// Where the mouse was as HUD mode opened: the rings appearing under a resting mouse tell of it
+    /// coming in, but only the mouse moving counts (R10.5).
+    opened_at: Cell<(f64, f64)>,
     /// The sector's label: shown, or to show once the mouse has rested a moment (`label_gen` tells a
     /// late timer it's no longer wanted).
     label: RefCell<Option<Retained<CALayer>>>,
@@ -213,6 +216,10 @@ impl DropsView {
     fn pointer(&self, at: Option<HudId>, p: Option<NSPoint>) {
         let iv = self.ivars();
         if iv.looks.borrow().is_empty() || iv.told.get() && iv.hovered.get() == at {
+            return;
+        }
+        let m = NSEvent::mouseLocation();
+        if !iv.told.get() && (m.x, m.y) == iv.opened_at.get() {
             return;
         }
         iv.told.set(true);
@@ -577,6 +584,8 @@ impl HudWindow {
         *self.drops_view.ivars().sectors.borrow_mut() =
             sectors.iter().map(|s| (s.id, s.sector)).collect();
         let mut looks = Vec::new();
+        let m = NSEvent::mouseLocation();
+        self.drops_view.ivars().opened_at.set((m.x, m.y));
         let now = CACurrentMediaTime();
         let scale = displays::scale_at(self.mtm, self.spot);
         for v in sectors {

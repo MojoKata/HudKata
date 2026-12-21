@@ -442,6 +442,19 @@ mod mac {
                 closed,
                 run.state()["modeOpen"].clone(),
             );
+
+            // R10.5: the mouse resting where the rings come, not moving, doesn't hold HUD mode open.
+            synth::hover(one);
+            sleep(300);
+            synth::prefix();
+            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            sleep(5_600);
+            run.check(
+                "the mouse resting where the rings come: HUD mode still closes after 5 s",
+                opened && run.state()["modeOpen"] == false,
+                json!({ "modeOpen": run.state()["modeOpen"], "modeWaits": run.state()["modeWaits"] }),
+            );
+            synth::hover((spot.x - 700.0, spot.y - 400.0));
         }
 
         // R4.1, R10.4: the arrows move it to each edge.
