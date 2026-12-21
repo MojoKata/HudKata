@@ -579,52 +579,82 @@ mod mac {
         );
         if let (Some(vd), Some(main)) = (second, main) {
             let placed = vd.place(main.w as i32, 0);
-            sleep(3000);
-            synth::prefix();
-            synth::key(code::DELETE, NONE);
-            run.until(|r| r.hud("1").is_null());
-            activate("TextEdit");
-            if let Ok(w) = ax::Window::focused(text) {
-                let _ = w.set_position(main.w + 100.0, 100.0);
-            }
-            sleep(600);
-            run.bind(code::UP, "1");
-            let on_second = run.hud("1")["display"] == "3456-1234-7";
-            let f = frame(text);
-            run.check(
-                "bound on the second display, it docks there",
-                on_second && f.is_some_and(|f| f.x >= main.w),
-                json!({ "placed": placed, "hud": run.hud("1"), "window": format!("{f:?}") }),
-            );
-            let out = run.press_id(1, false);
-            let in_ =
-                run.press_id(1, true) && run.until(|_| frame(text).is_some_and(|f| f.x >= main.w));
-            run.check(
-                "out and in, on the second display",
-                out && in_,
-                run.hud("1"),
-            );
-            vd.unplug();
-            let moved = run.until(|_| frame(text).is_some_and(|f| f.x + f.w <= main.w + 1.0));
-            run.check(
-                "its display unplugged, it docks on the main one",
-                moved,
-                json!(format!("{:?}", frame(text))),
-            );
-            if let Some(again) = hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7) {
-                again.place(main.w as i32, 0);
-                let back = run.until(|_| frame(text).is_some_and(|f| f.x >= main.w));
+            // The displays as they are now: a second one can change the main one's size.
+            let ours = |d: &hudkata_core::places::Display| d.key == "3456-1234-7";
+            let find = || {
+                hudkata_macos::displays::displays(mtm)
+                    .into_iter()
+                    .find(|d| ours(d))
+                    .map(|d| d.frame)
+            };
+            let main_now = || {
+                hudkata_macos::displays::displays(mtm)
+                    .first()
+                    .map(|d| d.frame)
+            };
+            let seen = run.within(10.0, |_| find().is_some());
+            let sd = find();
+            run.check("the second display is there", seen, json!({ "placed": placed, "displays": format!("{:?}", hudkata_macos::displays::displays(mtm)) }));
+            if let Some(sd) = sd {
+                sleep(2000);
+                synth::prefix();
+                synth::key(code::DELETE, NONE);
+                run.until(|r| r.hud("1").is_null());
+                activate("TextEdit");
+                if let Ok(w) = ax::Window::focused(text) {
+                    let _ = w.set_position(sd.x + 100.0, sd.y + 100.0);
+                }
+                sleep(600);
+                let there = frame(text).is_some_and(|f| sd.intersects(f));
+                run.bind(code::UP, "1");
+                let on_second = run.hud("1")["display"] == "3456-1234-7";
+                let f = frame(text);
                 run.check(
-                    "plugged back, it goes back to it",
-                    back,
+                    "bound on the second display, it docks there",
+                    there && on_second && f.is_some_and(|f| f.x >= sd.x && f.y <= sd.y + 60.0),
+                    json!({ "second": format!("{sd:?}"), "hud": run.hud("1"), "window": format!("{f:?}") }),
+                );
+                let out = run.press_id(1, false);
+                let in_ = run.press_id(1, true)
+                    && run.until(|_| frame(text).is_some_and(|f| f.x >= sd.x));
+                run.check(
+                    "out and in, on the second display",
+                    out && in_,
+                    run.hud("1"),
+                );
+                vd.unplug();
+                let moved = run.until(|_| match (frame(text), main_now()) {
+                    (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
+                    _ => false,
+                });
+                run.check(
+                    "its display unplugged, it docks on the main one",
+                    moved,
                     json!(format!("{:?}", frame(text))),
                 );
-                again.unplug();
-                run.until(|_| frame(text).is_some_and(|f| f.x + f.w <= main.w + 1.0));
+                if let Some(again) =
+                    hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7)
+                {
+                    let m = main_now().unwrap_or(main);
+                    again.place(m.w as i32, 0);
+                    let back = run.until(|_| match (frame(text), find()) {
+                        (Some(f), Some(sd)) => f.x >= sd.x,
+                        _ => false,
+                    });
+                    run.check(
+                        "plugged back, it goes back to it",
+                        back,
+                        json!(format!("{:?}", frame(text))),
+                    );
+                    again.unplug();
+                    sleep(3000);
+                }
+                synth::prefix();
+                synth::key(code::DELETE, NONE);
+                run.until(|r| r.hud("1").is_null());
+            } else {
+                vd.unplug();
             }
-            synth::prefix();
-            synth::key(code::DELETE, NONE);
-            run.until(|r| r.hud("1").is_null());
         }
 
         // R7.3: out of sight when HudKata quits, it comes back.
