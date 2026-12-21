@@ -73,28 +73,20 @@ Mac as an app of its own. They run one at a time, as both take the same prefix.
 
 ## Tests
 
-- **Unit tests** run the core against its fake driver (A1.2), with no windows, on Linux and macOS
-  runners.
-- **End-to-end tests** run the app on a macOS runner, driven by synthetic keys and mouse. They check
-  what came of it: the window docked, out of sight, back at its frame, the focus where it belongs.
-  A slide's frame times, and the pixels that change at a handover, are kept with each run but fail
-  nothing, as they vary with the runner's load.
-- **Both run on every pull request,** and both must pass before it merges, through the one check the
-  branch requires, `ci`.
-- **Coverage:** unit tests reach 80% of each of the core's modules. The drivers are left out: they are
-  nearly all system calls, which the end-to-end tests exercise.
-- **The check, `ci`** (`.github/workflows/ci.yml`): the format (`cargo fmt`), the lints (`cargo
-  clippy`, warnings failing) and the unit tests on Linux and macOS runners, the coverage on Linux
-  (`scripts/coverage.sh`), and the end-to-end tests on macOS, what they measured kept as the run's
-  `macos-results`. So far those are the three calls of A1.1 (`crates/macos/tests/three_calls.rs`),
-  against TextEdit.
+How the code is tested, and what `ci` runs on every pull request, is
+[`docs/process/testing.md`](docs/process/testing.md): the core shaped to be tested without a Mac,
+the rules every test follows, coverage (80% of each module's lines and regions, and a floor per crate
+that only rises), property tests, and which requirements the tests name.
 
 **Running them.** Rust comes from [rustup](https://rustup.rs), which installs the version
 `rust-toolchain.toml` names. From the repository's top folder:
 
 ```sh
-cargo test --workspace     # the unit tests
-sh scripts/coverage.sh     # their coverage, each of the core's modules (cargo-llvm-cov, jq)
+cargo test --workspace                 # the unit tests, the properties 64 cases each
+HUDKATA_DEEP=1 cargo test --workspace  # the properties 10,000 cases each, from a random seed
+python3 scripts/coverage.py check      # the coverage, against 80% and the floors (cargo-llvm-cov)
+python3 scripts/coverage.py floor      # raise the floors to what it measures
+python3 scripts/requirements.py        # the built requirement items no test names
 ```
 
 On a Mac, with Accessibility and Screen Recording turned on for the terminal (as for the proof of

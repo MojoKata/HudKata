@@ -22,7 +22,6 @@ mod mac {
     use hudkata_macos::{ax, cursor, still};
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSScreen;
-    use objc2_core_foundation::CGPoint;
 
     fn ms(since: Instant) -> f64 {
         (since.elapsed().as_secs_f64() * 1e5).round() / 100.0
@@ -103,9 +102,8 @@ mod mac {
                 return out;
             }
         };
-        let to = CGPoint::new(frame.origin.x + 40.0, frame.origin.y + 30.0);
         *started.borrow_mut() = Some(Instant::now());
-        if let Err(e) = window.set_position(to) {
+        if let Err(e) = window.set_position(frame.x + 40.0, frame.y + 30.0) {
             out.fail(e);
             return out;
         }
@@ -121,7 +119,7 @@ mod mac {
             }
             None => out.fail("no notification within 3 s of the move"),
         }
-        let _ = window.set_position(frame.origin);
+        let _ = window.set_position(frame.x, frame.y);
         ax::run_until(1.0, || false);
         out
     }
@@ -138,8 +136,8 @@ mod mac {
         };
         let m = still::SHADOW_MARGIN;
         let want = (
-            ((frame.size.width + 2.0 * m) * scale).round() as usize,
-            ((frame.size.height + 2.0 * m) * scale).round() as usize,
+            ((frame.w + 2.0 * m) * scale).round() as usize,
+            ((frame.h + 2.0 * m) * scale).round() as usize,
         );
         let mut times = vec![];
         let mut captures = vec![];

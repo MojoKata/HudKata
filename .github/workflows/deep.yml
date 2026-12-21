@@ -1,0 +1,46 @@
+# The property tests, deep (docs/process/testing.md, "Property tests"): 10,000 cases a property from
+# a random seed (HUDKATA_DEEP), where every other run tries 64 from a fixed one. Weekly, and by hand
+# before a release. A failure keeps its case in the run's `proptest-regressions` artifact: checked in
+# beside its module, it runs first in every run after.
+name: deep
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays, 9:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  properties:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-deep-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: The property tests, deep
+        env:
+          HUDKATA_DEEP: 1
+        run: cargo test --workspace --release
+      - name: Keep the failing cases
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proptest-regressions
+          path: crates/*/proptest-regressions
+          if-no-files-found: ignore

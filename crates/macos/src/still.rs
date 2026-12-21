@@ -8,9 +8,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
+use hudkata_core::geometry::{self, Rect};
 use objc2::AllocAnyThread;
 use objc2::rc::Retained;
-use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+
+use crate::convert;
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGColor, CGImage, kCGColorClear};
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
@@ -43,7 +46,7 @@ pub struct Still {
     /// The picture: the window and its shadow, on a clear background.
     pub image: Image,
     /// Where the window is in it, in points from its top left.
-    pub window: CGRect,
+    pub window: Rect,
     /// How long the capture itself took, from asking `SCScreenshotManager` to its answer: without
     /// finding the window in ScreenCaptureKit's content first.
     pub capture: Duration,
@@ -90,30 +93,12 @@ fn failure(error: *mut NSError) -> StillFailed {
     }
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
-    CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
-}
-
-fn distance(a: CGRect, b: CGRect) -> f64 {
-    (a.origin.x - b.origin.x).abs()
-        + (a.origin.y - b.origin.y).abs()
-        + (a.size.width - b.size.width).abs()
-        + (a.size.height - b.size.height).abs()
-}
-
-fn intersects(a: CGRect, b: CGRect) -> bool {
-    a.origin.x < b.origin.x + b.size.width
-        && b.origin.x < a.origin.x + a.size.width
-        && a.origin.y < b.origin.y + b.size.height
-        && b.origin.y < a.origin.y + a.size.height
-}
-
 /// A still of the window of app `pid` whose frame is nearest `frame` (Accessibility's), with its
 /// shadow, at `scale` pixels a point, waiting at most `timeout` for it. Only a window in view can be
 /// captured (A2.4).
 pub fn still(
     pid: libc::pid_t,
-    frame: CGRect,
+    frame: Rect,
     scale: f64,
     timeout: Duration,
 ) -> Result<Still, StillFailed> {
@@ -143,12 +128,7 @@ pub fn still(
         Ok(answer) => answer?,
         Err(_) => return Err(StillFailed::TimedOut),
     };
-    let window = rect(
-        SHADOW_MARGIN,
-        SHADOW_MARGIN,
-        frame.size.width,
-        frame.size.height,
-    );
+    let window = Rect::new(SHADOW_MARGIN, SHADOW_MARGIN, frame.w, frame.h);
     Ok(Still {
         image,
         window,
@@ -160,14 +140,14 @@ pub fn still(
 fn capture(
     content: &SCShareableContent,
     pid: libc::pid_t,
-    frame: CGRect,
+    frame: Rect,
     scale: f64,
     tx: mpsc::Sender<Answer>,
 ) -> Result<(), StillFailed> {
     // SAFETY (each call below): plain getters and setters of ScreenCaptureKit's objects, on
     // objects it gave or that were made here.
     let windows = unsafe { content.windows() };
-    let mine: Vec<Retained<SCWindow>> = windows
+    let mut mine: Vec<Retained<SCWindow>> = windows
         .iter()
         .filter(|w| unsafe {
             w.owningApplication().is_some_and(|a| a.processID() == pid)
@@ -175,33 +155,28 @@ fn capture(
                 && w.isOnScreen()
         })
         .collect();
-    let window = mine
-        .into_iter()
-        .min_by(|a, b| unsafe { distance(a.frame(), frame).total_cmp(&distance(b.frame(), frame)) })
-        .ok_or(StillFailed::NoWindow)?;
-    let displays = unsafe { content.displays() };
-    let display = displays
+    let frames: Vec<Rect> = mine
         .iter()
-        .find(|d| intersects(unsafe { d.frame() }, frame))
-        .or_else(|| displays.iter().next())
-        .ok_or(StillFailed::NoWindow)?;
-    let display_frame = unsafe { display.frame() };
+        .map(|w| convert::rect(unsafe { w.frame() }))
+        .collect();
+    let window = mine.swap_remove(geometry::nearest(&frames, frame).ok_or(StillFailed::NoWindow)?);
+    let displays: Vec<_> = unsafe { content.displays() }.iter().collect();
+    let frames: Vec<Rect> = displays
+        .iter()
+        .map(|d| convert::rect(unsafe { d.frame() }))
+        .collect();
+    let on = geometry::display_for(&frames, frame).ok_or(StillFailed::NoWindow)?;
+    let (display, display_frame) = (&displays[on], frames[on]);
 
     let included = NSArray::from_retained_slice(&[window]);
     let filter = unsafe {
         SCContentFilter::initWithDisplay_includingWindows(
             SCContentFilter::alloc(),
-            &display,
+            display,
             &included,
         )
     };
-    let m = SHADOW_MARGIN;
-    let area = rect(
-        frame.origin.x - m,
-        frame.origin.y - m,
-        frame.size.width + 2.0 * m,
-        frame.size.height + 2.0 * m,
-    );
+    let area = frame.outset(SHADOW_MARGIN);
     let config = unsafe { SCStreamConfiguration::new() };
     // The system's constant: a color made for the configuration can be freed before
     // ScreenCaptureKit reads it, and crash it (A2.4).
@@ -209,14 +184,9 @@ fn capture(
     let clear = CGColor::constant_color(Some(unsafe { kCGColorClear }))
         .ok_or_else(|| StillFailed::Capture("no clear color".into()))?;
     unsafe {
-        config.setSourceRect(rect(
-            area.origin.x - display_frame.origin.x,
-            area.origin.y - display_frame.origin.y,
-            area.size.width,
-            area.size.height,
-        ));
-        config.setWidth((area.size.width * scale).round() as usize);
-        config.setHeight((area.size.height * scale).round() as usize);
+        config.setSourceRect(convert::cg(area.offset_from(display_frame)));
+        config.setWidth((area.w * scale).round() as usize);
+        config.setHeight((area.h * scale).round() as usize);
         config.setBackgroundColor(&clear);
         config.setShowsCursor(false);
     }

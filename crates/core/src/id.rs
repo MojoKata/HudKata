@@ -102,6 +102,7 @@ mod tests {
         HudId::from_char(c).unwrap()
     }
 
+    /// R2.2: ids run 1 to 9, then 0, then A to Z, 36 at most.
     #[test]
     fn the_order_is_digits_then_zero_then_letters() {
         let shown: String = HudId::all().map(HudId::to_char).collect();
@@ -109,6 +110,7 @@ mod tests {
         assert_eq!(HudId::all().count(), HudId::COUNT);
     }
 
+    /// R2.2: letters are typed in either case and shown in capitals.
     #[test]
     fn letters_in_either_case_are_one_id_shown_in_capitals() {
         assert_eq!(id('q'), id('Q'));
@@ -131,6 +133,21 @@ mod tests {
     }
 
     #[test]
+    fn a_hex_color_splits_into_red_green_and_blue() {
+        // At run time: the constants call it only as the code is compiled, which no test measures.
+        let rgb = std::hint::black_box(0x12_34_56);
+        assert_eq!(
+            Color::hex(rgb),
+            Color {
+                r: 0x12,
+                g: 0x34,
+                b: 0x56
+            }
+        );
+    }
+
+    /// R2.2: the id in place n takes color (n - 1) mod 6, from the LCARS six.
+    #[test]
     fn colors_cycle_every_six_places() {
         assert_eq!(id('1').color().to_string(), "#5F94D5");
         assert_eq!(id('2').color().to_string(), "#E2B149");
@@ -140,6 +157,7 @@ mod tests {
         assert_eq!(id('A').color(), COLORS[4]);
     }
 
+    /// R2.2: a HUD bound takes the next free id.
     #[test]
     fn the_next_free_id_fills_the_first_gap() {
         assert_eq!(HudId::next_free(&[]), Some(id('1')));
@@ -148,9 +166,41 @@ mod tests {
         assert_eq!(HudId::next_free(&first_ten), Some(id('A')));
     }
 
+    /// R2.2: 36 HUDs at most.
     #[test]
     fn no_id_is_free_once_all_are_taken() {
         let all: Vec<_> = HudId::all().collect();
         assert_eq!(HudId::next_free(&all), None);
+    }
+
+    mod props {
+        use super::*;
+        use crate::props;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(props::config())]
+
+            /// R2.2: an id shown reads back as itself, in either case.
+            #[test]
+            fn every_id_reads_back_from_how_it_is_shown(place in 0..HudId::COUNT) {
+                let id = HudId::all().nth(place).unwrap();
+                prop_assert_eq!(HudId::from_char(id.to_char()), Some(id));
+                prop_assert_eq!(HudId::from_char(id.to_char().to_ascii_lowercase()), Some(id));
+            }
+
+            /// R2.2: the next free id is the first in the order that isn't taken.
+            #[test]
+            fn the_next_free_id_is_the_first_not_taken(taken in prop::collection::vec(any::<bool>(), HudId::COUNT)) {
+                let taken: Vec<HudId> = HudId::all().zip(&taken).filter(|(_, t)| **t).map(|(id, _)| id).collect();
+                match HudId::next_free(&taken) {
+                    Some(free) => {
+                        prop_assert!(!taken.contains(&free));
+                        prop_assert!(HudId::all().take_while(|id| *id != free).all(|id| taken.contains(&id)));
+                    }
+                    None => prop_assert_eq!(taken.len(), HudId::COUNT),
+                }
+            }
+        }
     }
 }

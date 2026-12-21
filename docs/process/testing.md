@@ -1,0 +1,101 @@
+# Testing
+
+How HudKata's code is tested, so that each piece built is reliable: how the code is shaped for
+tests, the rules every test and change follows, coverage, property tests, the link from the
+requirements to the tests, and what `ci` runs. How to run the tests is in
+[`DEVELOP.md`](../../DEVELOP.md), "Tests".
+
+## Built to be tested
+
+Every piece is shaped so its logic can be tested in milliseconds, with no window, display or Mac.
+A piece that can only be shown working on a real Mac is shaped wrongly.
+
+- **The core is plain.** `crates/core` is plain functions and types over plain data: it makes no
+  system call, reads no clock, starts no thread and touches no file. Time comes in as a value (a
+  slide is asked where it is *at* a time, `slide.rs`), so a test moves the clock by passing another.
+- **One way to a platform.** All the core needs of a platform goes through one `Driver` trait
+  (A1.2), and a fake driver, whose windows are records, runs the core's tests.
+- **Thin drivers.** A driver (`crates/macos`, later Linux's and Windows') holds the system calls and
+  the glue between them. Logic in it moves to the core: choosing the window whose frame is nearest
+  and the display it is on is `geometry.rs`'s, which the macOS still only feeds. What is truly one
+  platform's has unit tests in its driver's crate, run on that platform's runner.
+- **The end-to-end tests** run the real driver on a runner (below), for what only the system can
+  show.
+
+## The rules
+
+- **A bug fix starts with its test,** seen failing because of the bug, and the test and the fix land
+  in the same commit, so the bug can't come back unnoticed.
+- **New code comes with its tests** in the same pull request. A module under the bar of "Coverage"
+  doesn't merge.
+- **Wait for the event, never for a set time.** A test that waits on real work (a thread,
+  ScreenCaptureKit's answer, a window moving) waits for the event or state that says it is done,
+  under a generous ceiling, 30 seconds, that only a failure ever reaches; it never sleeps a set time
+  and hopes. The one fixed wait shows that nothing happens: as short as the claim allows, then a
+  check that nothing changed. Logic on a clock is tested by passing it times.
+- **Names say the behavior,** as a sentence: `reversing_goes_back_from_where_it_is_in_the_time_left_in_proportion`.
+- **Fast.** A unit test runs in under 100 ms, and all of them in under 30 seconds, so they can run
+  on every save.
+
+## Coverage
+
+`scripts/coverage.py` measures the unit tests of the core with `cargo-llvm-cov`. The drivers are
+left out: they are nearly all system calls, which the end-to-end tests exercise.
+
+- **Each module at 80%,** of its lines and of its regions (each part of a line that can run on its
+  own: each side of an `a && b`, each arm), before its pull request merges. Regions catch the
+  untested half of a condition, which a line's count hides. (True branch coverage needs a nightly
+  compiler; regions come with the stable one.)
+- **A floor per crate,** in `tests/coverage-floor.json`, for its lines and its regions: a crate below
+  its floor fails `ci`. A change that raises a crate's coverage raises its floor in the same change,
+  with `scripts/coverage.py floor`, which sets each floor to the measure less 3 lines (and 3
+  regions), rounded down to a tenth of a point, so run-to-run jitter doesn't fail it, and never
+  lowers one; `ci` warns when a floor could rise. A floor is lowered only by hand, with the reason
+  in the commit.
+- **The changed lines:** on a pull request, each stretch of the lines it adds or changes in a
+  measured crate that no test reaches is a note on those lines in the pull request's diff.
+- The report, as HTML, is the run's `coverage` artifact.
+
+## Property tests
+
+Where a rule holds for every input, a property states it and `proptest` tries inputs, shrinking a
+failure to its smallest case: a slide's progress stays between its ends and only moves toward its
+end; a reversal never jumps; an id reads back from how it is shown; a docked window that fits stays
+in its area. Example tests stay for the cases a requirement names.
+
+- **Every run:** a fixed seed and 64 cases a property (`crates/core/src/props.rs`), so a run is fast
+  and never flaky. A property names no count of its own: the deep run's would then be no larger.
+- **Deep:** 10,000 cases a property from a random seed (`HUDKATA_DEEP`), in the weekly `deep`
+  workflow and by hand before a release.
+- **A failure found is kept:** proptest writes its case to `proptest-regressions/` beside the
+  module, the deep run keeps those as its artifact, and checked in, each runs first in every run
+  after. The fix follows the rules: the case is the bug's failing test.
+
+## Requirements
+
+A test that shows a requirement says so in its doc comment's first line, before a colon:
+`/// R4.6: reversing goes back from where it is.` (several: `/// R4.2, R4.4: ...`).
+`tests/requirements-built.txt` lists the items whose code is built, and a change that builds one,
+whole or in part, adds it. `scripts/requirements.py` lists each built item no test names, and each
+id a test names that no requirement has; `ci` prints it, and it fails nothing.
+
+## Mutation testing
+
+Not yet: coverage is the measure. It is taken up when the owner raises it, starting from the shared
+`mutation` skill (`agents/skills/mutation`).
+
+## CI
+
+The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and push to master, and its
+`ci` job is the one check the master branch requires.
+
+- **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
+  warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
+- **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
+  Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
+  They check what came of what they did (the window moved, the still's size); what they measured
+  (times, pixels) is kept as the run's `macos-results` and fails nothing, as it varies with the
+  runner's load.
+- **`ci`** passes only when every job before it did.
+
+The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.
