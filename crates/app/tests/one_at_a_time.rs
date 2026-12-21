@@ -1,7 +1,8 @@
 //! One at a time, end to end (DEVELOP.md, "HudKata Next"), on a Mac (the ci workflow's macos job):
 //! HudKata Next won't start while the proof of concept runs, and steps aside when it starts. The
-//! proof of concept is played by a stand-in: an app with its bundle id, whose program is a copy of
-//! `sleep`, signed ad hoc. HudKata Next runs with `HUDKATA_HEADLESS`, so what it says goes to
+//! proof of concept is played by a stand-in: an app with its bundle id, whose program, compiled
+//! here with the system's `cc`, waits to be stopped. (A copy of `/bin/sleep` won't do: launchd
+//! refuses to start one of the system's own programs signed again.) HudKata Next runs with `HUDKATA_HEADLESS`, so what it says goes to
 //! standard error, which the test reads. Exits with 1 if a check failed.
 
 #[cfg(not(target_os = "macos"))]
@@ -47,7 +48,18 @@ mod mac {
         let bin = app.join("Contents/MacOS");
         std::fs::create_dir_all(&bin).expect("the stand-in's folders");
         std::fs::write(app.join("Contents/Info.plist"), PLIST).expect("its Info.plist");
-        std::fs::copy("/bin/sleep", bin.join(STAND_IN)).expect("its program");
+        let source = dir.join("standin.c");
+        std::fs::write(
+            &source,
+            "#include <unistd.h>\nint main(void) { for (;;) pause(); }\n",
+        )
+        .expect("its program's source");
+        let built = Command::new("cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(bin.join(STAND_IN))
+            .status();
+        assert!(ok(built), "the stand-in's program couldn't be compiled");
         let signed = Command::new("codesign")
             .args(["--force", "--sign", "-"])
             .arg(&app)
@@ -92,11 +104,7 @@ mod mac {
     /// Opens the stand-in through Launch Services, as an app is opened, and waits until it is
     /// listed as running.
     fn start_stand_in(app: &Path) -> Option<u32> {
-        let opened = Command::new("open")
-            .args(["-n"])
-            .arg(app)
-            .args(["--args", "600"])
-            .status();
+        let opened = Command::new("open").args(["-n"]).arg(app).status();
         if !ok(opened) {
             return None;
         }
