@@ -14,9 +14,13 @@ path = "src/main.rs"
 workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6.2"
+hudkata-core = { path = "../core" }
+hudkata-macos = { path = "../macos" }
 objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
+objc2-application-services = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
 objc2-foundation = "0.3.2"
 
 # The one-at-a-time guard against the proof of concept, on a Mac: run by the ci workflow's macos

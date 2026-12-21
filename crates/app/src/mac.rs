@@ -1,17 +1,24 @@
-//! HudKata Next on macOS: an accessory app (no Dock icon, as `LSUIElement` makes the bundle), with
-//! its item in the menu bar, and the guard against the proof of concept ([`crate::guard`]).
+//! HudKata Next on macOS: an accessory app (no Dock icon, as `LSUIElement` makes the bundle), its
+//! item in the menu bar, its HUDs through the core's manager on the macOS driver, and the guard
+//! against the proof of concept ([`crate::guard`]).
 
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use block2::RcBlock;
+use hudkata_core::driver::Event;
+use hudkata_core::manager::Manager;
+use hudkata_macos::{MacDriver, ax, dispatch, monitors, timers};
 use objc2::rc::Retained;
-use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, sel};
+use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSAlert, NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem,
-    NSRunningApplication, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSApplication,
+    NSApplicationActivationPolicy, NSImage, NSRunningApplication, NSWorkspace,
     NSWorkspaceIconCreationOptions,
 };
-use objc2_foundation::{NSString, NSTimer};
+use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
+use objc2_foundation::{NSBundle, NSString, NSURL};
 
 use crate::guard::{self, NAME, Notice, PROOF_OF_CONCEPT};
 
@@ -19,6 +26,10 @@ use crate::guard::{self, NAME, Notice, PROOF_OF_CONCEPT};
 const WATCH: f64 = 0.5;
 
 static STEPPING_ASIDE: AtomicBool = AtomicBool::new(false);
+
+fn headless() -> bool {
+    std::env::var_os("HUDKATA_HEADLESS").is_some()
+}
 
 pub fn main(args: &[String]) -> i32 {
     if let [_, flag, image, file] = args
@@ -34,12 +45,53 @@ pub fn main(args: &[String]) -> i32 {
         tell(mtm, Notice::Refuse);
         return 2;
     }
+    if another_runs() {
+        // One HudKata at a time (R1.3); its Settings come with them (step 4).
+        eprintln!("{NAME} is running already");
+        return 0;
+    }
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let _item = status_item(mtm);
-    let _watch = watch();
+    if !permitted(mtm) {
+        return 3;
+    }
+    let manager = Rc::new(RefCell::new(Manager::new(MacDriver::new(mtm, store()))));
+    let report = std::env::var_os("HUDKATA_REPORT").map(PathBuf::from);
+    {
+        let manager = manager.clone();
+        dispatch::set_handler(move |e| {
+            let mut m = manager.borrow_mut();
+            m.handle(e);
+            if let Some(path) = &report {
+                let _ = std::fs::write(path, m.report());
+            }
+        });
+    }
+    let start = manager.clone();
+    dispatch::run(move || start.borrow_mut().start());
+    let _monitors = monitors::start(mtm);
+    timers::every(WATCH, move || {
+        if proof_of_concept_runs() && !STEPPING_ASIDE.swap(true, Ordering::SeqCst) {
+            if let Some(mtm) = MainThreadMarker::new() {
+                tell(mtm, Notice::StepAside);
+            }
+            // Every window back, the HUDs kept, then gone.
+            dispatch::post(Event::Quit);
+        }
+    });
     app.run();
     0
+}
+
+/// Where its HUDs are kept (R1.4): its own folder, apart from the proof of concept's (DEVELOP.md).
+fn store() -> PathBuf {
+    if let Some(p) = std::env::var_os("HUDKATA_STORE") {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library/Application Support/HudKata Next/huds.json")
 }
 
 fn proof_of_concept_runs() -> bool {
@@ -54,9 +106,76 @@ fn proof_of_concept_runs() -> bool {
     guard::in_the_way(ids.iter().map(String::as_str))
 }
 
+/// Whether another copy of this app runs (R1.3): by its bundle id, when it has one.
+fn another_runs() -> bool {
+    let Some(ours) = NSBundle::mainBundle().bundleIdentifier() else {
+        return false;
+    };
+    let me = std::process::id() as i32;
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&ours)
+        .iter()
+        .any(|a| !a.isTerminated() && a.processIdentifier() != me)
+}
+
+/// Whether it has Accessibility and Screen Recording (R8.1); if not, it asks for both together, says
+/// what to do, and HudKata quits, to be opened again.
+fn permitted(mtm: MainThreadMarker) -> bool {
+    let accessibility = ax::trusted();
+    let screen = CGPreflightScreenCaptureAccess();
+    if accessibility && screen {
+        return true;
+    }
+    if headless() {
+        eprintln!(
+            "{NAME} needs Accessibility and Screen Recording (accessibility {accessibility}, screen {screen})"
+        );
+        return false;
+    }
+    if !accessibility {
+        ask_accessibility();
+    }
+    if !screen {
+        CGRequestScreenCaptureAccess();
+    }
+    NSApplication::sharedApplication(mtm).activate();
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str("HudKata Next needs two permissions"));
+    alert.setInformativeText(&NSString::from_str(
+        "In System Settings › Privacy & Security, turn on HudKata Next under Accessibility and under \
+         Screen & System Audio Recording, then open HudKata Next again.\n\n\
+         macOS asks again from time to time whether to keep allowing Screen Recording: allow it, or \
+         HUDs show and hide at once, with no slide.\n\n\
+         If HudKata Next is listed and turned on but still asks, an older build's permissions are in \
+         the way: remove it from both lists (the − button), then open it again.",
+    ));
+    alert.addButtonWithTitle(&NSString::from_str("Open Accessibility"));
+    alert.addButtonWithTitle(&NSString::from_str("Open Screen Recording"));
+    alert.addButtonWithTitle(&NSString::from_str("Quit"));
+    let pane = match alert.runModal() {
+        r if r == NSAlertFirstButtonReturn => Some("Privacy_Accessibility"),
+        r if r == NSAlertSecondButtonReturn => Some("Privacy_ScreenCapture"),
+        _ => None,
+    };
+    if let Some(pane) = pane {
+        let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) {
+            NSWorkspace::sharedWorkspace().openURL(&url);
+        }
+    }
+    false
+}
+
+fn ask_accessibility() {
+    use objc2_core_foundation::{CFBoolean, CFDictionary, CFString};
+    let key = CFString::from_static_str("AXTrustedCheckOptionPrompt");
+    let options = CFDictionary::from_slices(&[&*key], &[CFBoolean::new(true)]);
+    // SAFETY: the options dictionary Accessibility documents.
+    unsafe { objc2_application_services::AXIsProcessTrustedWithOptions(Some(options.as_opaque())) };
+}
+
 /// Says `notice`: in an alert, or on standard error with `HUDKATA_HEADLESS` set.
 fn tell(mtm: MainThreadMarker, notice: Notice) {
-    if std::env::var_os("HUDKATA_HEADLESS").is_some() {
+    if headless() {
         eprintln!("{}: {}", notice.title(), notice.text());
         return;
     }
@@ -68,79 +187,9 @@ fn tell(mtm: MainThreadMarker, notice: Notice) {
     alert.runModal();
 }
 
-/// The menu bar item: a window's top half filled, and "Next", so it isn't taken for the proof of
-/// concept's mark; its menu says what it is, and quits it.
-fn status_item(mtm: MainThreadMarker) -> Retained<NSStatusItem> {
-    let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(button) = item.button(mtm) {
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str("rectangle.tophalf.inset.filled"),
-            Some(&NSString::from_str(NAME)),
-        );
-        if let Some(image) = image {
-            image.setTemplate(true);
-            button.setImage(Some(&image));
-        }
-        button.setTitle(&NSString::from_str(" Next"));
-    }
-    let menu = NSMenu::new(mtm);
-    for line in [
-        "HudKata Next: the Rust app, beside HudKata.",
-        "No HUDs yet: they come as its driver is built.",
-    ] {
-        menu.addItem(&entry(mtm, line, None, ""));
-    }
-    menu.addItem(&NSMenuItem::separatorItem(mtm));
-    // No target: the action goes up the responder chain to NSApplication, which quits.
-    menu.addItem(&entry(
-        mtm,
-        "Quit HudKata Next",
-        Some(sel!(terminate:)),
-        "q",
-    ));
-    item.setMenu(Some(&menu));
-    item
-}
-
-fn entry(
-    mtm: MainThreadMarker,
-    title: &str,
-    action: Option<objc2::runtime::Sel>,
-    key: &str,
-) -> Retained<NSMenuItem> {
-    // SAFETY: `terminate:` is NSApplication's, and takes the sender.
-    let item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(title),
-            action,
-            &NSString::from_str(key),
-        )
-    };
-    item.setEnabled(action.is_some());
-    item
-}
-
-/// Looks for the proof of concept every WATCH seconds, on the main run loop, and steps aside when
-/// it has started.
-fn watch() -> Retained<NSTimer> {
-    let block = RcBlock::new(|_timer| {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        if proof_of_concept_runs() && !STEPPING_ASIDE.swap(true, Ordering::SeqCst) {
-            // Nothing is out of sight yet to bring back, and no HUD yet to keep.
-            tell(mtm, Notice::StepAside);
-            NSApplication::sharedApplication(mtm).terminate(None);
-        }
-    });
-    // SAFETY: the timer is scheduled on this, the main, thread's run loop, so its block runs there.
-    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(WATCH, true, &block) }
-}
-
 /// Gives `file` the icon in `image`.
 fn set_icon(image: &str, file: &str) -> bool {
-    let Some(picture) =
+    let Some(picture): Option<Retained<NSImage>> =
         NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(image))
     else {
         eprintln!("no picture in {image}");

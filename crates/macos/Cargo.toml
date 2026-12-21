@@ -10,21 +10,20 @@ publish.workspace = true
 workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-hudkata-core = { path = "../core" }
 block2 = "0.6.2"
+hudkata-core = { path = "../core" }
 libc = "0.2"
 objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-application-services = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
-objc2-application-services = "0.3.2"
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = "0.3.2"
-
-# The three calls of A1.1, on a Mac with Accessibility and Screen Recording: run by the ci workflow's
-# macos job, never by a plain `cargo test` (DEVELOP.md, "Tests").
+# The three calls of A1.1, on a Mac with Accessibility and Screen Recording: run by the ci workflow's macos
+# job, never by a plain `cargo test` (docs/process/testing.md, "CI").
 [[test]]
 name = "three_calls"
 harness = false

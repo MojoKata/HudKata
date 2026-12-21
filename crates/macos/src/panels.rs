@@ -1,0 +1,102 @@
+//! HudKata's own windows are borderless panels that never make HudKata the active app: the overlay,
+//! the HUD window, the frames, the id picker, a notice. Those that take the keyboard (the HUD window
+//! in HUD mode, the picker) are [`KeyPanel`]s.
+
+use hudkata_core::geometry::Rect;
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSBackingStoreType, NSColor, NSPanel, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
+use objc2_foundation::NSRect;
+
+use crate::displays;
+
+define_class!(
+    // SAFETY: NSPanel has no subclassing requirements beyond its designated initializer, used below.
+    #[unsafe(super(NSPanel))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "HudKataKeyPanel"]
+    /// A panel that takes the keyboard without making HudKata the active app.
+    pub struct KeyPanel;
+
+    impl KeyPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key(&self) -> bool {
+            true
+        }
+    }
+);
+
+/// The level just below the Dock's: above every app's windows, parked ones too, below the Dock and
+/// the menu bar, as a real window is (A2.5).
+pub fn top_level() -> isize {
+    CGWindowLevelForKey(CGWindowLevelKey::DockWindowLevelKey) as isize - 1
+}
+
+fn setup(p: &NSPanel, ignores_mouse: bool) {
+    // SAFETY: the panel is kept by HudKata and never closed, so it isn't released when closed.
+    unsafe { p.setReleasedWhenClosed(false) };
+    p.setLevel(top_level());
+    p.setOpaque(false);
+    p.setBackgroundColor(Some(&NSColor::clearColor()));
+    p.setHasShadow(false);
+    p.setIgnoresMouseEvents(ignores_mouse);
+    p.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary,
+    );
+}
+
+fn style() -> NSWindowStyleMask {
+    NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel
+}
+
+/// A panel at `frame` (points, y down), taking no clicks if `ignores_mouse`, with `view` as its
+/// content.
+pub fn panel(mtm: MainThreadMarker, frame: Rect, ignores_mouse: bool) -> Retained<NSPanel> {
+    let r = displays::to_appkit(frame, displays::main_height(mtm));
+    let p = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        r,
+        style(),
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    setup(&p, ignores_mouse);
+    p
+}
+
+/// A panel that can take the keyboard (R10.2, R10.6).
+pub fn key_panel(mtm: MainThreadMarker, frame: Rect) -> Retained<KeyPanel> {
+    let r = displays::to_appkit(frame, displays::main_height(mtm));
+    let this = KeyPanel::alloc(mtm).set_ivars(());
+    // SAFETY: NSPanel's designated initializer, on our subclass.
+    let p: Retained<KeyPanel> = unsafe {
+        msg_send![super(this), initWithContentRect: r, styleMask: style(), backing: NSBackingStoreType::Buffered, defer: false]
+    };
+    setup(&p, false);
+    p.setBecomesKeyOnlyIfNeeded(false);
+    p
+}
+
+/// A plain view with a layer, `size` points, to hold layers.
+pub fn layer_view(mtm: MainThreadMarker, size: (f64, f64)) -> Retained<NSView> {
+    let r = NSRect::new(
+        objc2_foundation::NSPoint::new(0.0, 0.0),
+        objc2_foundation::NSSize::new(size.0, size.1),
+    );
+    let v = NSView::initWithFrame(NSView::alloc(mtm), r);
+    v.setWantsLayer(true);
+    v
+}
+
+/// Moves `p` to `frame` (points, y down).
+pub fn place(mtm: MainThreadMarker, p: &NSPanel, frame: Rect) {
+    p.setFrame_display(
+        displays::to_appkit(frame, displays::main_height(mtm)),
+        false,
+    );
+}

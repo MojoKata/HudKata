@@ -832,3 +832,14 @@ fn thirty_six_huds_at_most() {
     assert_eq!(m.huds().len(), 36);
     assert!(m.events.iter().any(|e| e.contains("36 HUDs already")));
 }
+
+#[test]
+fn the_report_says_what_it_holds() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(r["huds"][0]["id"], "1");
+    assert_eq!(r["huds"][0]["shown"], true);
+    assert_eq!(r["modeOpen"], false);
+    assert!(r["events"].as_array().unwrap().len() > 2);
+}

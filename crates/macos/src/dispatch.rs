@@ -1,0 +1,58 @@
+//! Events from the platform to the manager, one at a time (A1.2). Everything the system tells HudKata
+//! (a key, a window moving, a timer) is posted here, on the main thread, and handed on in order. A
+//! call the manager makes that waits (a slide) lets the system run meanwhile; what is posted then
+//! waits its turn, but a window's moves and resizes, which are HudKata's own doing then, are dropped.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+
+use hudkata_core::driver::Event;
+
+type Handler = Box<dyn FnMut(Event)>;
+
+thread_local! {
+    static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Sets what events are handed to: the app's manager.
+pub fn set_handler(handler: impl FnMut(Event) + 'static) {
+    HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+}
+
+/// Whether an event is being handled now.
+pub fn busy() -> bool {
+    BUSY.with(Cell::get)
+}
+
+/// Runs `f` as if handling an event, then the events posted meanwhile: HudKata starting.
+pub fn run(f: impl FnOnce()) {
+    BUSY.with(|b| b.set(true));
+    f();
+    drain();
+}
+
+fn drain() {
+    while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+        HANDLER.with(|h| {
+            if let Some(handler) = h.borrow_mut().as_mut() {
+                handler(e);
+            }
+        });
+    }
+    BUSY.with(|b| b.set(false));
+}
+
+/// Posts `event`: handled now, or, while another is, after it.
+pub fn post(event: Event) {
+    if busy() {
+        if !matches!(event, Event::Moved(_) | Event::Resized(_)) {
+            QUEUE.with(|q| q.borrow_mut().push_back(event));
+        }
+        return;
+    }
+    QUEUE.with(|q| q.borrow_mut().push_back(event));
+    BUSY.with(|b| b.set(true));
+    drain();
+}

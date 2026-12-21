@@ -202,6 +202,36 @@ impl<D: Driver> Manager<D> {
         self.picking
     }
 
+    /// What it holds now, as JSON, for the end-to-end tests to read: HUD mode, the id picker, each
+    /// HUD, and what happened lately.
+    pub fn report(&self) -> String {
+        let huds: Vec<serde_json::Value> = self
+            .huds
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "id": h.id.to_string(),
+                    "edge": h.edge.name(),
+                    "display": h.display,
+                    "pinned": h.pinned,
+                    "bound": h.window.is_some(),
+                    "shown": h.shown,
+                    "away": format!("{:?}", h.away),
+                    "frame": store::kept(h.frame),
+                    "framed": h.frame_lowered.is_some(),
+                })
+            })
+            .collect();
+        let from = self.events.len().saturating_sub(200);
+        serde_json::json!({
+            "modeOpen": self.mode_open,
+            "picking": self.picking.map(|p| p.to_string()),
+            "huds": huds,
+            "events": self.events[from..],
+        })
+        .to_string()
+    }
+
     fn note(&mut self, s: String) {
         self.driver.log(&s);
         self.events.push(s);

@@ -124,9 +124,9 @@ pub fn still(
             false, true, &shareable,
         );
     }
-    let (image, capture, answered_on_main) = match rx.recv_timeout(timeout) {
-        Ok(answer) => answer?,
-        Err(_) => return Err(StillFailed::TimedOut),
+    let (image, capture, answered_on_main) = match recv(&rx, timeout) {
+        Some(answer) => answer?,
+        None => return Err(StillFailed::TimedOut),
     };
     let window = Rect::new(SHADOW_MARGIN, SHADOW_MARGIN, frame.w, frame.h);
     Ok(Still {
@@ -212,4 +212,82 @@ fn capture(
         );
     }
     Ok(())
+}
+
+/// A still of the window numbered `number` alone, without its shadow, at `scale`, for a window on
+/// another Space, which is in no picture of a display (R6.3.2); waiting at most `timeout`.
+pub fn alone(number: u32, scale: f64, timeout: Duration) -> Result<Image, StillFailed> {
+    let (tx, rx) = mpsc::channel::<Answer>();
+    let shareable = RcBlock::new(
+        move |content: *mut SCShareableContent, error: *mut NSError| {
+            // SAFETY: ScreenCaptureKit hands the content, or null with an error, for the call.
+            let Some(content) = (unsafe { content.as_ref() }) else {
+                let _ = tx.send(Err(failure(error)));
+                return;
+            };
+            // SAFETY (each call below): getters and setters of ScreenCaptureKit's own objects.
+            let windows = unsafe { content.windows() };
+            let Some(window) = windows.iter().find(|w| unsafe { w.windowID() } == number) else {
+                let _ = tx.send(Err(StillFailed::NoWindow));
+                return;
+            };
+            let filter = unsafe {
+                SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window)
+            };
+            let rect = unsafe { filter.contentRect() };
+            let config = unsafe { SCStreamConfiguration::new() };
+            unsafe {
+                config.setWidth((rect.size.width * scale).round() as usize);
+                config.setHeight((rect.size.height * scale).round() as usize);
+                config.setIgnoreShadowsSingleWindow(true);
+                config.setShowsCursor(false);
+            }
+            let tx = tx.clone();
+            let asked = Instant::now();
+            let done = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
+                let answer = match NonNull::new(image) {
+                    // SAFETY: the image is valid for the call; retained to keep it.
+                    Some(image) => Ok((
+                        Image(unsafe { CFRetained::retain(image) }),
+                        asked.elapsed(),
+                        on_main_thread(),
+                    )),
+                    None => Err(failure(error)),
+                };
+                let _ = tx.send(answer);
+            });
+            // SAFETY: the block has the handler's signature, kept by ScreenCaptureKit until called.
+            unsafe {
+                SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(
+                    &filter,
+                    &config,
+                    Some(&done),
+                )
+            };
+        },
+    );
+    // SAFETY: the block has the handler's signature; windows on any Space are listed.
+    unsafe {
+        SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true, false, &shareable);
+    }
+    match recv(&rx, timeout) {
+        Some(Ok((image, _, _))) => Ok(image),
+        Some(Err(e)) => Err(e),
+        None => Err(StillFailed::TimedOut),
+    }
+}
+
+/// The answer, waiting at most `timeout`, the main run loop running meanwhile: ScreenCaptureKit
+/// answers on a thread of its own, but HudKata's own notifications mustn't stall.
+fn recv(rx: &mpsc::Receiver<Answer>, timeout: Duration) -> Option<Answer> {
+    let end = Instant::now() + timeout;
+    loop {
+        if let Ok(a) = rx.try_recv() {
+            return Some(a);
+        }
+        if Instant::now() >= end {
+            return None;
+        }
+        crate::ax::run_until(0.005, || false);
+    }
 }

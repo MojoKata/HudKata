@@ -1,10 +1,24 @@
-//! HudKata's macOS driver (A2). So far, the three calls that show it can be written in Rust (A1.1):
-//! the still of a window, whose answer comes later on another thread ([`still`]); an Accessibility
-//! observer's notifications on the main run loop ([`ax`]); and the cursor's private property
-//! ([`cursor`]).
+//! HudKata's macOS driver (A2): the core's [`hudkata_core::driver::Driver`] on AppKit,
+//! Accessibility, ScreenCaptureKit and Core Animation.
 #![cfg(target_os = "macos")]
 
 pub mod ax;
+mod cg;
 mod convert;
 pub mod cursor;
+pub mod dispatch;
+pub mod displays;
+mod driver;
+pub use driver::MacDriver;
+mod draw;
+mod framing;
+mod hudwindow;
+pub mod menus;
+pub mod monitors;
+mod notice;
+mod overlay;
+mod panels;
+mod pickerui;
 pub mod still;
+pub mod timers;
+pub mod windows;
