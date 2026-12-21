@@ -52,9 +52,29 @@ left out: they are nearly all system calls, which the end-to-end tests exercise.
   regions), rounded down to a tenth of a point, so run-to-run jitter doesn't fail it, and never
   lowers one; `ci` warns when a floor could rise. A floor is lowered only by hand, with the reason
   in the commit.
+- **By area:** the check prints a table of the areas (below), each one's files, lines and regions,
+  and the total, which is also the run's summary.
 - **The changed lines:** on a pull request, each stretch of the lines it adds or changes in a
   measured crate that no test reaches is a note on those lines in the pull request's diff.
 - The report, as HTML, is the run's `coverage` artifact.
+
+## Areas
+
+The code is split into **areas** by subject, in `scripts/areas.py`: today `geometry`, `ids`,
+`slide`, `toggle` and `test support` in the core, one module each, and `macos`, the driver, which coverage
+doesn't measure. As the core grows an area holds several modules (`hud`, say, once there are a
+HUD's state and settings). Every module of a measured crate is in exactly one measured area, and
+the coverage check fails on one that isn't: a pull request that adds a module puts it in an area, or
+starts one.
+
+## A pull request's coverage impact
+
+Every pull request's description ends with its **Test coverage impact**, which
+`scripts/coverage_impact.py --pr N` prints once its `ci` run has passed: each area's lines and
+regions before (master's last green run) and after (the pull request's), and the gain. The rows are
+each area the pull request's files are in, however little it moved; any other area that moved half
+a point or more; and the total, always. Each figure after carries its band's mark: ⭐ from 95%, 🟢
+from 80%, 🟡 from 60%, 🔴 under it. With `--all` it lists every area, for a full report.
 
 ## Property tests
 
@@ -86,8 +106,8 @@ Not yet: coverage is the measure. It is taken up when the owner raises it, start
 
 ## CI
 
-The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and push to master, and its
-`ci` job is the one check the master branch requires.
+The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and push to master, and
+its `ci` job is the one check the master branch requires.
 
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
