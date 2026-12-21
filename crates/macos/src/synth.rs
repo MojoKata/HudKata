@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{
-    CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType, CGMouseButton,
+    CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType,
+    CGMouseButton,
 };
 
 /// Key codes the tests press.
@@ -44,7 +45,11 @@ fn sleep(ms: u64) {
 
 /// A modifier tapped alone: pressed and let go (Command by default).
 pub fn tap(key: u16) {
-    let flag = if key == code::OPTION { CGEventFlags::MaskAlternate } else { CGEventFlags::MaskCommand };
+    let flag = if key == code::OPTION {
+        CGEventFlags::MaskAlternate
+    } else {
+        CGEventFlags::MaskCommand
+    };
     let s = source();
     for down in [true, false] {
         let e = CGEvent::new_keyboard_event(s.as_deref(), key, down);

@@ -35,11 +35,18 @@ pub fn run(f: impl FnOnce()) {
 
 fn drain() {
     while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
-        HANDLER.with(|h| {
-            if let Some(handler) = h.borrow_mut().as_mut() {
-                handler(e);
-            }
-        });
+        // A bug in handling one event mustn't end HudKata with windows out of sight: it is said, and
+        // the next event handled.
+        let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            HANDLER.with(|h| {
+                if let Some(handler) = h.borrow_mut().as_mut() {
+                    handler(e);
+                }
+            })
+        }));
+        if handled.is_err() {
+            eprintln!("HudKata: an event's handling panicked; going on");
+        }
     }
     BUSY.with(|b| b.set(false));
 }

@@ -165,10 +165,12 @@ impl Picker {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         // SAFETY: its sublayers, as Core Animation has them.
-        if let Some(subs) = unsafe { root.sublayers() } {
-            for l in subs.iter() {
-                l.removeFromSuperlayer();
-            }
+        // Collected first: removing them changes the array being read.
+        let old: Vec<_> = unsafe { root.sublayers() }
+            .map(|s| s.to_vec())
+            .unwrap_or_default();
+        for l in old {
+            l.removeFromSuperlayer();
         }
         let disc = Path::new().ellipse(c.0 - RADIUS, c.1 - RADIUS, RADIUS * 2.0, RADIUS * 2.0);
         root.addSublayer(&draw::shape(
