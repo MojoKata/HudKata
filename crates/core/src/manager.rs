@@ -224,6 +224,7 @@ impl<D: Driver> Manager<D> {
             .collect();
         let from = self.events.len().saturating_sub(200);
         serde_json::json!({
+            "hudWindow": self.spot.map(|(r, _)| store::kept(r)),
             "modeOpen": self.mode_open,
             "picking": self.picking.map(|p| p.to_string()),
             "huds": huds,
