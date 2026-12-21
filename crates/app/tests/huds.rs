@@ -567,7 +567,6 @@ mod mac {
 
         // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display unplugged, the HUD docks on
         // the main one; plugged back, it goes back.
-        let mtm = objc2::MainThreadMarker::new().expect("the main thread");
         let main = hudkata_macos::virtualdisplay::frames()
             .first()
             .map(|(_, f)| *f);
