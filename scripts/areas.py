@@ -27,6 +27,7 @@ AREAS = {
     "hud mode": (["crates/core/src/prefix.rs", "crates/core/src/rings.rs"], True),
     "test support": (["crates/core/src/props.rs", "crates/core/src/fake.rs", "crates/core/src/manager_tests.rs"], True),
     "macos": (["crates/macos/*"], False),
+    "linux": (["crates/linux/*"], False),
     "app": (["crates/app/*"], False),
 }
 

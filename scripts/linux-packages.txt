@@ -1,0 +1,11 @@
+ca-certificates
+curl
+build-essential
+pkg-config
+xvfb
+x11-utils
+xdotool
+dbus-x11
+kwin-x11
+kwrite
+fonts-dejavu-core

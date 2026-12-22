@@ -1,8 +1,8 @@
 # HudKata's Rust workspace (A1.1, A1.2): the core, which holds no platform code; a driver per
-# platform, only macOS's so far; and the app (DEVELOP.md, the plan of attack, steps 2 and 3).
+# platform, macOS's and the start of Linux's; and the app (DEVELOP.md, the plan of attack, steps 2 and 3).
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/core", "crates/macos"]
+members = ["crates/app", "crates/core", "crates/linux", "crates/macos"]
 
 [workspace.package]
 version = "0.0.0"
