@@ -4,8 +4,8 @@
 # Rust), tagged by what it's made from so a change rebuilds it, and runs in it, with this checkout at
 # /work, in an X11 session (scripts/linux-session.sh):
 #
-#     the workspace's unit tests, then the X11 calls (crates/linux/tests/x11_calls.rs), their results
-#     in linux-results/
+#     the workspace's unit tests, then the X11 calls (crates/linux/tests/x11_calls.rs) and HudKata's
+#     HUDs end to end (crates/app/tests/linux_huds.rs), their results in linux-results/
 #
 # or COMMAND, if given (`scripts/linux.sh bash` for a shell in the session). The build goes to
 # target/ubuntu-22.04, apart from the host's; the crates and the toolchain are kept between runs in
@@ -19,7 +19,9 @@ if ! docker image inspect "$TAG" >/dev/null 2>&1; then
     docker build -q -t "$TAG" -f tests/linux/Dockerfile . >/dev/null
 fi
 if [ $# -eq 0 ]; then
-    set -- sh -c 'cargo test --workspace --quiet && cargo test --package hudkata-linux --test x11_calls -- /work/linux-results'
+    set -- sh -c 'cargo test --workspace --quiet &&
+        cargo test --package hudkata-linux --test x11_calls -- /work/linux-results &&
+        cargo test --package hudkata-app --test linux_huds -- /work/linux-results'
 fi
 tty=""
 [ -t 0 ] && tty="-it"

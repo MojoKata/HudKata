@@ -219,7 +219,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh packaging/release-dev.sh "$GITHUB_SHA" dist
 
-  # The X11 calls of A4.1 (crates/linux/tests/x11_calls.rs) on Ubuntu 22.04, the first Linux target's
+  # The X11 calls of A4.1 (crates/linux/tests/x11_calls.rs), and HudKata's HUDs end to end
+  # (crates/app/tests/linux_huds.rs), on Ubuntu 22.04, the first Linux target's
   # system (#54), in an X11 session with KWin on a virtual display (scripts/linux-session.sh, with
   # scripts/linux-packages.txt's packages); what they measured kept as the run's `linux-results`.
   # scripts/linux.sh runs the same on any machine with Docker.
@@ -247,6 +248,10 @@ jobs:
         env:
           HUDKATA_LINUX_LOGS: linux-results/logs
         run: scripts/linux-session.sh cargo test --package hudkata-linux --test x11_calls -- "$GITHUB_WORKSPACE/linux-results"
+      - name: HudKata's HUDs, end to end
+        env:
+          HUDKATA_LINUX_LOGS: linux-results/logs
+        run: scripts/linux-session.sh cargo test --package hudkata-app --test linux_huds -- "$GITHUB_WORKSPACE/linux-results"
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

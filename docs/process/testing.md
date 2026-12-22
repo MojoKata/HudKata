@@ -130,8 +130,12 @@ its `ci` job is the one check the master branch requires.
   They open KWrite and check what HudKata relies on (its frame, moving it, minimizing and showing
   it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, its slide out of the
   top and back in HudKata's overlay, and staying docked when moved), and keep what KWin did and how
-  the slide's frames were timed as the run's `linux-results`. `scripts/linux.sh` runs the same in a container on any machine
-  with Docker (`tests/linux/Dockerfile`).
+  the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
+  runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
+  and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
+  on the HUD window opens HUD mode and the prefix closes it, and quitting brings the window back.
+  `scripts/linux.sh` runs the same in a container on any machine with Docker
+  (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did.
 
 The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.

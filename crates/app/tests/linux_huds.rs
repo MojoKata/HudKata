@@ -1,0 +1,314 @@
+//! HudKata's HUDs on Linux, end to end (#54), in an X11 session with KWin
+//! (`scripts/linux-session.sh`): HudKata started as the app, with KWrite, the keys typed through XTEST
+//! as a keyboard would, and what came of each read from the windows and from the state HudKata writes
+//! for the tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
+//! folder given (a full path: `cargo test` runs it from `crates/app`) as `linux-huds.json`. Exits with 1
+//! if a check failed.
+
+#[cfg(not(target_os = "linux"))]
+fn main() {}
+
+#[cfg(target_os = "linux")]
+fn main() {
+    std::process::exit(linux::run());
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use hudkata_linux::keys;
+    use hudkata_linux::x::X;
+    use serde_json::{Value, json};
+    use x11rb::protocol::xproto::Window;
+
+    const APP: &str = env!("CARGO_BIN_EXE_hudkata");
+    const CEILING: Duration = Duration::from_secs(15);
+    const CONTROL_L: u32 = 0xffe3;
+    const UP: u32 = 0xff52;
+    const RETURN: u32 = 0xff0d;
+    const ONE: u32 = 0x31;
+
+    struct Run {
+        passed: bool,
+        seen: serde_json::Map<String, Value>,
+        report: PathBuf,
+    }
+
+    impl Run {
+        fn check(&mut self, name: &str, ok: bool, seen: Value) {
+            println!("{} {name}", if ok { "ok  " } else { "FAIL" });
+            if !ok {
+                println!("     saw {seen}");
+                self.passed = false;
+            }
+            self.seen.insert(name.into(), seen);
+        }
+
+        fn state(&self) -> Value {
+            std::fs::read_to_string(&self.report)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null)
+        }
+
+        fn hud(&self, id: &str) -> Value {
+            self.state()["huds"]
+                .as_array()
+                .and_then(|a| a.iter().find(|h| h["id"] == id).cloned())
+                .unwrap_or(Value::Null)
+        }
+
+        fn until(&self, mut f: impl FnMut(&Self) -> bool) -> bool {
+            let end = Instant::now() + CEILING;
+            while Instant::now() < end {
+                if f(self) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        }
+    }
+
+    fn sleep(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn tap(x: &X, keysym: u32) {
+        if let Some(code) = keys::code_of(x, keysym) {
+            let _ = keys::tap(x, code);
+        }
+    }
+
+    /// The prefix: Ctrl, Ctrl.
+    fn prefix(x: &X) {
+        tap(x, CONTROL_L);
+        sleep(120);
+        tap(x, CONTROL_L);
+        sleep(300);
+    }
+
+    fn click(x: &X, at: (f64, f64)) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        use x11rb::protocol::xtest::ConnectionExt as _;
+        let _ = x
+            .conn
+            .warp_pointer(x11rb::NONE, x.root, 0, 0, 0, 0, at.0 as i16, at.1 as i16);
+        let _ = x.conn.flush();
+        sleep(60);
+        for kind in [4u8, 5u8] {
+            let _ = x.conn.xtest_fake_input(kind, 1, 0, x.root, 0, 0, 0);
+            let _ = x.conn.flush();
+            sleep(60);
+        }
+    }
+
+    fn frame(x: &X, w: Window) -> Option<hudkata_core::geometry::Rect> {
+        x.frame(w)
+    }
+
+    fn start(dir: &Path, report: &Path, n: usize) -> Child {
+        let file = |name: String| {
+            std::fs::File::create(dir.join(name))
+                .map(Stdio::from)
+                .unwrap_or(Stdio::null())
+        };
+        Command::new(APP)
+            .env("HUDKATA_REPORT", report)
+            .env("HUDKATA_STORE", dir.join("kept.json"))
+            .stdout(file(format!("hudkata-{n}.log")))
+            .stderr(file(format!("hudkata-{n}.err")))
+            .spawn()
+            .expect("HudKata starts")
+    }
+
+    pub fn run() -> i32 {
+        let dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "results".into()));
+        std::fs::create_dir_all(&dir).expect("the results folder");
+        let report = dir.join("report.json");
+        let _ = std::fs::remove_file(&report);
+        let mut run = Run {
+            passed: true,
+            seen: Default::default(),
+            report: report.clone(),
+        };
+        let Ok(x) = X::connect() else {
+            run.check(
+                "an X11 session",
+                false,
+                json!(std::env::var("DISPLAY").ok()),
+            );
+            return 1;
+        };
+        let sw = x.size.0 as f64;
+        let note = dir.join("note.txt");
+        std::fs::write(&note, "A HudKata test window.\n").expect("the note");
+        let mut kwrite = Command::new("kwrite")
+            .arg(&note)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("KWrite starts");
+        let w = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while Instant::now() < end && found.is_none() {
+                found = x
+                    .clients()
+                    .into_iter()
+                    .find(|c| x.pid(*c) == Some(kwrite.id()));
+                sleep(50);
+            }
+            found
+        };
+        run.check("KWrite's window", w.is_some(), json!(null));
+        let Some(w) = w else { return 1 };
+        let _ = x.move_to(w, 200, 150);
+        sleep(300);
+
+        let mut app = start(&dir, &report, 0);
+        let started = run.until(|r| r.state()["hudWindow"].is_array());
+        run.check(
+            "HudKata starts, its HUD window in the corner",
+            started,
+            run.state()["hudWindow"].clone(),
+        );
+
+        // R2.2, R10.4: Ctrl, Ctrl and ↑ bind KWrite to the top; its id picker opens; Return closes it.
+        let _ = x.activate(w);
+        sleep(400);
+        prefix(&x);
+        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        run.check(
+            "Ctrl, Ctrl opens HUD mode",
+            opened,
+            run.state()["modeOpen"].clone(),
+        );
+        tap(&x, UP);
+        let bound = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["edge"] == "top");
+        let docked = run.until(|_| frame(&x, w).is_some_and(|f| f.y.abs() < 2.0));
+        run.check(
+            "↑ binds it to the top, docked",
+            bound && docked,
+            json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
+        );
+        let picking = run.until(|r| r.state()["picking"] == "1");
+        run.check(
+            "its id picker opens",
+            picking,
+            run.state()["picking"].clone(),
+        );
+        tap(&x, RETURN);
+        let closed = run.until(|r| r.state()["picking"].is_null());
+        run.check(
+            "Return closes the picker",
+            closed,
+            run.state()["picking"].clone(),
+        );
+
+        // R3.2: Ctrl, Ctrl and 1 slide it out, parked past the display and unlisted; again, back in.
+        sleep(600);
+        let _ = x.activate(w);
+        sleep(300);
+        prefix(&x);
+        tap(&x, ONE);
+        let out = run.until(|r| r.hud("1")["shown"] == false)
+            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let a = &x.atoms;
+        let unlisted = x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR);
+        run.check(
+            "its id slides it out, parked past the display, out of the taskbar",
+            out && unlisted,
+            json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w) }),
+        );
+        sleep(600);
+        prefix(&x);
+        tap(&x, ONE);
+        let back = run.until(|r| r.hud("1")["shown"] == true)
+            && run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw && f.y.abs() < 2.0));
+        run.check(
+            "again, it slides back in, docked at the top",
+            back && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR),
+            json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
+        );
+
+        // R10.1: a click on the HUD window opens HUD mode; Esc closes it (its HUD shown: slides out).
+        let spot = run.state()["hudWindow"].as_array().and_then(|a| {
+            Some((
+                a.first()?.as_f64()?,
+                a.get(1)?.as_f64()?,
+                a.get(2)?.as_f64()?,
+                a.get(3)?.as_f64()?,
+            ))
+        });
+        if let Some((hx, hy, hw, hh)) = spot {
+            click(&x, (hx + hw / 2.0, hy + hh / 2.0));
+            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            run.check(
+                "a click on the HUD window opens HUD mode",
+                opened,
+                run.state()["modeOpen"].clone(),
+            );
+            prefix(&x);
+            let closed = run.until(|r| r.state()["modeOpen"] == false);
+            run.check(
+                "the prefix again closes it",
+                closed,
+                run.state()["modeOpen"].clone(),
+            );
+        }
+
+        // R7.3: quitting (SIGTERM, as logging out does) brings its window back into view.
+        sleep(400);
+        let _ = x.activate(w);
+        sleep(300);
+        prefix(&x);
+        tap(&x, ONE);
+        let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        terminate(app.id());
+        let ended = {
+            let end = Instant::now() + CEILING;
+            let mut done = false;
+            while Instant::now() < end && !done {
+                done = matches!(app.try_wait(), Ok(Some(_)));
+                sleep(50);
+            }
+            done
+        };
+        let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
+        run.check(
+            "quitting brings its window back into view",
+            out && ended && visible,
+            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)) }),
+        );
+        if !ended {
+            let _ = app.kill();
+        }
+        let mut errors = String::new();
+        for n in 0..1 {
+            errors +=
+                &std::fs::read_to_string(dir.join(format!("hudkata-{n}.err"))).unwrap_or_default();
+        }
+        run.check(
+            "HudKata never panicked",
+            !errors.contains("panicked"),
+            json!(errors.lines().last()),
+        );
+        let _ = kwrite.kill();
+        let _ = kwrite.wait();
+        let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
+        let _ = std::fs::write(dir.join("linux-huds.json"), out);
+        if run.passed { 0 } else { 1 }
+    }
+
+    /// Asks `pid` to quit, as logging out does (SIGTERM).
+    fn terminate(pid: u32) {
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status();
+    }
+}

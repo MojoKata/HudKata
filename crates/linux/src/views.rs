@@ -126,6 +126,26 @@ pub fn label(fonts: &mut Fonts, text: &str, id: HudId) -> Option<Canvas> {
     Some(c)
 }
 
+/// A notice (R2.4, R5.1): a navy pill with `text` in white.
+pub fn notice(fonts: &mut Fonts, text: &str) -> Option<Canvas> {
+    let (pad, h) = (16.0, 32.0);
+    let w = (Canvas::measure(fonts, text, 14.0, true) + pad * 2.0).ceil();
+    let mut c = Canvas::new(w as u32, h as u32)?;
+    let pill = draw::rounded(0.0, 0.0, w, h, h / 2.0, [true; 4])?;
+    let mut navy = NAVY;
+    navy.3 = 235;
+    c.fill(&pill, navy);
+    c.text(
+        fonts,
+        text,
+        14.0,
+        true,
+        Rgba(255, 255, 255, 255),
+        (w / 2.0, h / 2.0),
+    );
+    Some(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

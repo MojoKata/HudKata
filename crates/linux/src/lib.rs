@@ -9,6 +9,7 @@
 
 pub mod docked;
 pub mod draw;
+pub mod driver;
 pub mod hudwindow;
 pub mod keys;
 pub mod overlay;

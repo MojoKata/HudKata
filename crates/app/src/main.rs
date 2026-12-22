@@ -1,5 +1,6 @@
-//! HudKata as an app. It has a menu bar item, and runs only while HudKata-POC, the proof of concept
-//! kept but not built, doesn't ([`guard`]).
+//! HudKata as an app. On macOS it has a menu bar item, and runs only while HudKata-POC, the proof of
+//! concept kept but not built, doesn't ([`guard`]); on Linux, X11 (#54), it runs in the session's
+//! `$DISPLAY`.
 //!
 //!     hudkata                       the app (HudKata.app opens it)
 //!     hudkata --set-icon IMAGE FILE gives FILE the icon IMAGE, for packaging (the .dmg's text files)
@@ -20,6 +21,8 @@ mod carry;
     )
 )]
 mod guard;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 
@@ -28,8 +31,13 @@ fn main() {
     std::process::exit(mac::main(&std::env::args().collect::<Vec<_>>()));
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn main() {
-    eprintln!("{} runs on macOS only, for now", guard::NAME);
+    std::process::exit(linux::main());
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn main() {
+    eprintln!("{} runs on macOS and Linux only, for now", guard::NAME);
     std::process::exit(1);
 }

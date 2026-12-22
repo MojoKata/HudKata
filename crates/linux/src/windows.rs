@@ -27,6 +27,58 @@ impl X {
         self.cardinals(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)
     }
 
+    /// The client windows, bottom to top, as the window manager stacks them.
+    pub fn stacking(&self) -> Vec<Window> {
+        self.cardinals(
+            self.root,
+            self.atoms._NET_CLIENT_LIST_STACKING,
+            AtomEnum::WINDOW,
+        )
+    }
+
+    /// The part of the screen windows go in, panels left out (`_NET_WORKAREA`, the current desktop's).
+    pub fn workarea(&self) -> Option<Rect> {
+        let desktop = self
+            .cardinals(
+                self.root,
+                self.atoms._NET_CURRENT_DESKTOP,
+                AtomEnum::CARDINAL,
+            )
+            .first()
+            .copied()
+            .unwrap_or(0) as usize;
+        let a = self.cardinals(self.root, self.atoms._NET_WORKAREA, AtomEnum::CARDINAL);
+        let r = a.get(desktop * 4..desktop * 4 + 4)?;
+        Some(Rect::new(
+            r[0] as f64,
+            r[1] as f64,
+            r[2] as f64,
+            r[3] as f64,
+        ))
+    }
+
+    /// Sizes `w`'s frame to `width` by `height`, its decorations included, through the window
+    /// manager (`_NET_MOVERESIZE_WINDOW`), its top left where it is.
+    pub fn resize(&self, w: Window, width: u32, height: u32) -> Result<(), Error> {
+        let e = self.cardinals(w, self.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL);
+        let (dw, dh) = match e[..] {
+            [l, r, t, b] => (l + r, t + b),
+            _ => (0, 0),
+        };
+        let flags = 1 | (1 << 10) | (1 << 11) | (PAGER << 12);
+        self.tell(
+            w,
+            self.atoms._NET_MOVERESIZE_WINDOW,
+            [
+                flags,
+                0,
+                0,
+                width.saturating_sub(dw),
+                height.saturating_sub(dh),
+            ],
+        )
+    }
+
     /// The process that owns `w`, as it says.
     pub fn pid(&self, w: Window) -> Option<u32> {
         self.cardinals(w, self.atoms._NET_WM_PID, AtomEnum::CARDINAL)

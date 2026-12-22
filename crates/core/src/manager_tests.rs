@@ -964,3 +964,19 @@ fn quitting_lists_a_parked_window_again() {
     assert!(!m.driver().unlisted.contains(&note));
     assert!(frame(&m, note).x < 1440.0);
 }
+
+/// R3.6: on Linux the prefix is Ctrl, Ctrl; Cmd, Cmd then does nothing.
+#[test]
+fn the_prefix_can_be_ctrl_ctrl() {
+    let (mut m, _, _) = setup();
+    m.set_prefix(crate::prefix::Modifier::Ctrl);
+    prefix(&mut m);
+    assert!(!m.mode_open(), "Cmd, Cmd isn't the prefix now");
+    for _ in 0..2 {
+        m.handle(Event::Flags(Modifiers::CTRL));
+        m.driver_mut().now += ms(50);
+        m.handle(Event::Flags(Modifiers::NONE));
+        m.driver_mut().now += ms(100);
+    }
+    assert!(m.mode_open());
+}

@@ -179,6 +179,12 @@ impl<D: Driver> Manager<D> {
         }
     }
 
+    /// Takes `modifier`'s double tap as the prefix (R3.6): Cmd, Cmd on macOS, Ctrl, Ctrl on Linux,
+    /// until Settings lets it be chosen.
+    pub fn set_prefix(&mut self, modifier: Modifier) {
+        self.prefix = Prefix::new(modifier);
+    }
+
     /// The driver.
     pub fn driver(&self) -> &D {
         &self.driver

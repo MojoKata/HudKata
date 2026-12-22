@@ -162,6 +162,12 @@ impl HudWindow {
         })
     }
 
+    /// Its spot in the corner, flush or not, from now on.
+    pub fn place(&mut self, spot: Rect, flush: bool) {
+        self.spot = spot;
+        self.flush = flush;
+    }
+
     /// Its window.
     pub fn window(&self) -> u32 {
         self.panel.window
