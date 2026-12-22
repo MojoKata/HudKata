@@ -3,9 +3,10 @@
 //! KWrite and asks of its window what HudKata will: its frame; whether KWin lets it go where it's
 //! moved, beyond the display's edges too; hidden as minimizing does and shown again; the focus given
 //! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture; its slide
-//! out of the top edge and back in HudKata's overlay; and staying docked when moved. Each
+//! out of the top edge and back in HudKata's overlay; staying docked when moved; and HudKata's own
+//! HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results). Each
 //! check prints `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
-//! `x11-calls.json`. Exits with 1 if a check failed.
+//! `x11-calls.json`. Give it a full path: `cargo test` runs it from `crates/linux`. Exits with 1 if a check failed.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -21,8 +22,11 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use hudkata_core::geometry::Rect;
+    use hudkata_core::id::HudId;
     use hudkata_core::prefix::{Modifier, Prefix};
+    use hudkata_core::rings;
     use hudkata_core::slide::{Edge, SlideDuration};
+    use hudkata_linux::hudwindow::{self, HudWindow, SectorView};
     use hudkata_linux::keys::{self, Keys, Raw};
     use hudkata_linux::overlay::Overlay;
     use hudkata_linux::slide::{self, Measured};
@@ -73,6 +77,33 @@ mod linux {
         a.is_some_and(|a| {
             (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0 && a.w == b.w && a.h == b.h
         })
+    }
+
+    /// Saves what HudKata's 32-bit window `w` shows as `name`.png in `dir`, for a person to look at.
+    fn save(x: &X, w: Window, dir: &std::path::Path, name: &str) -> Option<picture::Picture> {
+        let p = picture::shown(x, w).ok()?;
+        let mut data = p.pixels.clone();
+        for px in data.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let saved = tiny_skia::IntSize::from_wh(p.size.0 as u32, p.size.1 as u32)
+            .and_then(|size| tiny_skia::Pixmap::from_vec(data, size))
+            .ok_or_else(|| format!("{} bytes for {:?}", p.pixels.len(), p.size))
+            .and_then(|pm| {
+                pm.save_png(dir.join(format!("{name}.png")))
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = saved {
+            println!("     {name}.png not saved: {e}");
+        }
+        Some(p)
+    }
+
+    /// The color at `(x, y)` of a 32-bit window's picture: red, green, blue, alpha.
+    fn pixel(p: &picture::Picture, x: u32, y: u32) -> Option<[u8; 4]> {
+        let i = ((y * p.size.0 as u32 + x) * 4) as usize;
+        let b = p.pixels.get(i..i + 4)?;
+        Some([b[2], b[1], b[0], b[3]])
     }
 
     fn rect(r: Option<Rect>) -> Value {
@@ -396,6 +427,53 @@ mod linux {
                         json!({ "corrections": corrected, "frame": rect(x.frame(w)) }),
                     );
                 }
+            }
+        }
+
+        // HudKata's own windows (A4.1): the HUD window, idle and in HUD mode, drawn in Rust.
+        let icon = x.icon(w);
+        run.measure("KWrite's icon", json!(icon.as_ref().map(|i| [i.w, i.h])));
+        let spot = Rect::new(sw - 64.0, sh - 108.0, 64.0, 108.0);
+        match HudWindow::new(&x, spot, true) {
+            Err(e) => run.check("the HUD window", false, json!(e.to_string())),
+            Ok(mut hw) => {
+                let _ = hw.idle(&x);
+                std::thread::sleep(Duration::from_millis(200));
+                let tab = save(&x, hw.window(), &dir, "hud-window-idle");
+                run.check(
+                    "the HUD window's tab is dark, in the corner",
+                    tab.as_ref()
+                        .and_then(|p| pixel(p, 32, 90))
+                        .is_some_and(|c| c[0] < 60 && c[3] > 200),
+                    json!(tab.as_ref().and_then(|p| pixel(p, 32, 90))),
+                );
+                let one = HudId::from_char('1').expect("1");
+                let two = HudId::from_char('2').expect("2");
+                let views: Vec<SectorView> = [(one, icon.clone()), (two, None)]
+                    .into_iter()
+                    .zip(rings::layout(2))
+                    .map(|((id, icon), sector)| SectorView { id, sector, icon })
+                    .collect();
+                let _ = hw.open(&x, &views);
+                std::thread::sleep(Duration::from_millis(200));
+                let shown = save(&x, hw.window(), &dir, "hud-mode");
+                let d = hudwindow::DROPS;
+                let colors_right = views.iter().all(|v| {
+                    // Just inside its inner edge, at its middle angle: clear of its icon and its id.
+                    let (_, am) = v.sector.middle();
+                    let r = v.sector.r0 + 5.0;
+                    let (px, py) = (d + r * am.cos(), d - r * am.sin());
+                    let want = hudwindow::hud_color(v.id);
+                    shown
+                        .as_ref()
+                        .and_then(|p| pixel(p, px as u32, py as u32))
+                        .is_some_and(|c| c == [want.0, want.1, want.2, 255])
+                });
+                run.check(
+                    "HUD mode shows each HUD's sector in its color",
+                    colors_right,
+                    json!(shown.as_ref().map(|p| [p.size.0, p.size.1])),
+                );
             }
         }
 

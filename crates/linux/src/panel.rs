@@ -1,0 +1,131 @@
+//! HudKata's own windows on X11 (A4.1): override-redirect, so the window manager leaves them alone,
+//! in a 32-bit visual, so the compositor shows them clear where nothing is drawn, each showing a
+//! [`Canvas`]. One that takes no clicks has no input shape.
+
+use hudkata_core::geometry::Rect;
+use x11rb::connection::Connection;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
+use x11rb::protocol::xproto::{
+    ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    CreateWindowAux, EventMask, ImageFormat, StackMode, Window, WindowClass,
+};
+
+use crate::draw::Canvas;
+use crate::x::{Error, X};
+
+/// A window of HudKata's, and where it is.
+pub struct Panel {
+    /// Its window.
+    pub window: Window,
+    gc: u32,
+    /// Where it is, in pixels from the screen's top left.
+    pub frame: Rect,
+}
+
+impl Panel {
+    /// A panel at `frame`, not yet shown; `clicks`: whether it takes the mouse's presses.
+    pub fn new(x: &X, frame: Rect, clicks: bool) -> Result<Self, Error> {
+        let visual = x.argb_visual().ok_or("no 32-bit visual")?;
+        let colormap = x.conn.generate_id()?;
+        x.conn
+            .create_colormap(ColormapAlloc::NONE, colormap, x.root, visual)?;
+        let window = x.conn.generate_id()?;
+        let events = if clicks {
+            EventMask::BUTTON_PRESS
+                | EventMask::BUTTON_RELEASE
+                | EventMask::POINTER_MOTION
+                | EventMask::LEAVE_WINDOW
+        } else {
+            EventMask::NO_EVENT
+        };
+        x.conn.create_window(
+            32,
+            window,
+            x.root,
+            frame.x as i16,
+            frame.y as i16,
+            frame.w as u16,
+            frame.h as u16,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            visual,
+            &CreateWindowAux::new()
+                .override_redirect(1)
+                .background_pixel(0)
+                .border_pixel(0)
+                .colormap(colormap)
+                .event_mask(events),
+        )?;
+        if !clicks {
+            x.conn.shape_rectangles(
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                &[],
+            )?;
+        }
+        let gc = x.conn.generate_id()?;
+        x.conn.create_gc(gc, window, &CreateGCAux::new())?;
+        x.conn.flush()?;
+        Ok(Self { window, gc, frame })
+    }
+
+    /// Moves and sizes it to `frame`.
+    pub fn place(&mut self, x: &X, frame: Rect) -> Result<(), Error> {
+        self.frame = frame;
+        x.conn.configure_window(
+            self.window,
+            &ConfigureWindowAux::new()
+                .x(frame.x as i32)
+                .y(frame.y as i32)
+                .width(frame.w as u32)
+                .height(frame.h as u32),
+        )?;
+        x.conn.flush()?;
+        Ok(())
+    }
+
+    /// Shows `canvas` in it, above every other window.
+    pub fn show(&self, x: &X, canvas: &Canvas) -> Result<(), Error> {
+        x.conn.map_window(self.window)?;
+        x.conn.configure_window(
+            self.window,
+            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+        )?;
+        let (w, h) = (canvas.pixmap.width() as u16, canvas.pixmap.height() as u16);
+        let data = canvas.bgra();
+        // In bands, each well under the X server's largest request.
+        let band = (60_000 / (w as usize * 4)).max(1) as u16;
+        let mut y = 0;
+        while y < h {
+            let rows = band.min(h - y);
+            let from = y as usize * w as usize * 4;
+            let to = from + rows as usize * w as usize * 4;
+            x.conn.put_image(
+                ImageFormat::Z_PIXMAP,
+                self.window,
+                self.gc,
+                w,
+                rows,
+                0,
+                y as i16,
+                0,
+                32,
+                &data[from..to],
+            )?;
+            y += rows;
+        }
+        x.conn.flush()?;
+        Ok(())
+    }
+
+    /// Takes it off the screen.
+    pub fn hide(&self, x: &X) -> Result<(), Error> {
+        x.conn.unmap_window(self.window)?;
+        x.conn.flush()?;
+        Ok(())
+    }
+}

@@ -9,3 +9,4 @@ dbus-x11
 kwin-x11
 kwrite
 fonts-dejavu-core
+breeze-icon-theme

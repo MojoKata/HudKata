@@ -49,6 +49,42 @@ impl X {
             .unwrap_or_default()
     }
 
+    /// `w`'s app icon, the largest it offers up to 256 pixels (`_NET_WM_ICON`).
+    pub fn icon(&self, w: Window) -> Option<crate::hudwindow::Icon> {
+        let all = self
+            .conn
+            .get_property(
+                false,
+                w,
+                self.atoms._NET_WM_ICON,
+                AtomEnum::CARDINAL,
+                0,
+                u32::MAX / 4,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        let v: Vec<u32> = all.value32()?.collect();
+        let mut best: Option<crate::hudwindow::Icon> = None;
+        let mut i = 0;
+        while i + 2 <= v.len() {
+            let (w, h) = (v[i], v[i + 1]);
+            let n = (w * h) as usize;
+            if w == 0 || h == 0 || i + 2 + n > v.len() {
+                break;
+            }
+            if w <= 256 && best.as_ref().is_none_or(|b| w > b.w) {
+                best = Some(crate::hudwindow::Icon {
+                    w,
+                    h,
+                    argb: v[i + 2..i + 2 + n].to_vec(),
+                });
+            }
+            i += 2 + n;
+        }
+        best
+    }
+
     /// `w`'s frame on the screen, its decorations included (`_NET_FRAME_EXTENTS`), in pixels from
     /// the screen's top left.
     pub fn frame(&self, w: Window) -> Option<Rect> {

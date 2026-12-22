@@ -11,7 +11,7 @@ use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    StackMode, Visualid, Window, WindowClass,
+    StackMode, Window, WindowClass,
 };
 
 use crate::x::{Error, X};
@@ -29,22 +29,10 @@ struct Picture {
     pixmap: u32,
 }
 
-/// The screen's 32-bit TrueColor visual, for windows that are clear where nothing is drawn.
-fn argb_visual(x: &X) -> Option<Visualid> {
-    let screen = x.conn.setup().roots.iter().find(|s| s.root == x.root)?;
-    screen
-        .allowed_depths
-        .iter()
-        .filter(|d| d.depth == 32)
-        .flat_map(|d| d.visuals.iter())
-        .find(|v| v.class == x11rb::protocol::xproto::VisualClass::TRUE_COLOR)
-        .map(|v| v.visual_id)
-}
-
 impl Overlay {
     /// An overlay over `area` (pixels, the screen's top left), not yet shown.
     pub fn new(x: &X, area: Rect) -> Result<Self, Error> {
-        let visual = argb_visual(x).ok_or("no 32-bit visual")?;
+        let visual = x.argb_visual().ok_or("no 32-bit visual")?;
         let colormap = x.conn.generate_id()?;
         x.conn
             .create_colormap(ColormapAlloc::NONE, colormap, x.root, visual)?;
