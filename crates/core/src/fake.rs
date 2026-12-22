@@ -109,6 +109,8 @@ pub struct Fake {
     pub unlisted: Vec<WindowRef>,
     /// The single-tap prefix's key, taken from the apps.
     pub solo: Option<crate::prefix::Solo>,
+    /// Sizes as many apps do: no taller than fits on the display below where the window is.
+    pub holds_to_display: bool,
 }
 
 impl Fake {
@@ -358,9 +360,14 @@ impl Driver for Fake {
     }
     fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
         self.call(format!("size {} to {width}x{height}", w.0));
+        let bottom = self.displays.first().map(|d| d.frame.y + d.frame.h);
+        let holds = self.holds_to_display;
         let win = self.win_mut(w);
         win.w.frame.w = width;
-        win.w.frame.h = height;
+        win.w.frame.h = match bottom {
+            Some(b) if holds => height.min(b - win.w.frame.y),
+            _ => height,
+        };
     }
     fn set_minimized(&mut self, w: WindowRef, minimized: bool) {
         self.win_mut(w).w.minimized = minimized;

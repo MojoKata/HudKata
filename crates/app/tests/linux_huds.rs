@@ -19,6 +19,7 @@ mod linux {
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
+    use hudkata_core::slide::Edge;
     use hudkata_linux::keys;
     use hudkata_linux::x::X;
     use serde_json::{Value, json};
@@ -135,10 +136,18 @@ mod linux {
     /// Settings… in the HUD window's menu (a right click at `at`): its first row.
     fn choose_settings(x: &X, at: (f64, f64)) -> bool {
         click_with(x, at, 3);
-        sleep(400);
-        let Some((mx, my, _, _)) = menu_near(x, at) else {
+        // As soon as it's up: the first menu's text is laid out for the first time, which a slow
+        // runner takes a while over.
+        let end = Instant::now() + CEILING;
+        let mut menu = menu_near(x, at);
+        while menu.is_none() && Instant::now() < end {
+            sleep(100);
+            menu = menu_near(x, at);
+        }
+        let Some((mx, my, _, _)) = menu else {
             return false;
         };
+        sleep(200);
         click(x, (mx + 40.0, my + 4.0 + 13.0));
         true
     }
@@ -172,7 +181,8 @@ mod linux {
     }
 
     /// A panel along the bottom of the screen, `h` tall, its strut keeping windows off it, as a
-    /// desktop's panel does: KWin leaves it out of the work area.
+    /// desktop's panel does: KWin leaves it out of the work area. It stops short of the bottom right
+    /// corner, where the HUD window is: mapped after it, it would be stacked over it.
     fn bottom_panel(x: &X, h: u32) -> Option<Window> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{
@@ -196,7 +206,7 @@ mod linux {
                 x.root,
                 0,
                 (sh - h) as i16,
-                sw as u16,
+                (sw - 200) as u16,
                 h as u16,
                 0,
                 WindowClass::INPUT_OUTPUT,
@@ -226,7 +236,7 @@ mod linux {
                 w,
                 partial,
                 AtomEnum::CARDINAL,
-                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 1],
+                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 201],
             )
             .ok()?;
         x.conn.map_window(w).ok()?;
@@ -283,6 +293,33 @@ mod linux {
             // Not the HUD window or the overlay: a menu is narrower than the display, and a row tall.
             (near && gh < 200.0 && gw < 600.0 && gw > 100.0).then_some((gx, gy, gw, gh))
         })
+    }
+
+    /// A drag with the left button from `from`, by `dx` and `dy`, in small steps, as a hand would.
+    fn drag(x: &X, from: (f64, f64), dx: f64, dy: f64) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        use x11rb::protocol::xtest::ConnectionExt as _;
+        let to = |p: (f64, f64)| {
+            let _ = x
+                .conn
+                .warp_pointer(x11rb::NONE, x.root, 0, 0, 0, 0, p.0 as i16, p.1 as i16);
+            let _ = x.conn.flush();
+        };
+        to(from);
+        sleep(100);
+        let _ = x.conn.xtest_fake_input(4, 1, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
+        sleep(100);
+        let steps = 15;
+        for n in 1..=steps {
+            let t = n as f64 / steps as f64;
+            to((from.0 + dx * t, from.1 + dy * t));
+            sleep(30);
+        }
+        sleep(100);
+        let _ = x.conn.xtest_fake_input(5, 1, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
     }
 
     /// The mouse moved to `at`.
@@ -551,6 +588,33 @@ mod linux {
             taken,
             json!(null),
         );
+        // R2.6, R4.1: at the bottom, its tab dragged up makes the window taller, still docked.
+        save_settings(
+            &dir,
+            json!({ "prefix": "option" }),
+            Some(json!([{ "kind": "edge", "id": "1", "edge": "bottom" }])),
+            app.id(),
+        );
+        let bottom = run.until(|r| r.hud("1")["edge"] == "bottom");
+        let _ = x.activate(w);
+        sleep(800);
+        let before = frame(&x, w);
+        if let Some(f) = before {
+            let tab = hudkata_core::frame::frame(f, Edge::Bottom).tab;
+            drag(&x, (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0), 0.0, -150.0);
+        }
+        let taller_by = |a: Option<hudkata_core::geometry::Rect>| {
+            before.zip(a).is_some_and(|(b, a)| {
+                (a.h - b.h - 150.0).abs() <= 4.0 && (a.y + a.h - (b.y + b.h)).abs() <= 2.0
+            })
+        };
+        let taller = run.until(|_| taller_by(frame(&x, w)));
+        let after = frame(&x, w);
+        run.check(
+            "at the bottom, its tab dragged up makes it taller, still docked",
+            bottom && taller,
+            json!({ "before": format!("{before:?}"), "after": format!("{after:?}") }),
+        );
         sleep(400);
         double(&x, ALT_L);
         let alt = run.until(|r| r.state()["modeOpen"] == true);
@@ -635,9 +699,17 @@ mod linux {
         if let Some((hx, hy, hw, hh)) = spot {
             let at = (hx + hw / 2.0, hy + hh / 2.0);
             click_with(&x, at, 3);
-            sleep(400);
             // The menu opens at the mouse, kept inside the work area: above the panel.
-            let menu = menu_near(&x, at);
+            let menu = {
+                let end = Instant::now() + CEILING;
+                let mut menu = menu_near(&x, at);
+                while menu.is_none() && Instant::now() < end {
+                    sleep(100);
+                    menu = menu_near(&x, at);
+                }
+                menu
+            };
+            sleep(200);
             let inside = menu.zip(area).is_some_and(|((mx, my, mw, mh), a)| {
                 my + mh <= a.y + a.h && mx + mw <= a.x + a.w && my >= a.y
             });

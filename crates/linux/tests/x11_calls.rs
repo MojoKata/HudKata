@@ -129,7 +129,10 @@ mod linux {
     }
 
     /// Moves `w`'s frame to `to` and waits for it to settle: where it ended up.
+    /// Asks KWin to move `w` to `to`: where it ends, once it has moved and been still a while, or
+    /// once it is there. (Still alone isn't enough: a slow runner's KWin may not have begun.)
     fn moved(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
+        let from = x.frame(w);
         x.move_to(w, to.0, to.1).ok()?;
         let mut last = None;
         let mut still = 0;
@@ -137,7 +140,10 @@ mod linux {
             let now = x.frame(w);
             still = if now == last { still + 1 } else { 0 };
             last = now;
-            (still >= 6).then_some(())
+            let there = now.is_some_and(|f| {
+                (f.x - to.0 as f64).abs() <= 2.0 && (f.y - to.1 as f64).abs() <= 2.0
+            });
+            (there || (now != from && still >= 6)).then_some(())
         });
         last
     }

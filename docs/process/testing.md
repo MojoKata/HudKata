@@ -147,7 +147,8 @@ its `ci` job is the one check the master branch requires.
   Settings… in the HUD window's menu opens the Settings window, drawn, and again brings the same one
   to the front, Discard closes it with nothing written, Save writes and closes it, and Start at login
   stays on as the autostart entry made elsewhere says; the settings saved, the requests' file is
-  taken and made once, Alt, Alt and then Scroll Lock, tapped once, become the prefix; with the
+  taken and made once, and at the bottom its tab dragged up makes it taller, still docked; Alt, Alt
+  and then Scroll Lock, tapped once, become the prefix; with the
   keyboard held by another client no menu opens, and with a panel along the bottom the HUD window's
   menu stays above it; Quit HudKata in the HUD window's menu brings the window back, and so does
   SIGTERM, as at logout.
