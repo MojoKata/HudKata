@@ -10,3 +10,10 @@ kwin-x11
 kwrite
 fonts-dejavu-core
 breeze-icon-theme
+libxkbcommon-x11-0
+libxcursor1
+libxrandr2
+libxi6
+libgl1
+libegl1
+libgl1-mesa-dri

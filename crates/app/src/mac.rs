@@ -67,6 +67,13 @@ pub fn main(args: &[String]) -> i32 {
     {
         let manager = manager.clone();
         dispatch::set_handler(move |e| {
+            // Quitting: no longer the running HudKata (macOS ends it inside the event).
+            if matches!(
+                e,
+                Event::Quit | Event::Chose(hudkata_core::driver::Choice::Quit)
+            ) {
+                crate::paths::forget_pid();
+            }
             let mut m = manager.borrow_mut();
             m.handle(e);
             if let Some(path) = &report {
@@ -76,6 +83,16 @@ pub fn main(args: &[String]) -> i32 {
     }
     let start = manager.clone();
     dispatch::run(move || start.borrow_mut().start());
+    // The Settings window's settings: now, and whenever it tells HudKata to read them (SIGHUP).
+    crate::paths::note_pid();
+    dispatch::post(configure());
+    // SAFETY: the handler only sets an atomic flag.
+    unsafe { libc::signal(libc::SIGHUP, reload as *const () as libc::sighandler_t) };
+    timers::every(0.2, || {
+        if RELOAD.swap(false, Ordering::SeqCst) {
+            dispatch::post(configure());
+        }
+    });
     let _monitors = monitors::start(mtm);
     timers::every(WATCH, move || {
         if proof_of_concept_runs() && !STEPPING_ASIDE.swap(true, Ordering::SeqCst) {
@@ -100,10 +117,21 @@ fn support() -> PathBuf {
 
 /// Where its HUDs are kept (R1.4): `HudKata/`, apart from HudKata-POC's (DEVELOP.md).
 fn store() -> PathBuf {
-    if let Some(p) = std::env::var_os("HUDKATA_STORE") {
-        return PathBuf::from(p);
-    }
-    support().join(crate::carry::OURS).join("huds.json")
+    crate::paths::store()
+}
+
+static RELOAD: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn reload(_: libc::c_int) {
+    RELOAD.store(true, Ordering::SeqCst);
+}
+
+/// The settings, taken (R7.2), for the core.
+fn configure() -> Event {
+    Event::Configure(
+        crate::paths::take_settings(),
+        hudkata_core::prefix::Modifier::Cmd,
+    )
 }
 
 fn proof_of_concept_runs() -> bool {

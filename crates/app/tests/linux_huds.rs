@@ -30,6 +30,7 @@ mod linux {
     const UP: u32 = 0xff52;
     const RETURN: u32 = 0xff0d;
     const ONE: u32 = 0x31;
+    const ALT_L: u32 = 0xffe9;
 
     struct Run {
         passed: bool,
@@ -85,10 +86,23 @@ mod linux {
 
     /// The prefix: Ctrl, Ctrl.
     fn prefix(x: &X) {
-        tap(x, CONTROL_L);
+        double(x, CONTROL_L);
+    }
+
+    /// A double tap of `keysym`.
+    fn double(x: &X, keysym: u32) {
+        tap(x, keysym);
         sleep(120);
-        tap(x, CONTROL_L);
+        tap(x, keysym);
         sleep(300);
+    }
+
+    /// Writes `settings` as the Settings window would, and tells HudKata (`pid`) to read them.
+    fn save_settings(dir: &Path, settings: Value, pid: u32) {
+        let _ = std::fs::write(dir.join("settings.json"), settings.to_string());
+        let _ = Command::new("kill")
+            .args(["-HUP", &pid.to_string()])
+            .status();
     }
 
     fn click(x: &X, at: (f64, f64)) {
@@ -166,6 +180,7 @@ mod linux {
         Command::new(APP)
             .env("HUDKATA_REPORT", report)
             .env("HUDKATA_STORE", dir.join("kept.json"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
             .stdout(file(format!("hudkata-{n}.log")))
             .stderr(file(format!("hudkata-{n}.err")))
             .spawn()
@@ -326,6 +341,91 @@ mod linux {
             );
         }
 
+        // R7.2: the Settings window opens, drawn.
+        let mut ui = Command::new(APP)
+            .arg("settings")
+            .env("HUDKATA_STORE", dir.join("kept.json"))
+            .stdout(Stdio::null())
+            .stderr(
+                std::fs::File::create(dir.join("settings.err"))
+                    .map(Stdio::from)
+                    .unwrap_or(Stdio::null()),
+            )
+            .spawn()
+            .expect("the Settings window starts");
+        let shown = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while Instant::now() < end && found.is_none() {
+                found = x
+                    .clients()
+                    .into_iter()
+                    .find(|c| x.title(*c) == "HudKata Settings");
+                sleep(100);
+            }
+            found
+        };
+        sleep(800);
+        let picture = shown.and_then(|s| hudkata_linux::picture::picture(&x, s).ok());
+        if let Some(p) = &picture {
+            let _ = p.save_png(&dir.join("settings.png"));
+        }
+        run.check(
+            "the Settings window opens, drawn",
+            picture.as_ref().is_some_and(|p| p.colors(16) > 4),
+            json!(picture.as_ref().map(|p| [p.size.0, p.size.1])),
+        );
+        let _ = ui.kill();
+        let _ = ui.wait();
+
+        // R7.2, R3.6, R4.1: saved settings, HudKata told: HUD 1 to the left, Alt, Alt the prefix.
+        save_settings(
+            &dir,
+            json!({ "prefix": "option", "requests": [{ "kind": "edge", "id": "1", "edge": "left" }] }),
+            app.id(),
+        );
+        let left = run.until(|r| r.hud("1")["edge"] == "left");
+        run.check("saved settings move HUD 1 to the left", left, run.hud("1"));
+        let kept = std::fs::read_to_string(dir.join("settings.json")).unwrap_or_default();
+        run.check(
+            "its requests are made once, then gone from the file",
+            !kept.contains("requests"),
+            json!(kept),
+        );
+        sleep(400);
+        double(&x, ALT_L);
+        let alt = run.until(|r| r.state()["modeOpen"] == true);
+        double(&x, ALT_L);
+        let _ = run.until(|r| r.state()["modeOpen"] == false);
+        prefix(&x);
+        sleep(800);
+        let ctrl_not = run.state()["modeOpen"] == false;
+        run.check(
+            "Alt, Alt is the prefix now, and Ctrl, Ctrl isn't",
+            alt && ctrl_not,
+            run.state()["modeOpen"].clone(),
+        );
+
+        // Back to Ctrl, Ctrl, starting at login.
+        save_settings(
+            &dir,
+            json!({ "prefix": "ctrl", "startAtLogin": true }),
+            app.id(),
+        );
+        let entry = dir.join("config/autostart/hudkata.desktop");
+        let login = run.until(|_| entry.exists());
+        run.check(
+            "Start at login makes HudKata's autostart entry",
+            login,
+            json!(std::fs::read_to_string(&entry).ok()),
+        );
+        sleep(400);
+        prefix(&x);
+        let back = run.until(|r| r.state()["modeOpen"] == true);
+        prefix(&x);
+        let _ = run.until(|r| r.state()["modeOpen"] == false);
+        run.check("Ctrl, Ctrl is the prefix again", back, json!(null));
+
         // R7.3, R10.1: Quit HudKata in the HUD window's menu (a right click) brings its window back.
         sleep(400);
         let _ = x.activate(w);
@@ -337,15 +437,15 @@ mod linux {
             let at = (hx + hw / 2.0, hy + hh / 2.0);
             click_with(&x, at, 3);
             sleep(400);
-            // Its one row, Quit HudKata: the menu opens at the mouse, kept on the screen.
+            // Its last row, Quit HudKata: the menu opens at the mouse, kept on the screen.
             let menu = menu_near(&x, at);
             run.check(
                 "a right click on the HUD window shows its menu",
                 menu.is_some(),
                 json!(null),
             );
-            if let Some((mx, my, _, _)) = menu {
-                click(&x, (mx + 40.0, my + 17.0));
+            if let Some((mx, my, _, mh)) = menu {
+                click(&x, (mx + 40.0, my + mh - 4.0 - 13.0));
             }
         }
         let ended = ends(&mut app);

@@ -101,6 +101,8 @@ pub enum Choice {
     Toggle(HudId),
     /// The front window made a HUD, from the menu bar item's menu (R7.1).
     MakeHud,
+    /// The Settings window opened (R7.2).
+    Settings,
     /// HudKata quits (R7.3).
     Quit,
 }
@@ -200,6 +202,9 @@ pub enum Event {
     Timer(Timer),
     /// HudKata is to quit: Quit, Cmd+Q, Ctrl+C in a terminal, logging out or shutting down (R7.3).
     Quit,
+    /// The settings, as the Settings window saved them (R7.2): HudKata starting, or told to read them
+    /// again; with the platform's prefix, for when none is set.
+    Configure(crate::settings::Settings, crate::prefix::Modifier),
 }
 
 /// What a press outside HudKata lands on, for a shown HUD's frame (R4.9).
@@ -396,6 +401,9 @@ pub trait Driver {
     fn save(&mut self, text: &str);
     /// Reads it.
     fn load(&self) -> Option<String>;
+    /// Opens the Settings window (R7.2): a program of its own, which writes the settings and tells
+    /// HudKata to read them again.
+    fn open_settings(&mut self);
     /// Ends HudKata, once the manager has brought every window back.
     fn quit(&mut self);
 }

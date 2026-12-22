@@ -1293,6 +1293,12 @@ impl Driver for LinuxDriver {
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
     }
+    fn open_settings(&mut self) {
+        // The Settings window: this program again, as `settings` (R7.2).
+        if let Ok(me) = std::env::current_exe() {
+            let _ = std::process::Command::new(me).arg("settings").spawn();
+        }
+    }
     fn quit(&mut self) {
         self.quit = true;
     }

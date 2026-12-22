@@ -15,9 +15,27 @@ pub struct Picture {
     pub size: (u16, u16),
     /// The pixels.
     pub pixels: Vec<u8>,
+    /// Whether its window is opaque (24 bits: its fourth byte is unused, not alpha).
+    pub opaque: bool,
 }
 
 impl Picture {
+    /// Saves it as a PNG at `path`, for a person to look at.
+    pub fn save_png(&self, path: &std::path::Path) -> Result<(), Error> {
+        let mut data = self.pixels.clone();
+        for p in data.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+            if self.opaque {
+                p[3] = 255;
+            }
+        }
+        let size =
+            tiny_skia::IntSize::from_wh(self.size.0 as u32, self.size.1 as u32).ok_or("no size")?;
+        let pixmap = tiny_skia::Pixmap::from_vec(data, size).ok_or("not its size")?;
+        pixmap.save_png(path)?;
+        Ok(())
+    }
+
     /// How many different colors it has, up to `most`: a blank picture has one.
     pub fn colors(&self, most: usize) -> usize {
         let mut seen = std::collections::HashSet::new();
@@ -42,6 +60,7 @@ pub fn shown(x: &X, w: Window) -> Result<Picture, Error> {
     Ok(Picture {
         size: (g.width, g.height),
         pixels: image.data,
+        opaque: g.depth != 32,
     })
 }
 
@@ -61,5 +80,6 @@ pub fn picture(x: &X, w: Window) -> Result<Picture, Error> {
     Ok(Picture {
         size: (g.width, g.height),
         pixels: image.data,
+        opaque: g.depth != 32,
     })
 }

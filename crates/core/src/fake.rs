@@ -489,6 +489,9 @@ impl Driver for Fake {
     fn load(&self) -> Option<String> {
         self.saved.clone()
     }
+    fn open_settings(&mut self) {
+        self.call("settings".into());
+    }
     fn quit(&mut self) {
         self.quit = true;
     }

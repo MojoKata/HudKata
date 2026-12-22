@@ -3,6 +3,7 @@
 //! `$DISPLAY`.
 //!
 //!     hudkata                       the app (HudKata.app opens it)
+//!     hudkata settings              its Settings window (R7.2), a program of its own
 //!     hudkata --set-icon IMAGE FILE gives FILE the icon IMAGE, for packaging (the .dmg's text files)
 //!
 //! With `HUDKATA_HEADLESS` set, what it would say in an alert goes to standard error instead (the
@@ -25,14 +26,24 @@ mod guard;
 mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod paths;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod settings_ui;
 
 #[cfg(target_os = "macos")]
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("settings") {
+        std::process::exit(settings_ui::run());
+    }
     std::process::exit(mac::main(&std::env::args().collect::<Vec<_>>()));
 }
 
 #[cfg(target_os = "linux")]
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("settings") {
+        std::process::exit(settings_ui::run());
+    }
     std::process::exit(linux::main());
 }
 

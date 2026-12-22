@@ -132,7 +132,8 @@ impl Hud {
 pub struct Manager<D: Driver> {
     driver: D,
     huds: Vec<Hud>,
-    prefix: Prefix,
+    /// The prefix, if it isn't turned off (R3.6, R7.2).
+    prefix: Option<Prefix>,
     mode_open: bool,
     mode_gen: u64,
     /// HUD mode waits, not closing by itself: opened by a click, or the mouse on its rings (R10.5).
@@ -161,7 +162,7 @@ impl<D: Driver> Manager<D> {
         Self {
             driver,
             huds: Vec::new(),
-            prefix: Prefix::new(Modifier::Cmd),
+            prefix: Some(Prefix::new(Modifier::Cmd)),
             mode_open: false,
             mode_gen: 0,
             mode_waits: false,
@@ -182,7 +183,7 @@ impl<D: Driver> Manager<D> {
     /// Takes `modifier`'s double tap as the prefix (R3.6): Cmd, Cmd on macOS, Ctrl, Ctrl on Linux,
     /// until Settings lets it be chosen.
     pub fn set_prefix(&mut self, modifier: Modifier) {
-        self.prefix = Prefix::new(modifier);
+        self.prefix = Some(Prefix::new(modifier));
     }
 
     /// The driver.
@@ -331,7 +332,7 @@ impl<D: Driver> Manager<D> {
         match event {
             Event::Flags(held) => {
                 let now = self.driver.now();
-                if self.prefix.flags(held, now) {
+                if self.prefix.as_mut().is_some_and(|p| p.flags(held, now)) {
                     self.note("prefix".into());
                     if self.mode_open {
                         self.close_mode(true)
@@ -340,7 +341,11 @@ impl<D: Driver> Manager<D> {
                     }
                 }
             }
-            Event::KeyDown => self.prefix.key(),
+            Event::KeyDown => {
+                if let Some(p) = self.prefix.as_mut() {
+                    p.key();
+                }
+            }
             Event::HudWindowClick => {
                 if self.mode_open {
                     self.close_mode(true)
@@ -362,12 +367,17 @@ impl<D: Driver> Manager<D> {
                 if self.mode_open {
                     self.close_mode(true);
                 }
+                let settings = MenuEntry::Item {
+                    title: "Settings…".into(),
+                    checked: false,
+                    choice: Choice::Settings,
+                };
                 let quit = MenuEntry::Item {
                     title: "Quit HudKata".into(),
                     checked: false,
                     choice: Choice::Quit,
                 };
-                self.driver.menu(vec![quit]);
+                self.driver.menu(vec![settings, quit]);
             }
             Event::HudWindowResigned => {
                 if self.mode_open {
@@ -437,6 +447,7 @@ impl<D: Driver> Manager<D> {
             Event::MouseDown(x, y) => self.pressed((x, y)),
             Event::Timer(t) => self.timer(t),
             Event::Quit => self.quit(),
+            Event::Configure(settings, default) => self.configure(&settings, default),
         }
     }
 
@@ -1887,6 +1898,11 @@ impl<D: Driver> Manager<D> {
             checked: false,
             choice: Choice::MakeHud,
         });
+        items.push(MenuEntry::Item {
+            title: "Settings…".into(),
+            checked: false,
+            choice: Choice::Settings,
+        });
         items.push(MenuEntry::Separator);
         items.push(MenuEntry::Item {
             title: "Quit".into(),
@@ -1894,6 +1910,19 @@ impl<D: Driver> Manager<D> {
             choice: Choice::Quit,
         });
         self.driver.status_menu(items);
+    }
+
+    /// The settings the Settings window saved (R7.2): the prefix, or none; and the changes it asked
+    /// for, made as their menu choices would.
+    fn configure(&mut self, settings: &crate::settings::Settings, default: Modifier) {
+        let modifier = settings.modifier(default);
+        self.prefix = modifier.map(Prefix::new);
+        self.note(format!("settings: prefix {modifier:?}"));
+        for r in &settings.requests {
+            if let Some(c) = r.choice() {
+                self.chose(c);
+            }
+        }
     }
 
     fn chose(&mut self, c: Choice) {
@@ -1923,6 +1952,7 @@ impl<D: Driver> Manager<D> {
                 }
                 None => self.note("make a HUD: no window".into()),
             },
+            Choice::Settings => self.driver.open_settings(),
             Choice::Quit => self.quit(),
         }
     }

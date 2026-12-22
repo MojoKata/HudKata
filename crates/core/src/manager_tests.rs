@@ -106,7 +106,10 @@ fn starting_places_the_hud_window_and_the_menu() {
             MenuEntry::Separator => None,
         })
         .collect();
-    assert_eq!(titles, vec!["Make the front window a HUD", "Quit"]);
+    assert_eq!(
+        titles,
+        vec!["Make the front window a HUD", "Settings…", "Quit"]
+    );
 }
 
 /// R3.1, R10.2, R10.5: the prefix opens HUD mode, remembering the focused window; Esc closes it.
@@ -413,12 +416,19 @@ fn the_hud_window_opens_hud_mode_and_has_quit() {
     m.handle(Event::HudWindowClick);
     m.handle(Event::HudWindowMenu);
     assert!(!m.mode_open(), "its menu closes HUD mode first");
+    let settings = MenuEntry::Item {
+        title: "Settings…".into(),
+        checked: false,
+        choice: Choice::Settings,
+    };
     let quit = MenuEntry::Item {
         title: "Quit HudKata".into(),
         checked: false,
         choice: Choice::Quit,
     };
-    assert_eq!(m.driver().menu, Some(vec![quit]));
+    assert_eq!(m.driver().menu, Some(vec![settings, quit]));
+    m.handle(Event::Chose(Choice::Settings));
+    assert!(m.driver().calls.iter().any(|c| c == "settings"));
 }
 
 /// R2.5, R8.4: ⌫ gives the HUD back, its window where it was before, its picture let go.
@@ -979,4 +989,32 @@ fn the_prefix_can_be_ctrl_ctrl() {
         m.driver_mut().now += ms(100);
     }
     assert!(m.mode_open());
+}
+
+/// R7.2, R3.6: the settings set the prefix (or turn it off) and make the changes asked for.
+#[test]
+fn settings_set_the_prefix_and_move_a_hud() {
+    use crate::settings::{Request, Settings};
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let off = Settings {
+        prefix: Some("off".into()),
+        ..Settings::default()
+    };
+    m.handle(Event::Configure(off, crate::prefix::Modifier::Cmd));
+    prefix(&mut m);
+    assert!(!m.mode_open(), "the prefix is off");
+    let left = Settings {
+        prefix: None,
+        requests: vec![Request::Edge {
+            id: "1".into(),
+            edge: "left".into(),
+        }],
+        ..Settings::default()
+    };
+    m.handle(Event::Configure(left, crate::prefix::Modifier::Cmd));
+    assert_eq!(hud(&m, '1').edge, Edge::Left);
+    assert_eq!(frame(&m, note).x, 0.0, "docked on the left");
+    prefix(&mut m);
+    assert!(m.mode_open(), "back to the default prefix");
 }

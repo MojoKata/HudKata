@@ -13,7 +13,7 @@ later ([`LICENSE`](LICENSE)).
 | The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
 | Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS driver, and the app, HudKata, in the `dev` draft; HudKata-POC in `poc/` |
-| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; the tray icon comes with Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) |
+| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) begun on both platforms: the prefix (or off), starting at login (Linux), and each HUD's edge; the tray icon to come ([#53](https://github.com/MojoKata/HudKata/issues/53)) |
 
 ## The plan of attack
 
