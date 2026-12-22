@@ -31,6 +31,8 @@ mod linux {
     const RETURN: u32 = 0xff0d;
     const ONE: u32 = 0x31;
     const ALT_L: u32 = 0xffe9;
+    const SCROLL_LOCK: u32 = 0xff14;
+    const SETTINGS: &str = "HudKata Settings";
 
     struct Run {
         passed: bool,
@@ -97,12 +99,139 @@ mod linux {
         sleep(300);
     }
 
-    /// Writes `settings` as the Settings window would, and tells HudKata (`pid`) to read them.
-    fn save_settings(dir: &Path, settings: Value, pid: u32) {
+    /// Writes `settings`, and `requests` in a file of their own, as the Settings window would, and
+    /// tells HudKata (`pid`) to read them.
+    fn save_settings(dir: &Path, settings: Value, requests: Option<Value>, pid: u32) {
         let _ = std::fs::write(dir.join("settings.json"), settings.to_string());
+        if let Some(r) = requests {
+            let _ = std::fs::create_dir_all(dir.join("requests"));
+            let _ = std::fs::write(dir.join("requests/1.json"), r.to_string());
+        }
         let _ = Command::new("kill")
             .args(["-HUP", &pid.to_string()])
             .status();
+    }
+
+    /// The Settings windows open.
+    fn settings_windows(x: &X) -> Vec<Window> {
+        x.clients()
+            .into_iter()
+            .filter(|c| x.title(*c) == SETTINGS)
+            .collect()
+    }
+
+    /// Waits until `n` Settings windows are open: whether they were.
+    fn settings_count(x: &X, n: usize) -> bool {
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if settings_windows(x).len() == n {
+                return true;
+            }
+            sleep(100);
+        }
+        false
+    }
+
+    /// Settings… in the HUD window's menu (a right click at `at`): its first row.
+    fn choose_settings(x: &X, at: (f64, f64)) -> bool {
+        click_with(x, at, 3);
+        sleep(400);
+        let Some((mx, my, _, _)) = menu_near(x, at) else {
+            return false;
+        };
+        click(x, (mx + 40.0, my + 4.0 + 13.0));
+        true
+    }
+
+    /// `w`'s own area, on the screen: x, y, width, height.
+    fn client_rect(x: &X, w: Window) -> Option<(f64, f64, f64, f64)> {
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let g = x.conn.get_geometry(w).ok()?.reply().ok()?;
+        let t = x
+            .conn
+            .translate_coordinates(w, x.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some((
+            t.dst_x as f64,
+            t.dst_y as f64,
+            g.width as f64,
+            g.height as f64,
+        ))
+    }
+
+    /// The Settings window's button `n` from the right (0, Save; 1, Discard): where to click it.
+    fn settings_button(x: &X, w: Window, n: f64) -> Option<(f64, f64)> {
+        let (wx, wy, ww, wh) = client_rect(x, w)?;
+        let (bw, bh, margin, gap) = (84.0, 28.0, 12.0, 8.0);
+        Some((
+            wx + ww - margin - bw / 2.0 - n * (bw + gap),
+            wy + wh - margin - bh / 2.0,
+        ))
+    }
+
+    /// A panel along the bottom of the screen, `h` tall, its strut keeping windows off it, as a
+    /// desktop's panel does: KWin leaves it out of the work area.
+    fn bottom_panel(x: &X, h: u32) -> Option<Window> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{
+            AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, WindowClass,
+        };
+        use x11rb::wrapper::ConnectionExt as _;
+        let atom = |name: &str| {
+            x.conn
+                .intern_atom(false, name.as_bytes())
+                .ok()?
+                .reply()
+                .ok()
+                .map(|r| r.atom)
+        };
+        let (sw, sh) = (x.size.0 as u32, x.size.1 as u32);
+        let w = x.conn.generate_id().ok()?;
+        x.conn
+            .create_window(
+                0,
+                w,
+                x.root,
+                0,
+                (sh - h) as i16,
+                sw as u16,
+                h as u16,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new().background_pixel(x.conn.setup().roots[0].black_pixel),
+            )
+            .ok()?;
+        let kind = atom("_NET_WM_WINDOW_TYPE")?;
+        let dock = atom("_NET_WM_WINDOW_TYPE_DOCK")?;
+        x.conn
+            .change_property32(PropMode::REPLACE, w, kind, AtomEnum::ATOM, &[dock])
+            .ok()?;
+        let strut = atom("_NET_WM_STRUT")?;
+        let partial = atom("_NET_WM_STRUT_PARTIAL")?;
+        x.conn
+            .change_property32(
+                PropMode::REPLACE,
+                w,
+                strut,
+                AtomEnum::CARDINAL,
+                &[0, 0, 0, h],
+            )
+            .ok()?;
+        x.conn
+            .change_property32(
+                PropMode::REPLACE,
+                w,
+                partial,
+                AtomEnum::CARDINAL,
+                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 1],
+            )
+            .ok()?;
+        x.conn.map_window(w).ok()?;
+        x.conn.flush().ok()?;
+        Some(w)
     }
 
     fn click(x: &X, at: (f64, f64)) {
@@ -150,7 +279,7 @@ mod linux {
             }
             let g = x.conn.get_geometry(*c).ok()?.reply().ok()?;
             let (gx, gy, gw, gh) = (g.x as f64, g.y as f64, g.width as f64, g.height as f64);
-            let near = (gx - at.0).abs() <= gw && (gy - at.1).abs() <= gh;
+            let near = (gx - at.0).abs() <= gw && (gy - at.1).abs() <= gh + 120.0;
             // Not the HUD window or the overlay: a menu is narrower than the display, and a row tall.
             (near && gh < 200.0 && gw < 600.0 && gw > 100.0).then_some((gx, gy, gw, gh))
         })
@@ -192,6 +321,13 @@ mod linux {
         std::fs::create_dir_all(&dir).expect("the results folder");
         let report = dir.join("report.json");
         let _ = std::fs::remove_file(&report);
+        // A run before this one's HUDs and settings gone: HudKata starts afresh.
+        for f in ["kept.json", "settings.json"] {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+        for d in ["requests", "config"] {
+            let _ = std::fs::remove_dir_all(dir.join(d));
+        }
         let mut run = Run {
             passed: true,
             seen: Default::default(),
@@ -341,56 +477,79 @@ mod linux {
             );
         }
 
-        // R7.2: the Settings window opens, drawn.
-        let mut ui = Command::new(APP)
-            .arg("settings")
-            .env("HUDKATA_STORE", dir.join("kept.json"))
-            .stdout(Stdio::null())
-            .stderr(
-                std::fs::File::create(dir.join("settings.err"))
-                    .map(Stdio::from)
-                    .unwrap_or(Stdio::null()),
-            )
-            .spawn()
-            .expect("the Settings window starts");
-        let shown = {
-            let end = Instant::now() + CEILING;
-            let mut found = None;
-            while Instant::now() < end && found.is_none() {
-                found = x
-                    .clients()
-                    .into_iter()
-                    .find(|c| x.title(*c) == "HudKata Settings");
-                sleep(100);
-            }
-            found
-        };
+        // R7.2: Settings… in the HUD window's menu opens the Settings window, drawn; chosen again, the
+        // same window comes to the front. Start at login was turned on elsewhere: its box says so.
+        let entry = dir.join("config/autostart/hudkata.desktop");
+        let _ = std::fs::create_dir_all(dir.join("config/autostart"));
+        let _ = std::fs::write(
+            &entry,
+            "[Desktop Entry]\nType=Application\nName=HudKata\nExec=hudkata\n",
+        );
+        let center = spot.map(|(hx, hy, hw, hh)| (hx + hw / 2.0, hy + hh / 2.0));
+        let chose = center.is_some_and(|at| choose_settings(&x, at));
+        let one = chose && settings_count(&x, 1);
+        let shown = settings_windows(&x).first().copied();
         sleep(800);
         let picture = shown.and_then(|s| hudkata_linux::picture::picture(&x, s).ok());
         if let Some(p) = &picture {
             let _ = p.save_png(&dir.join("settings.png"));
         }
         run.check(
-            "the Settings window opens, drawn",
-            picture.as_ref().is_some_and(|p| p.colors(16) > 4),
-            json!(picture.as_ref().map(|p| [p.size.0, p.size.1])),
+            "Settings… in the HUD window's menu opens the Settings window, drawn",
+            one && picture.as_ref().is_some_and(|p| p.colors(16) > 4),
+            json!({ "chose": chose, "one": one, "windows": settings_windows(&x).len(), "size": picture.as_ref().map(|p| [p.size.0, p.size.1]), "colors": picture.as_ref().map(|p| p.colors(16)) }),
         );
-        let _ = ui.kill();
-        let _ = ui.wait();
+        let _ = x.activate(w);
+        sleep(400);
+        let again = center.is_some_and(|at| choose_settings(&x, at));
+        sleep(800);
+        let front = settings_windows(&x);
+        run.check(
+            "chosen again, the same Settings window comes to the front",
+            again && front.len() == 1 && x.active() == shown,
+            json!({ "again": again, "windows": front.len(), "active": x.active(), "settings": shown }),
+        );
+        let discard = shown.and_then(|s| settings_button(&x, s, 1.0));
+        if let Some(at) = discard {
+            click(&x, at);
+        }
+        let gone = settings_count(&x, 0);
+        run.check(
+            "Discard closes it, nothing written",
+            gone && !dir.join("settings.json").exists() && entry.exists(),
+            json!({ "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists() }),
+        );
+        let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
+        let save = settings_windows(&x)
+            .first()
+            .and_then(|s| settings_button(&x, *s, 0.0));
+        if let Some(at) = save {
+            sleep(600);
+            click(&x, at);
+        }
+        let gone = settings_count(&x, 0);
+        run.check(
+            "Save writes the settings and closes it; Start at login stays on, as its box showed",
+            opened && gone && dir.join("settings.json").exists() && entry.exists(),
+            json!({ "opened": opened, "closed": gone, "settings": std::fs::read_to_string(dir.join("settings.json")).ok(), "entry": entry.exists() }),
+        );
 
         // R7.2, R3.6, R4.1: saved settings, HudKata told: HUD 1 to the left, Alt, Alt the prefix.
         save_settings(
             &dir,
-            json!({ "prefix": "option", "requests": [{ "kind": "edge", "id": "1", "edge": "left" }] }),
+            json!({ "prefix": "option" }),
+            Some(json!([{ "kind": "edge", "id": "1", "edge": "left" }])),
             app.id(),
         );
         let left = run.until(|r| r.hud("1")["edge"] == "left");
         run.check("saved settings move HUD 1 to the left", left, run.hud("1"));
-        let kept = std::fs::read_to_string(dir.join("settings.json")).unwrap_or_default();
+        let taken = run.until(|_| {
+            std::fs::read_dir(dir.join("requests")).is_ok_and(|mut d| d.next().is_none())
+        });
         run.check(
-            "its requests are made once, then gone from the file",
-            !kept.contains("requests"),
-            json!(kept),
+            "its requests' file is taken, and made once",
+            taken,
+            json!(null),
         );
         sleep(400);
         double(&x, ALT_L);
@@ -406,25 +565,54 @@ mod linux {
             run.state()["modeOpen"].clone(),
         );
 
-        // Back to Ctrl, Ctrl, starting at login.
-        save_settings(
-            &dir,
-            json!({ "prefix": "ctrl", "startAtLogin": true }),
-            app.id(),
-        );
-        let entry = dir.join("config/autostart/hudkata.desktop");
-        let login = run.until(|_| entry.exists());
+        // R3.6: Scroll Lock, tapped once, as the prefix.
+        save_settings(&dir, json!({ "prefix": "scrolllock" }), None, app.id());
+        sleep(600);
+        tap(&x, SCROLL_LOCK);
+        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        tap(&x, SCROLL_LOCK);
+        let closed = run.until(|r| r.state()["modeOpen"] == false);
+        prefix(&x);
+        sleep(800);
+        let ctrl_not = run.state()["modeOpen"] == false;
         run.check(
-            "Start at login makes HudKata's autostart entry",
-            login,
-            json!(std::fs::read_to_string(&entry).ok()),
+            "Scroll Lock, tapped once, is the prefix now, and Ctrl, Ctrl isn't",
+            opened && closed && ctrl_not,
+            json!({ "opened": opened, "closed": closed, "ctrlNot": ctrl_not }),
         );
+
+        // Back to Ctrl, Ctrl.
+        save_settings(&dir, json!({ "prefix": "ctrl" }), None, app.id());
         sleep(400);
         prefix(&x);
         let back = run.until(|r| r.state()["modeOpen"] == true);
         prefix(&x);
         let _ = run.until(|r| r.state()["modeOpen"] == false);
         run.check("Ctrl, Ctrl is the prefix again", back, json!(null));
+
+        // R10.1: a menu needs the keyboard: while another client holds it, none opens.
+        if let Some(at) = center {
+            use x11rb::connection::Connection;
+            use x11rb::protocol::xproto::{ConnectionExt as _, GrabMode};
+            let _ = x.conn.grab_keyboard(
+                false,
+                x.root,
+                x11rb::CURRENT_TIME,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            );
+            let _ = x.conn.flush();
+            click_with(&x, at, 3);
+            sleep(800);
+            let none = menu_near(&x, at).is_none();
+            let _ = x.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+            let _ = x.conn.flush();
+            run.check(
+                "with the keyboard held elsewhere, no menu opens",
+                none,
+                json!(null),
+            );
+        }
 
         // R7.3, R10.1: Quit HudKata in the HUD window's menu (a right click) brings its window back.
         sleep(400);
@@ -433,17 +621,32 @@ mod linux {
         prefix(&x);
         tap(&x, ONE);
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        // A desktop's panel along the bottom: the work area ends above it.
+        let panel = bottom_panel(&x, 60);
+        let area = {
+            let end = Instant::now() + CEILING;
+            let mut a = x.workarea();
+            while Instant::now() < end && !a.is_some_and(|a| a.h <= x.size.1 as f64 - 60.0) {
+                sleep(100);
+                a = x.workarea();
+            }
+            a
+        };
         if let Some((hx, hy, hw, hh)) = spot {
             let at = (hx + hw / 2.0, hy + hh / 2.0);
             click_with(&x, at, 3);
             sleep(400);
-            // Its last row, Quit HudKata: the menu opens at the mouse, kept on the screen.
+            // The menu opens at the mouse, kept inside the work area: above the panel.
             let menu = menu_near(&x, at);
+            let inside = menu.zip(area).is_some_and(|((mx, my, mw, mh), a)| {
+                my + mh <= a.y + a.h && mx + mw <= a.x + a.w && my >= a.y
+            });
             run.check(
-                "a right click on the HUD window shows its menu",
-                menu.is_some(),
-                json!(null),
+                "a right click on the HUD window shows its menu, inside the work area",
+                inside && panel.is_some(),
+                json!({ "menu": menu, "area": area.map(|a| [a.x, a.y, a.w, a.h]) }),
             );
+            // Its last row, Quit HudKata.
             if let Some((mx, my, _, mh)) = menu {
                 click(&x, (mx + 40.0, my + mh - 4.0 - 13.0));
             }

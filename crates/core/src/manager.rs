@@ -16,7 +16,7 @@ use crate::fingerprint::{self, Candidate, Fingerprint};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
-use crate::prefix::{Modifier, Modifiers, Prefix};
+use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
 use crate::slide::{Direction, Edge, SlideDuration};
 use crate::store::{self, SavedHud};
@@ -180,10 +180,28 @@ impl<D: Driver> Manager<D> {
         }
     }
 
-    /// Takes `modifier`'s double tap as the prefix (R3.6): Cmd, Cmd on macOS, Ctrl, Ctrl on Linux,
-    /// until Settings lets it be chosen.
+    /// Takes `modifier`'s double tap as the prefix (R3.6): the platform's default, Cmd, Cmd on
+    /// macOS, Ctrl, Ctrl on Linux, until the settings say otherwise.
     pub fn set_prefix(&mut self, modifier: Modifier) {
-        self.prefix = Some(Prefix::new(modifier));
+        self.take_prefix(Some(PrefixKey::Twice(modifier)));
+    }
+
+    /// Takes `key` as the prefix, or none; the driver takes a single-tap key from the apps, and gives
+    /// back one it had.
+    fn take_prefix(&mut self, key: Option<PrefixKey>) {
+        self.prefix = key.map(Prefix::of);
+        self.driver
+            .set_solo(self.prefix.as_ref().and_then(Prefix::solo));
+    }
+
+    /// The prefix, pressed: HUD mode opens, or closes if open (R3.6, R10.2).
+    fn prefixed(&mut self) {
+        self.note("prefix".into());
+        if self.mode_open {
+            self.close_mode(true)
+        } else {
+            self.open_mode(false)
+        }
     }
 
     /// The driver.
@@ -333,12 +351,17 @@ impl<D: Driver> Manager<D> {
             Event::Flags(held) => {
                 let now = self.driver.now();
                 if self.prefix.as_mut().is_some_and(|p| p.flags(held, now)) {
-                    self.note("prefix".into());
-                    if self.mode_open {
-                        self.close_mode(true)
-                    } else {
-                        self.open_mode(false)
-                    }
+                    self.prefixed();
+                }
+            }
+            Event::Solo(key, down) => {
+                let now = self.driver.now();
+                if self
+                    .prefix
+                    .as_mut()
+                    .is_some_and(|p| p.solo_key(key, down, now))
+                {
+                    self.prefixed();
                 }
             }
             Event::KeyDown => {
@@ -448,6 +471,7 @@ impl<D: Driver> Manager<D> {
             Event::Timer(t) => self.timer(t),
             Event::Quit => self.quit(),
             Event::Configure(settings, default) => self.configure(&settings, default),
+            Event::Requested(requests) => self.requested(&requests),
         }
     }
 
@@ -1912,14 +1936,25 @@ impl<D: Driver> Manager<D> {
         self.driver.status_menu(items);
     }
 
-    /// The settings the Settings window saved (R7.2): the prefix, or none; and the changes it asked
-    /// for, made as their menu choices would.
+    /// The settings the Settings window saved (R7.2): the prefix, or none.
     fn configure(&mut self, settings: &crate::settings::Settings, default: Modifier) {
-        let modifier = settings.modifier(default);
-        self.prefix = modifier.map(Prefix::new);
-        self.note(format!("settings: prefix {modifier:?}"));
-        for r in &settings.requests {
-            if let Some(c) = r.choice() {
+        let key = settings.prefix_key(default);
+        self.take_prefix(key);
+        self.note(format!("settings: prefix {key:?}"));
+    }
+
+    /// The changes to HUDs the Settings window asked for (R7.2), made as their menu choices would;
+    /// one for a HUD that's gone, nothing.
+    fn requested(&mut self, requests: &[crate::settings::Request]) {
+        for r in requests {
+            let pinned = r
+                .id()
+                .and_then(|id| self.index(id))
+                .is_some_and(|i| self.huds[i].pinned);
+            if let Some(c) = r
+                .choice(pinned)
+                .filter(|c| c.hud().and_then(|id| self.index(id)).is_some())
+            {
                 self.chose(c);
             }
         }

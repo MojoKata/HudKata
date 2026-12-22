@@ -199,6 +199,22 @@ jobs:
           screencapture -x results/dmg-window.png || echo "no screenshot"
           osascript -e 'tell application "Finder" to close every window' || true
           hdiutil detach "$mount" || hdiutil detach -force "$mount" || true
+      # R7.2: starting at login, as macOS keeps it (SMAppService): the app as a person installs it, in
+      # Applications, turned on, read back, and turned off again
+      - name: Start at login, as the system keeps it
+        run: |
+          dmg=$(ls dist/*.dmg | head -1)
+          mount=$(hdiutil attach -nobrowse -noautoopen "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          rm -rf /Applications/HudKata.app
+          cp -R "$mount/HudKata.app" /Applications/
+          hdiutil detach "$mount" || hdiutil detach -force "$mount" || true
+          app=/Applications/HudKata.app/Contents/MacOS/hudkata
+          on=$("$app" --login on); echo "turned on: $on"
+          state=$("$app" --login state); echo "read back: $state"
+          off=$("$app" --login off); echo "turned off: $off"
+          rm -rf /Applications/HudKata.app
+          case "$on/$state" in "on/on" | "needs approval/needs approval") ;; *) exit 1 ;; esac
+          [ "$off" = off ]
       - name: Keep the app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

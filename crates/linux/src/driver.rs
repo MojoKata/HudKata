@@ -46,6 +46,77 @@ enum Due {
     Pulse,
 }
 
+/// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
+/// part of the work area (`_NET_WORKAREA`) as what's usable. None at all, the whole screen.
+pub fn displays(x: &X) -> Vec<Display> {
+    let usable = x.workarea().unwrap_or_else(|| screen(x));
+    let monitors = x
+        .conn
+        .randr_get_monitors(x.root, true)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.monitors)
+        .unwrap_or_default();
+    let mut found: Vec<(Display, bool)> = monitors
+        .iter()
+        .map(|m| {
+            let frame = Rect::new(m.x as f64, m.y as f64, m.width as f64, m.height as f64);
+            let name = x
+                .conn
+                .get_atom_name(m.name)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                .unwrap_or_else(|| "display".into());
+            let display = Display {
+                key: name.clone(),
+                name,
+                frame,
+                usable: overlap(frame, usable).unwrap_or(frame),
+                scale: 1.0,
+            };
+            (display, m.primary)
+        })
+        .collect();
+    // The main display first, as the core takes them.
+    found.sort_by_key(|(_, primary)| !primary);
+    let mut out: Vec<Display> = found.into_iter().map(|(d, _)| d).collect();
+    if out.is_empty() {
+        let frame = screen(x);
+        out.push(Display {
+            key: "screen".into(),
+            name: "screen".into(),
+            frame,
+            usable,
+            scale: 1.0,
+        });
+    }
+    out
+}
+
+/// The whole screen, every display in it.
+fn screen(x: &X) -> Rect {
+    Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64)
+}
+
+/// How far the mouse moves, with the press that opened a menu held, before its release chooses.
+const MENU_SLOP: f64 = 4.0;
+
+/// How many times, `GRAB_WAIT` apart, a menu tries for the pointer and keyboard another client holds.
+const GRAB_TRIES: usize = 10;
+const GRAB_WAIT: Duration = Duration::from_millis(20);
+
+/// Where a menu opened at `at` may go: the usable part of the display under it, if one is.
+fn menu_area(displays: &[Display], at: (f64, f64)) -> Option<Rect> {
+    displays
+        .iter()
+        .find(|d| {
+            let f = d.frame;
+            at.0 >= f.x && at.0 < f.x + f.w && at.1 >= f.y && at.1 < f.y + f.h
+        })
+        .map(|d| d.usable)
+}
+
 /// How long the mouse rests on a sector before its label shows (R10.3).
 const LABEL_DELAY: Duration = Duration::from_millis(500);
 /// The picker's pulse: a frame this often, a cycle this long (0.6 s each way, R10.6).
@@ -104,7 +175,8 @@ struct Menu {
     entries: Vec<MenuEntry>,
     rows: Vec<(Rect, usize)>,
     lit: Option<usize>,
-    opening: bool,
+    /// The press that opened it, still held: where the mouse was then (root), if it was.
+    opening: Option<(f64, f64)>,
 }
 
 /// A press on one of HudKata's windows that may become a drag: the frame's tab.
@@ -144,6 +216,10 @@ pub struct LinuxDriver {
     grab: Option<Grab>,
     fonts: Fonts,
     active: Option<XWindow>,
+    /// The Settings window's process, while it runs (R7.2): one at a time.
+    settings: Option<std::process::Child>,
+    /// The single-tap prefix's key, taken from the apps, and its keycode.
+    solo: Option<(hudkata_core::prefix::Solo, u8)>,
     quit: bool,
 }
 
@@ -152,6 +228,27 @@ impl LinuxDriver {
     pub fn new(store: PathBuf) -> Result<Self, crate::x::Error> {
         let x = X::connect()?;
         let keys = Keys::listen(&x)?;
+        // A key held repeats as presses alone, then one release, not as press and release pairs that
+        // would each look like a tap of the single-tap prefix's key.
+        {
+            use x11rb::protocol::xkb::{self, ConnectionExt as _};
+            if x.conn
+                .xkb_use_extension(1, 0)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some()
+            {
+                let detect = xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT;
+                let _ = x.conn.xkb_per_client_flags(
+                    xkb::ID::USE_CORE_KBD.into(),
+                    detect,
+                    detect,
+                    xkb::BoolCtrl::from(0u32),
+                    xkb::BoolCtrl::from(0u32),
+                    xkb::BoolCtrl::from(0u32),
+                );
+            }
+        }
         // The root's changes: the focus, the desktop, the client list; and the displays.
         x.conn.change_window_attributes(
             x.root,
@@ -189,6 +286,8 @@ impl LinuxDriver {
             grab: None,
             fonts: Fonts::new(),
             active,
+            settings: None,
+            solo: None,
             quit: false,
         })
     }
@@ -315,6 +414,53 @@ impl LinuxDriver {
         let _ = self.x.conn.flush();
     }
 
+    /// Takes the pointer and the keyboard for `w` (a menu), trying for a while (`GRAB_TRIES`) while
+    /// another client holds them; false if it couldn't, with neither held.
+    fn take_input(&self, w: XWindow) -> bool {
+        use x11rb::protocol::xproto::GrabStatus;
+        for _ in 0..GRAB_TRIES {
+            let pointer = self
+                .x
+                .conn
+                .grab_pointer(
+                    false,
+                    w,
+                    EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                    x11rb::NONE,
+                    x11rb::NONE,
+                    x11rb::CURRENT_TIME,
+                )
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some_and(|r| r.status == GrabStatus::SUCCESS);
+            let keyboard = pointer
+                && self
+                    .x
+                    .conn
+                    .grab_keyboard(
+                        false,
+                        w,
+                        x11rb::CURRENT_TIME,
+                        GrabMode::ASYNC,
+                        GrabMode::ASYNC,
+                    )
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .is_some_and(|r| r.status == GrabStatus::SUCCESS);
+            if keyboard {
+                return true;
+            }
+            if pointer {
+                let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+            }
+            let _ = self.x.conn.flush();
+            std::thread::sleep(GRAB_WAIT);
+        }
+        false
+    }
+
     fn ungrab_keyboard(&self) {
         let _ = self.x.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
         let _ = self.x.conn.flush();
@@ -322,10 +468,27 @@ impl LinuxDriver {
 
     /// What `e` means to the core, if anything: the events to post.
     pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
+        // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
+        // as its raw release doesn't while it is grabbed.
+        if let Some((key, code)) = self.solo {
+            match e {
+                XEvent::XinputRawKeyPress(k) | XEvent::XinputRawKeyRelease(k)
+                    if k.detail == code as u32 =>
+                {
+                    return vec![];
+                }
+                XEvent::KeyPress(k) if k.detail == code => return vec![Event::Solo(key, true)],
+                XEvent::KeyRelease(k) if k.detail == code => {
+                    return vec![Event::Solo(key, false)];
+                }
+                _ => {}
+            }
+        }
         if let Some(raw) = self.keys.read(e) {
             return match raw {
                 Raw::Flags(m) => vec![Event::Flags(m)],
                 Raw::KeyDown => vec![Event::KeyDown],
+                Raw::Solo(k, down) => vec![Event::Solo(k, down)],
                 Raw::Press => {
                     let p = self
                         .x
@@ -344,7 +507,7 @@ impl LinuxDriver {
         let hud = self.hud_window.as_ref().map(|h| h.window());
         let picker = self.picker.as_ref().map(|(p, _)| p.window);
         match e {
-            XEvent::KeyPress(k) if self.keys.is_modifier(k.detail) => vec![],
+            XEvent::KeyPress(k) if self.keys.is_prefix_key(k.detail) => vec![],
             XEvent::KeyPress(k) => {
                 let press = self.keys.press(k.detail, u16::from(k.state));
                 if picker.is_some() {
@@ -523,27 +686,41 @@ impl LinuxDriver {
         let inside = |m: &Menu, x: f64, y: f64| {
             x >= 0.0 && y >= 0.0 && x < m.panel.frame.w && y < m.panel.frame.h
         };
+        // Where the mouse is on the menu, from where it is on the screen: a press or release may come
+        // to another window of HudKata's, the one clicked to open it, before the menu has the pointer.
+        let local =
+            |m: &Menu, rx: i16, ry: i16| (rx as f64 - m.panel.frame.x, ry as f64 - m.panel.frame.y);
         let mut chose = None;
         let mut close = false;
         let mut lit = m.lit;
         match e {
-            XEvent::MotionNotify(v) => lit = row_at(m, v.event_x as f64, v.event_y as f64),
+            XEvent::MotionNotify(v) => {
+                let (x, y) = local(m, v.root_x, v.root_y);
+                lit = row_at(m, x, y);
+            }
             XEvent::ButtonPress(b) => {
-                if !inside(m, b.event_x as f64, b.event_y as f64) {
+                let (x, y) = local(m, b.root_x, b.root_y);
+                if !inside(m, x, y) {
                     close = true;
                 }
             }
             XEvent::ButtonRelease(b) => {
-                let (x, y) = (b.event_x as f64, b.event_y as f64);
+                let (x, y) = local(m, b.root_x, b.root_y);
+                // The release of the press that opened it, the mouse not moved to a row: it stays
+                // open, though a menu kept on the screen may have opened under the mouse.
+                let unmoved = m.opening.is_some_and(|(ox, oy)| {
+                    (b.root_x as f64 - ox).abs() < MENU_SLOP
+                        && (b.root_y as f64 - oy).abs() < MENU_SLOP
+                });
                 match row_at(m, x, y) {
+                    _ if unmoved => {}
                     Some(i) => chose = Some(i),
-                    // The release of the press that opened it, off its rows: it stays.
-                    None if m.opening => {}
+                    None if m.opening.is_some() => {}
                     None => close = !inside(m, x, y),
                 }
-                m.opening = false;
+                m.opening = None;
             }
-            XEvent::KeyPress(k) if !self.keys.is_modifier(k.detail) => {
+            XEvent::KeyPress(k) if !self.keys.is_prefix_key(k.detail) => {
                 use hudkata_core::driver::Key;
                 let rows: Vec<usize> = m.rows.iter().map(|(_, i)| *i).collect();
                 let at = lit.and_then(|l| rows.iter().position(|r| *r == l));
@@ -753,51 +930,7 @@ impl Driver for LinuxDriver {
     }
 
     fn displays(&self) -> Vec<Display> {
-        let usable = self.x.workarea().unwrap_or_else(|| self.area());
-        let monitors = self
-            .x
-            .conn
-            .randr_get_monitors(self.x.root, true)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .map(|r| r.monitors)
-            .unwrap_or_default();
-        let mut found: Vec<(Display, bool)> = monitors
-            .iter()
-            .map(|m| {
-                let frame = Rect::new(m.x as f64, m.y as f64, m.width as f64, m.height as f64);
-                let name = self
-                    .x
-                    .conn
-                    .get_atom_name(m.name)
-                    .ok()
-                    .and_then(|c| c.reply().ok())
-                    .map(|r| String::from_utf8_lossy(&r.name).into_owned())
-                    .unwrap_or_else(|| "display".into());
-                let display = Display {
-                    key: name.clone(),
-                    name,
-                    frame,
-                    usable: overlap(frame, usable).unwrap_or(frame),
-                    scale: 1.0,
-                };
-                (display, m.primary)
-            })
-            .collect();
-        // The main display first, as the core takes them.
-        found.sort_by_key(|(_, primary)| !primary);
-        let mut out: Vec<Display> = found.into_iter().map(|(d, _)| d).collect();
-        if out.is_empty() {
-            let frame = self.area();
-            out.push(Display {
-                key: "screen".into(),
-                name: "screen".into(),
-                frame,
-                usable,
-                scale: 1.0,
-            });
-        }
-        out
+        displays(&self.x)
     }
     fn dock(&self) -> Option<Rect> {
         None
@@ -1250,31 +1383,30 @@ impl Driver for LinuxDriver {
             .and_then(|c| c.reply().ok())
             .map(|p| (p.root_x as f64, p.root_y as f64))
             .unwrap_or((0.0, 0.0));
-        // At the mouse, kept on the screen.
-        let area = self.area();
+        // At the mouse, kept inside the usable part (the panels left out) of the display under it.
+        let area = menu_area(&self.displays(), at).unwrap_or_else(|| self.area());
         let x = at.0.min(area.x + area.w - w - 2.0).max(area.x + 2.0);
         let y = at.1.min(area.y + area.h - h - 2.0).max(area.y + 2.0);
         let Ok(panel) = Panel::new(&self.x, Rect::new(x, y, w, h), true) else {
             return;
         };
         let _ = panel.show(&self.x, &canvas);
-        let _ = self.x.conn.grab_pointer(
-            false,
-            panel.window,
-            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-            x11rb::NONE,
-            x11rb::NONE,
-            x11rb::CURRENT_TIME,
-        );
-        self.grab_keyboard(panel.window);
+        // The pointer and the keyboard, for its clicks and keys; while another client holds either,
+        // tried again a moment later, and if it still can't have them, no menu: one that can't be
+        // closed by a click elsewhere or Esc would be stuck open.
+        if !self.take_input(panel.window) {
+            let _ = panel.hide(&self.x);
+            let _ = self.x.conn.destroy_window(panel.window);
+            let _ = self.x.conn.flush();
+            eprintln!("HudKata: no menu: the pointer or keyboard is held elsewhere");
+            return;
+        }
         self.menu = Some(Menu {
             panel,
             entries,
             rows,
             lit: None,
-            opening: self.any_button(),
+            opening: self.any_button().then_some(at),
         });
     }
     fn status_menu(&mut self, entries: Vec<MenuEntry>) {
@@ -1294,10 +1426,54 @@ impl Driver for LinuxDriver {
         std::fs::read_to_string(&self.store).ok()
     }
     fn open_settings(&mut self) {
-        // The Settings window: this program again, as `settings` (R7.2).
-        if let Ok(me) = std::env::current_exe() {
-            let _ = std::process::Command::new(me).arg("settings").spawn();
+        // The one it opened, still running: its window to the front, as a pager would ask.
+        if let Some(child) = self.settings.as_mut()
+            && matches!(child.try_wait(), Ok(None))
+        {
+            let pid = child.id();
+            if let Some(w) = self
+                .x
+                .clients()
+                .into_iter()
+                .find(|w| self.x.pid(*w) == Some(pid))
+            {
+                let _ = self.x.activate(w);
+                let _ = self.x.conn.flush();
+            }
+            return;
         }
+        // The Settings window: this program again, as `settings` (R7.2).
+        self.settings = std::env::current_exe()
+            .ok()
+            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+    }
+    fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
+        use x11rb::protocol::xproto::ModMask;
+        // Taken with any modifiers held, so an app never gets it while it is the prefix.
+        if let Some((_, code)) = self.solo.take() {
+            let _ = self.x.conn.ungrab_key(code, self.x.root, ModMask::ANY);
+        }
+        let code =
+            key.and_then(|k| Some((k, crate::keys::code_of(&self.x, crate::keys::solo_sym(k))?)));
+        if let Some((key, code)) = code {
+            let taken = self
+                .x
+                .conn
+                .grab_key(
+                    false,
+                    self.x.root,
+                    ModMask::ANY,
+                    code,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )
+                .ok()
+                .and_then(|c| c.check().ok());
+            if taken.is_some() {
+                self.solo = Some((key, code));
+            }
+        }
+        let _ = self.x.conn.flush();
     }
     fn quit(&mut self) {
         self.quit = true;

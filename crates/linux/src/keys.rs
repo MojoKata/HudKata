@@ -1,9 +1,10 @@
 //! The keys anywhere, for the prefix (R3.6, A4.1): XInput 2's raw key events, which the X server
 //! sends to any client that asks, whichever window has the focus, and which take nothing from the
 //! app in front. The modifiers held are followed from the keys' presses and releases, as the core's
-//! prefix wants them: Super as Cmd, Alt as Option.
+//! prefix wants them: Super as Cmd, Alt as Option; Scroll Lock and Pause, the single-tap prefix's
+//! keys, are reported as themselves.
 
-use hudkata_core::prefix::Modifiers;
+use hudkata_core::prefix::{Modifiers, Solo};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xinput::{ConnectionExt as _, Device, EventMask, XIEventMask};
@@ -18,6 +19,8 @@ pub enum Raw {
     Flags(Modifiers),
     /// Another key went down.
     KeyDown,
+    /// Scroll Lock or Pause went down (true) or up.
+    Solo(Solo, bool),
     /// A mouse button went down, anywhere.
     Press,
 }
@@ -34,6 +37,16 @@ mod sym {
     pub const ALT_R: u32 = 0xffea;
     pub const SUPER_L: u32 = 0xffeb;
     pub const SUPER_R: u32 = 0xffec;
+    pub const PAUSE: u32 = 0xff13;
+    pub const SCROLL_LOCK: u32 = 0xff14;
+}
+
+/// The keysym of a single-tap prefix key.
+pub fn solo_sym(key: Solo) -> u32 {
+    match key {
+        Solo::ScrollLock => sym::SCROLL_LOCK,
+        Solo::Pause => sym::PAUSE,
+    }
 }
 
 /// Follows the keys: which modifiers are held, from the raw events.
@@ -98,6 +111,8 @@ impl Keys {
             sym::SUPER_L | sym::SUPER_R => &mut h.cmd,
             sym::ALT_L | sym::ALT_R | sym::META_L | sym::META_R => &mut h.option,
             sym::SHIFT_L | sym::SHIFT_R => &mut h.shift,
+            sym::SCROLL_LOCK => return Some(Raw::Solo(Solo::ScrollLock, down)),
+            sym::PAUSE => return Some(Raw::Solo(Solo::Pause, down)),
             _ => return down.then_some(Raw::KeyDown),
         };
         *which = down;
@@ -110,6 +125,12 @@ impl Keys {
     /// the prefix's, never a key of HUD mode's, as a modifier alone sends no key on the Mac.
     pub fn is_modifier(&self, code: u8) -> bool {
         matches!(self.sym(code as u32), 0xffe1..=0xffee | 0xfe03)
+    }
+
+    /// Whether `code` is a key the prefix uses, a modifier's or a single-tap key's: never a key of
+    /// HUD mode's, the id picker's or a menu's.
+    pub fn is_prefix_key(&self, code: u8) -> bool {
+        self.is_modifier(code) || matches!(self.sym(code as u32), sym::SCROLL_LOCK | sym::PAUSE)
     }
 
     /// A key pressed in a window of HudKata's that has the keyboard (HUD mode, the id picker), as the

@@ -1,32 +1,30 @@
-//! HudKata's own settings (R7.2), as the Settings window writes them (`settings.json`, beside the
-//! HUDs' file, which is the running HudKata's): the prefix's modifier, or none; starting at login;
-//! and the changes to HUDs asked for in the window, for the running HudKata to make once, as if
-//! chosen from a HUD's menu (R10.3).
+//! HudKata's own settings (R7.2), as the Settings window writes them, each file with one writer:
+//! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix, written by
+//! the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
+//! window, each save's in a file of its own in `requests/`, which HudKata takes (renames, reads and
+//! removes) and makes once, as if chosen from a HUD's menu (R10.3). Starting at login isn't here:
+//! it lives in the system (an autostart entry, a login item), which the window reads and sets.
 
 use serde::{Deserialize, Serialize};
 
 use crate::driver::Choice;
 use crate::id::HudId;
-use crate::prefix::Modifier;
+use crate::prefix::{Modifier, PrefixKey, Solo};
 use crate::slide::Edge;
 
 /// The settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
-    /// The prefix's modifier (R3.6): `cmd` (Super on Linux), `ctrl`, `option` (Alt on Linux), or
-    /// `off`; none, the platform's default.
+    /// The prefix (R3.6): `cmd` (Super on Linux), `ctrl` or `option` (Alt on Linux) tapped twice;
+    /// `scrolllock` or `pause` (F14 or F15 on a Mac) tapped once; or `none`. Unset, the
+    /// platform's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
-    /// Whether HudKata starts at login.
-    #[serde(default)]
-    pub start_at_login: bool,
-    /// Changes to HUDs, to make once.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requests: Vec<Request>,
 }
 
-/// A change to a HUD asked for in the Settings window.
+/// A change to a HUD asked for in the Settings window. Each says what the HUD is to be, not what
+/// to change, so making it twice is making it once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Request {
@@ -44,28 +42,48 @@ pub enum Request {
         /// The display's key.
         display: String,
     },
+    /// Pinned or not (R4.9).
+    Pin {
+        /// The HUD's id.
+        id: String,
+        /// Whether it is to be pinned.
+        pinned: bool,
+    },
 }
 
 impl Request {
-    /// The menu choice that makes it, if its id and edge are ones HudKata knows.
-    pub fn choice(&self) -> Option<Choice> {
-        let id = |s: &str| s.chars().next().and_then(HudId::from_char);
+    /// The HUD it is for, if its id is one HudKata knows.
+    pub fn id(&self) -> Option<HudId> {
+        let (Request::Edge { id, .. } | Request::Display { id, .. } | Request::Pin { id, .. }) =
+            self;
+        id.chars().next().and_then(HudId::from_char)
+    }
+
+    /// The menu choice that makes it, if its id and edge are ones HudKata knows; for Pin, whose
+    /// choice turns the pin over, `pinned` is whether the HUD is pinned now, and there is none when
+    /// it already is as asked.
+    pub fn choice(&self, pinned: bool) -> Option<Choice> {
+        let id = self.id()?;
         match self {
-            Request::Edge { id: i, edge } => Some(Choice::Edge(id(i)?, Edge::from_name(edge)?)),
-            Request::Display { id: i, display } => Some(Choice::Display(id(i)?, display.clone())),
+            Request::Edge { edge, .. } => Some(Choice::Edge(id, Edge::from_name(edge)?)),
+            Request::Display { display, .. } => Some(Choice::Display(id, display.clone())),
+            Request::Pin { pinned: to, .. } => (*to != pinned).then_some(Choice::Pin(id)),
         }
     }
 }
 
 impl Settings {
-    /// The prefix's modifier, `default` if none is set; none at all if it's off.
-    pub fn modifier(&self, default: Modifier) -> Option<Modifier> {
+    /// The prefix, `default` tapped twice if none is set; none at all if it's `none`.
+    pub fn prefix_key(&self, default: Modifier) -> Option<PrefixKey> {
         match self.prefix.as_deref() {
-            Some("off") => None,
-            Some("cmd") => Some(Modifier::Cmd),
-            Some("ctrl") => Some(Modifier::Ctrl),
-            Some("option") => Some(Modifier::Option),
-            _ => Some(default),
+            // "off", as the first Settings wrote it.
+            Some("none" | "off") => None,
+            Some("cmd") => Some(PrefixKey::Twice(Modifier::Cmd)),
+            Some("ctrl") => Some(PrefixKey::Twice(Modifier::Ctrl)),
+            Some("option") => Some(PrefixKey::Twice(Modifier::Option)),
+            Some("scrolllock") => Some(PrefixKey::Once(Solo::ScrollLock)),
+            Some("pause") => Some(PrefixKey::Once(Solo::Pause)),
+            _ => Some(PrefixKey::Twice(default)),
         }
     }
 }
@@ -80,20 +98,39 @@ pub fn write(s: &Settings) -> String {
     serde_json::to_string_pretty(s).unwrap_or_default()
 }
 
+/// The requests in one save's file: none, if it is unreadable.
+pub fn read_requests(text: &str) -> Vec<Request> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+/// `requests` as a save's file holds them.
+pub fn write_requests(requests: &[Request]) -> String {
+    serde_json::to_string_pretty(requests).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_prefix_is_the_default_until_set_and_can_be_off() {
+    fn the_prefix_is_the_default_until_set_and_can_be_none() {
         let mut s = Settings::default();
-        assert_eq!(s.modifier(Modifier::Ctrl), Some(Modifier::Ctrl));
+        let key = |s: &Settings| s.prefix_key(Modifier::Ctrl);
+        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Ctrl)));
         s.prefix = Some("option".into());
-        assert_eq!(s.modifier(Modifier::Ctrl), Some(Modifier::Option));
+        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Option)));
+        s.prefix = Some("none".into());
+        assert_eq!(key(&s), None);
         s.prefix = Some("off".into());
-        assert_eq!(s.modifier(Modifier::Ctrl), None);
+        assert_eq!(key(&s), None);
         s.prefix = Some("cmd".into());
-        assert_eq!(s.modifier(Modifier::Ctrl), Some(Modifier::Cmd));
+        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Cmd)));
+        s.prefix = Some("scrolllock".into());
+        assert_eq!(key(&s), Some(PrefixKey::Once(Solo::ScrollLock)));
+        s.prefix = Some("pause".into());
+        assert_eq!(key(&s), Some(PrefixKey::Once(Solo::Pause)));
+        s.prefix = Some("hyper".into());
+        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Ctrl)));
     }
 
     #[test]
@@ -103,13 +140,13 @@ mod tests {
             id: "1".into(),
             edge: "left".into(),
         };
-        assert_eq!(edge.choice(), Some(Choice::Edge(one, Edge::Left)));
+        assert_eq!(edge.choice(false), Some(Choice::Edge(one, Edge::Left)));
         let display = Request::Display {
             id: "1".into(),
             display: "HDMI-1".into(),
         };
         assert_eq!(
-            display.choice(),
+            display.choice(false),
             Some(Choice::Display(one, "HDMI-1".into()))
         );
         assert_eq!(
@@ -117,7 +154,7 @@ mod tests {
                 id: "1".into(),
                 edge: "up".into()
             }
-            .choice(),
+            .choice(false),
             None
         );
         assert_eq!(
@@ -125,26 +162,52 @@ mod tests {
                 id: "".into(),
                 edge: "top".into()
             }
-            .choice(),
+            .choice(false),
             None
         );
+    }
+
+    /// A pin asked for turns the pin over only when the HUD isn't already as asked.
+    #[test]
+    fn a_pin_request_says_what_it_is_to_be() {
+        let one = HudId::from_char('1').unwrap();
+        let pin = Request::Pin {
+            id: "1".into(),
+            pinned: true,
+        };
+        assert_eq!(pin.choice(false), Some(Choice::Pin(one)));
+        assert_eq!(pin.choice(true), None);
+        assert_eq!(pin.id(), Some(one));
+        let unpin = Request::Pin {
+            id: "1".into(),
+            pinned: false,
+        };
+        assert_eq!(unpin.choice(true), Some(Choice::Pin(one)));
+        assert_eq!(unpin.choice(false), None);
     }
 
     #[test]
     fn it_reads_back_what_it_writes_and_survives_a_bad_file() {
         let s = Settings {
-            prefix: Some("ctrl".into()),
-            start_at_login: true,
-            requests: vec![Request::Edge {
+            prefix: Some("pause".into()),
+        };
+        assert_eq!(read(&write(&s)), s);
+        assert_eq!(read("not json"), Settings::default());
+        // The first Settings' file, with what is no longer kept here.
+        let old = r#"{"prefix":"off","startAtLogin":true,"requests":[]}"#;
+        assert_eq!(read(old).prefix.as_deref(), Some("off"));
+        let r = vec![
+            Request::Edge {
                 id: "2".into(),
                 edge: "bottom".into(),
-            }],
-        };
-        let text = write(&s);
-        assert!(text.contains("\"startAtLogin\": true"), "{text}");
-        assert!(text.contains("\"kind\": \"edge\""), "{text}");
-        assert_eq!(read(&text), s);
-        assert_eq!(read("not json"), Settings::default());
-        assert_eq!(read("{}"), Settings::default());
+            },
+            Request::Pin {
+                id: "2".into(),
+                pinned: true,
+            },
+        ];
+        assert_eq!(read_requests(&write_requests(&r)), r);
+        assert!(write_requests(&r).contains(r#""kind": "pin""#));
+        assert_eq!(read_requests("{"), vec![]);
     }
 }

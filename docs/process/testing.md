@@ -127,8 +127,11 @@ its `ci` job is the one check the master branch requires.
   pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
-  panicked. Then it packages HudKata's `.dmg` (`packaging/package.sh`), so a change that
-  breaks the packaging fails before it merges.
+  panicked. It ends with the Settings window (`hudkata settings`): it opens, Discard closes it with
+  nothing written, and Save writes the settings and closes it. Then it packages HudKata's `.dmg`
+  (`packaging/package.sh`), so a change that breaks the packaging fails before it merges, and checks
+  Start at login on the app as installed, in Applications: turned on, read back from the system
+  (`SMAppService`), and turned off (`hudkata --login`).
 - **`dev`,** on a push to master that changes the Rust app or its packaging: that `.dmg` as the
   draft pre-release `dev` (`packaging/release-dev.sh`; DEVELOP.md, "HudKata and HudKata-POC").
 - **`linux`,** on GitHub's Ubuntu 22.04 runner, the first Linux target's system (#54): the X11 calls
@@ -140,8 +143,14 @@ its `ci` job is the one check the master branch requires.
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
   and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
-  on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it,
-  Quit HudKata in the HUD window's menu brings the window back, and so does SIGTERM, as at logout.
+  on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
+  Settings… in the HUD window's menu opens the Settings window, drawn, and again brings the same one
+  to the front, Discard closes it with nothing written, Save writes and closes it, and Start at login
+  stays on as the autostart entry made elsewhere says; the settings saved, the requests' file is
+  taken and made once, Alt, Alt and then Scroll Lock, tapped once, become the prefix; with the
+  keyboard held by another client no menu opens, and with a panel along the bottom the HUD window's
+  menu stays above it; Quit HudKata in the HUD window's menu brings the window back, and so does
+  SIGTERM, as at logout.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`. On a pull

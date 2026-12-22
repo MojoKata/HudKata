@@ -31,8 +31,12 @@ R3.4. **HudKata's keys,** all after the prefix (R10.4):
 R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
 second let go within half a second of the first: **Cmd, Cmd** by default on macOS, and **Ctrl,
 Ctrl** on Linux, where a lone tap of Super opens KDE's launcher and a lone Alt shows many apps' menus.
-Settings (R7.2) picks the modifier (Cmd, Ctrl or Option on macOS; Ctrl, Super or Alt on Linux) or
-turns the double tap off, and its side (left, right, or either, the default). It drops no key: whatever is typed between, or after, reaches the app in front as
+Settings (R7.2) picks the modifier (Cmd, Ctrl or Option on macOS; Ctrl, Super or Alt on Linux) and
+its side (left, right, or either, the default); or, on every platform, one tap of **Scroll Lock** or
+**Pause** (on a Mac **F14** or **F15**, which a PC keyboard's Scroll Lock and Pause send there and
+Apple's extended keyboards label so), pressed and let go within 250 ms with no other key or modifier
+with it; or **None** (the owner, Dec 22). A single-tap key is HudKata's alone while it is the prefix:
+no app gets it (a key grab on X11, a hot key on macOS). A modifier's double tap drops no key: whatever is typed between, or after, reaches the app in front as
 always; HUD mode then takes the keys only because its window takes the keyboard (R10.2). While
 secure input is on (a password field has the focus), macOS doesn't show HudKata the taps; a click on
 the HUD window still opens HUD mode, and Settings says so beside the double tap (A2.1). A double tap

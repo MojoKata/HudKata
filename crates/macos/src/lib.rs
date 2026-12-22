@@ -12,6 +12,7 @@ mod driver;
 pub use driver::MacDriver;
 mod draw;
 mod framing;
+mod hotkey;
 mod hudwindow;
 pub mod menus;
 pub mod missioncontrol;

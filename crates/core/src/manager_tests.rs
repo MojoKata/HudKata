@@ -991,30 +991,93 @@ fn the_prefix_can_be_ctrl_ctrl() {
     assert!(m.mode_open());
 }
 
-/// R7.2, R3.6: the settings set the prefix (or turn it off) and make the changes asked for.
+/// R7.2, R3.6: the settings set the prefix, or none; the changes asked for are made once each.
 #[test]
-fn settings_set_the_prefix_and_move_a_hud() {
+fn settings_set_the_prefix_and_requests_move_a_hud() {
     use crate::settings::{Request, Settings};
     let (mut m, note, _) = setup();
     bind(&mut m);
-    let off = Settings {
-        prefix: Some("off".into()),
-        ..Settings::default()
+    let none = Settings {
+        prefix: Some("none".into()),
     };
-    m.handle(Event::Configure(off, crate::prefix::Modifier::Cmd));
+    m.handle(Event::Configure(none, crate::prefix::Modifier::Cmd));
     prefix(&mut m);
-    assert!(!m.mode_open(), "the prefix is off");
-    let left = Settings {
-        prefix: None,
-        requests: vec![Request::Edge {
-            id: "1".into(),
-            edge: "left".into(),
-        }],
-        ..Settings::default()
-    };
-    m.handle(Event::Configure(left, crate::prefix::Modifier::Cmd));
+    assert!(!m.mode_open(), "no prefix");
+    m.handle(Event::Requested(vec![Request::Edge {
+        id: "1".into(),
+        edge: "left".into(),
+    }]));
     assert_eq!(hud(&m, '1').edge, Edge::Left);
     assert_eq!(frame(&m, note).x, 0.0, "docked on the left");
+    m.handle(Event::Configure(
+        Settings::default(),
+        crate::prefix::Modifier::Cmd,
+    ));
     prefix(&mut m);
     assert!(m.mode_open(), "back to the default prefix");
+}
+
+/// R7.2, R4.9: a pin asked for is what the HUD is to be: asked twice, it stays pinned; a request for
+/// a HUD that's gone does nothing.
+#[test]
+fn a_pin_request_sets_the_pin_once() {
+    use crate::settings::Request;
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    let pin = |on: bool| Request::Pin {
+        id: "1".into(),
+        pinned: on,
+    };
+    m.handle(Event::Requested(vec![pin(true), pin(true)]));
+    assert!(hud(&m, '1').pinned);
+    m.handle(Event::Requested(vec![pin(false)]));
+    assert!(!hud(&m, '1').pinned);
+    let before = m.driver().calls.len();
+    m.handle(Event::Requested(vec![Request::Edge {
+        id: "7".into(),
+        edge: "left".into(),
+    }]));
+    assert_eq!(m.driver().calls.len(), before, "no HUD 7: nothing done");
+}
+
+/// R3.6: Scroll Lock, or Pause, chosen as the prefix, is taken from the apps, and one tap of it opens
+/// and closes HUD mode; the modifiers' taps then don't; back to a modifier, the key is given back.
+#[test]
+fn a_single_tap_key_can_be_the_prefix() {
+    use crate::prefix::Solo;
+    use crate::settings::Settings;
+    let (mut m, _, _) = setup();
+    assert_eq!(m.driver().solo, None);
+    let set = |m: &mut Manager<Fake>, p: &str| {
+        m.handle(Event::Configure(
+            Settings {
+                prefix: Some(p.into()),
+            },
+            crate::prefix::Modifier::Cmd,
+        ))
+    };
+    set(&mut m, "scrolllock");
+    assert_eq!(m.driver().solo, Some(Solo::ScrollLock));
+    prefix(&mut m);
+    assert!(!m.mode_open(), "Cmd, Cmd isn't the prefix now");
+    let tap = |m: &mut Manager<Fake>, k: Solo| {
+        m.handle(Event::Solo(k, true));
+        m.driver_mut().now += ms(60);
+        m.handle(Event::Solo(k, false));
+        m.driver_mut().now += ms(100);
+    };
+    tap(&mut m, Solo::Pause);
+    assert!(!m.mode_open(), "Pause isn't the prefix");
+    tap(&mut m, Solo::ScrollLock);
+    assert!(m.mode_open());
+    tap(&mut m, Solo::ScrollLock);
+    assert!(!m.mode_open());
+    set(&mut m, "pause");
+    assert_eq!(m.driver().solo, Some(Solo::Pause));
+    tap(&mut m, Solo::Pause);
+    assert!(m.mode_open());
+    set(&mut m, "ctrl");
+    assert_eq!(m.driver().solo, None, "given back");
+    set(&mut m, "none");
+    assert_eq!(m.driver().solo, None);
 }

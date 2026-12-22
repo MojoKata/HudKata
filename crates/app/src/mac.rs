@@ -85,12 +85,12 @@ pub fn main(args: &[String]) -> i32 {
     dispatch::run(move || start.borrow_mut().start());
     // The Settings window's settings: now, and whenever it tells HudKata to read them (SIGHUP).
     crate::paths::note_pid();
-    dispatch::post(configure());
+    configure();
     // SAFETY: the handler only sets an atomic flag.
     unsafe { libc::signal(libc::SIGHUP, reload as *const () as libc::sighandler_t) };
     timers::every(0.2, || {
         if RELOAD.swap(false, Ordering::SeqCst) {
-            dispatch::post(configure());
+            configure();
         }
     });
     let _monitors = monitors::start(mtm);
@@ -126,12 +126,17 @@ extern "C" fn reload(_: libc::c_int) {
     RELOAD.store(true, Ordering::SeqCst);
 }
 
-/// The settings, taken (R7.2), for the core.
-fn configure() -> Event {
-    Event::Configure(
-        crate::paths::take_settings(),
+/// What the Settings window saved (R7.2): the settings, for the core, then the changes it asked for,
+/// taken.
+fn configure() {
+    dispatch::post(Event::Configure(
+        crate::paths::read_settings(),
         hudkata_core::prefix::Modifier::Cmd,
-    )
+    ));
+    let asked = crate::paths::take_requests();
+    if !asked.is_empty() {
+        dispatch::post(Event::Requested(asked));
+    }
 }
 
 fn proof_of_concept_runs() -> bool {

@@ -107,6 +107,8 @@ pub struct Fake {
     pub plays_linux: bool,
     /// Windows left out of the taskbar, the pager and the switcher.
     pub unlisted: Vec<WindowRef>,
+    /// The single-tap prefix's key, taken from the apps.
+    pub solo: Option<crate::prefix::Solo>,
 }
 
 impl Fake {
@@ -491,6 +493,9 @@ impl Driver for Fake {
     }
     fn open_settings(&mut self) {
         self.call("settings".into());
+    }
+    fn set_solo(&mut self, key: Option<crate::prefix::Solo>) {
+        self.solo = key;
     }
     fn quit(&mut self) {
         self.quit = true;

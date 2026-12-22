@@ -1,7 +1,9 @@
-//! Where HudKata keeps its things (R1.4), on each platform: its HUDs (`huds.json`, the running
-//! HudKata's), its settings (`settings.json`, the Settings window's), and, while it runs, its process
-//! id (`hudkata.pid`), by which the Settings window tells it to read the settings again. `HUDKATA_STORE`
-//! puts the HUDs' file elsewhere (the end-to-end tests), the other two beside it.
+//! Where HudKata keeps its things (R1.4), on each platform, each file with one writer: its HUDs
+//! (`huds.json`, the running HudKata's); its settings (`settings.json`, the Settings window's, which
+//! HudKata only reads); the changes to HUDs asked for in the Settings window (`requests/`, a file for
+//! each save, which HudKata takes); and, while it runs, its process id (`hudkata.pid`), by which the
+//! Settings window tells it to read them. `HUDKATA_STORE` puts the HUDs' file elsewhere (the
+//! end-to-end tests), the rest beside it.
 
 use std::path::PathBuf;
 
@@ -56,15 +58,67 @@ pub fn read_settings() -> hudkata_core::settings::Settings {
         .unwrap_or_default()
 }
 
-/// Writes the settings, atomically.
-pub fn write_settings(s: &hudkata_core::settings::Settings) -> std::io::Result<()> {
-    let path = settings();
+/// Writes `text` to `path` whole: to a file beside it first, then renamed over it.
+fn write_whole(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.new");
-    std::fs::write(&tmp, hudkata_core::settings::write(s))?;
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, text)?;
     std::fs::rename(tmp, path)
+}
+
+/// Writes the settings (the Settings window).
+pub fn write_settings(s: &hudkata_core::settings::Settings) -> std::io::Result<()> {
+    write_whole(&settings(), &hudkata_core::settings::write(s))
+}
+
+/// The folder of the requests' files.
+fn requests() -> PathBuf {
+    beside("requests")
+}
+
+/// Writes one save's requests (the Settings window), in a file of its own, named for when it was
+/// written, so none is written over and HudKata takes them in order.
+pub fn write_requests(r: &[hudkata_core::settings::Request]) -> std::io::Result<()> {
+    if r.is_empty() {
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let name = format!("{now:020}-{}.json", std::process::id());
+    write_whole(
+        &requests().join(name),
+        &hudkata_core::settings::write_requests(r),
+    )
+}
+
+/// Takes the requests (HudKata): each file, oldest first, renamed so no other takes it, read, and
+/// removed.
+pub fn take_requests() -> Vec<hudkata_core::settings::Request> {
+    let dir = requests();
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|d| {
+            d.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let mut out = Vec::new();
+    for p in names {
+        let taking = p.with_extension("taking");
+        if std::fs::rename(&p, &taking).is_err() {
+            continue;
+        }
+        if let Ok(t) = std::fs::read_to_string(&taking) {
+            out.extend(hudkata_core::settings::read_requests(&t));
+        }
+        let _ = std::fs::remove_file(taking);
+    }
+    out
 }
 
 /// Notes this process as the running HudKata, until it quits.
@@ -81,16 +135,26 @@ pub fn forget_pid() {
     let _ = std::fs::remove_file(pid());
 }
 
-/// The settings again, as HudKata takes them: the requests in them made once, so the file is
-/// written back without them.
-pub fn take_settings() -> hudkata_core::settings::Settings {
-    let s = read_settings();
-    if !s.requests.is_empty() {
-        let kept = hudkata_core::settings::Settings {
-            requests: Vec::new(),
-            ..s.clone()
+#[cfg(test)]
+mod tests {
+    use hudkata_core::settings::Request;
+
+    /// Each save's requests in a file of their own; taken in order, once.
+    #[test]
+    fn requests_are_taken_once_in_order() {
+        let dir = std::env::temp_dir().join(format!("hudkata-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: this crate's only test that sets it, and nothing else reads it here.
+        unsafe { std::env::set_var("HUDKATA_STORE", dir.join("huds.json")) };
+        let edge = |e: &str| Request::Edge {
+            id: "1".into(),
+            edge: e.into(),
         };
-        let _ = write_settings(&kept);
+        super::write_requests(&[edge("left")]).unwrap();
+        super::write_requests(&[]).unwrap();
+        super::write_requests(&[edge("right")]).unwrap();
+        assert_eq!(super::take_requests(), vec![edge("left"), edge("right")]);
+        assert_eq!(super::take_requests(), vec![]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    s
 }

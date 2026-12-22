@@ -107,6 +107,21 @@ pub enum Choice {
     Quit,
 }
 
+impl Choice {
+    /// The HUD it is for, if it is for one.
+    pub fn hud(&self) -> Option<HudId> {
+        match self {
+            Choice::Edge(id, _)
+            | Choice::Display(id, _)
+            | Choice::Pin(id)
+            | Choice::ChangeId(id)
+            | Choice::Remove(id)
+            | Choice::Toggle(id) => Some(*id),
+            Choice::MakeHud | Choice::Settings | Choice::Quit => None,
+        }
+    }
+}
+
 /// A line of a menu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuEntry {
@@ -151,6 +166,9 @@ pub enum Event {
     Flags(Modifiers),
     /// A key went down, anywhere.
     KeyDown,
+    /// The single-tap prefix's key went down (true) or up, anywhere (R3.6): the driver takes it
+    /// from the apps once told ([`Driver::set_solo`]), and reports no `KeyDown` for it.
+    Solo(crate::prefix::Solo, bool),
     /// The HUD window clicked (R10.1).
     HudWindowClick,
     /// The HUD window right-clicked (R10.1).
@@ -205,6 +223,8 @@ pub enum Event {
     /// The settings, as the Settings window saved them (R7.2): HudKata starting, or told to read them
     /// again; with the platform's prefix, for when none is set.
     Configure(crate::settings::Settings, crate::prefix::Modifier),
+    /// The changes to HUDs the Settings window asked for (R7.2), taken from its files, oldest first.
+    Requested(Vec<crate::settings::Request>),
 }
 
 /// What a press outside HudKata lands on, for a shown HUD's frame (R4.9).
@@ -402,8 +422,12 @@ pub trait Driver {
     /// Reads it.
     fn load(&self) -> Option<String>;
     /// Opens the Settings window (R7.2): a program of its own, which writes the settings and tells
-    /// HudKata to read them again.
+    /// HudKata to read them again. One at a time: while the one it opened runs, its window is brought
+    /// to the front instead.
     fn open_settings(&mut self);
+    /// Takes `key` from the apps as the single-tap prefix (R3.6), reporting its presses as
+    /// [`Event::Solo`]; none, giving back any it took.
+    fn set_solo(&mut self, key: Option<crate::prefix::Solo>);
     /// Ends HudKata, once the manager has brought every window back.
     fn quit(&mut self);
 }

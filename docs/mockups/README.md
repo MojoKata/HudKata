@@ -7,6 +7,7 @@ changes its mockup in the same change.
 | Folder | Shows | Requirements |
 |---|---|---|
 | [`hud-mode/`](hud-mode/) | The HUD window idle; HUD mode after Cmd, Cmd, its LCARS rings with four HUDs and with twelve; a HUD in view in its frame; the frame's round tab on each edge; the id picker on a HUD just bound | R2.2, R4.9, R10 |
+| [`settings/`](settings/) | The Settings window on Linux, as `crates/app/tests/linux_huds.rs` draws it with KWrite as HUD 1 (`settings.png` in its results): the prefix, Start at login, each HUD's edge, display (with more than one) and pin, Discard and Save | R7.2, R3.6 |
 | [`dmg-window/`](dmg-window/) | The .dmg's window: HudKata's icon, "Drag" and Applications; the help file and the license (drawn by `packaging/dmg_art.py`, which also draws what is built) | R1.5 |
 
 ```sh
