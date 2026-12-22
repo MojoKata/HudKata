@@ -179,8 +179,10 @@ struct Menu {
     entries: Vec<MenuEntry>,
     rows: Vec<(Rect, usize)>,
     lit: Option<usize>,
-    /// The press that opened it, still held: where the mouse was then (root), if it was.
-    opening: Option<(f64, f64)>,
+    /// Where the mouse was as it opened (root).
+    opened_at: (f64, f64),
+    /// Whether a press has come since it opened: until one has, a release is the opening press's.
+    pressed: bool,
 }
 
 /// A press on one of HudKata's windows that may become a drag: the frame's tab.
@@ -718,25 +720,27 @@ impl LinuxDriver {
             }
             XEvent::ButtonPress(b) => {
                 let (x, y) = local(m, b.root_x, b.root_y);
+                m.pressed = true;
                 if !inside(m, x, y) {
                     close = true;
                 }
             }
             XEvent::ButtonRelease(b) => {
                 let (x, y) = local(m, b.root_x, b.root_y);
-                // The release of the press that opened it, the mouse not moved to a row: it stays
-                // open, though a menu kept on the screen may have opened under the mouse.
-                let unmoved = m.opening.is_some_and(|(ox, oy)| {
-                    (b.root_x as f64 - ox).abs() < MENU_SLOP
-                        && (b.root_y as f64 - oy).abs() < MENU_SLOP
-                });
+                // The release of the press that opened it, however soon it comes, the mouse not
+                // moved to a row: it stays open, though a menu kept on the screen may have opened
+                // under the mouse. Moved, it is a press dragged to a row, which chooses it.
+                let (ox, oy) = m.opened_at;
+                let unmoved = (b.root_x as f64 - ox).abs() < MENU_SLOP
+                    && (b.root_y as f64 - oy).abs() < MENU_SLOP;
+                let opening = !m.pressed;
                 match row_at(m, x, y) {
-                    _ if unmoved => {}
+                    _ if opening && unmoved => {}
                     Some(i) => chose = Some(i),
-                    None if m.opening.is_some() => {}
+                    None if opening => {}
                     None => close = !inside(m, x, y),
                 }
-                m.opening = None;
+                m.pressed = true;
             }
             XEvent::KeyPress(k) if !self.keys.is_prefix_key(k.detail) => {
                 use hudkata_core::driver::Key;
@@ -778,16 +782,6 @@ impl LinuxDriver {
             }
         }
         vec![]
-    }
-
-    /// Whether any mouse button is held.
-    fn any_button(&self) -> bool {
-        self.x
-            .conn
-            .query_pointer(self.x.root)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .is_some_and(|p| u16::from(p.mask) & (0x1f << 8) != 0)
     }
 
     fn close_menu(&mut self) {
@@ -1433,7 +1427,8 @@ impl Driver for LinuxDriver {
             entries,
             rows,
             lit: None,
-            opening: self.any_button().then_some(at),
+            opened_at: at,
+            pressed: false,
         });
     }
     fn status_menu(&mut self, entries: Vec<MenuEntry>) {
