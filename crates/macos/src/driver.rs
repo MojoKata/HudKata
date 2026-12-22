@@ -30,7 +30,7 @@ use crate::still::{self, Image};
 use crate::{ax, displays, menus, timers, windows};
 
 /// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
-/// so a crash or a power loss leaves the old file or the new one, never part of one (R1.4, R2.7).
+/// so a crash or a power loss leaves the old file or the new one, never part of one (R2.7).
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -459,7 +459,13 @@ impl Driver for MacDriver {
     }
 
     fn save(&mut self, text: &str) {
-        let _ = write_whole(&self.store, text);
+        if let Some(dir) = self.store.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.store.with_extension("json.new");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.store);
+        }
     }
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
