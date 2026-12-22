@@ -630,6 +630,7 @@ mod linux {
         sleep(400);
 
         // R10.1: a click on the HUD window opens HUD mode; the prefix again closes it.
+        let _ = run.until(|r| r.state()["hudWindow"].is_array());
         let spot = run.state()["hudWindow"].as_array().and_then(|a| {
             Some((
                 a.first()?.as_f64()?,

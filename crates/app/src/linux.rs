@@ -104,7 +104,7 @@ pub fn main() -> i32 {
     configure();
     let write = |m: &Manager<LinuxDriver>| {
         if let Some(path) = &report {
-            let _ = std::fs::write(path, m.report());
+            paths::write_report(path, &m.report());
         }
     };
     write(&m);
