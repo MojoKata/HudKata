@@ -109,6 +109,27 @@ impl X {
         )
     }
 
+    /// The window manager's states of `w` (`_NET_WM_STATE`).
+    pub fn states(&self, w: Window) -> Vec<u32> {
+        self.cardinals(w, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
+    }
+
+    /// Out of sight, `w` is left out of the taskbar, the pager and the window switcher (Alt+Tab), so
+    /// nothing lists a window that can't be seen; back in view, it's in them again (the owner, Dec 21).
+    pub fn set_listed(&self, w: Window, listed: bool) -> Result<(), Error> {
+        const REMOVE: u32 = 0;
+        const ADD: u32 = 1;
+        let action = if listed { REMOVE } else { ADD };
+        let a = &self.atoms;
+        for (one, two) in [
+            (a._NET_WM_STATE_SKIP_TASKBAR, a._NET_WM_STATE_SKIP_PAGER),
+            (a._KDE_NET_WM_STATE_SKIP_SWITCHER, 0),
+        ] {
+            self.tell(w, a._NET_WM_STATE, [action, one, two, PAGER, 0])?;
+        }
+        Ok(())
+    }
+
     /// Hides `w` as minimizing does (ICCCM's `WM_CHANGE_STATE` to iconic).
     pub fn minimize(&self, w: Window) -> Result<(), Error> {
         const ICONIC: u32 = 3;

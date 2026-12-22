@@ -128,8 +128,9 @@ its `ci` job is the one check the master branch requires.
   of A4.1 (`crates/linux/tests/x11_calls.rs`) in an X11 session like KDE Plasma 5.24's, KWin on a
   virtual display (`scripts/linux-session.sh`, with the packages of `scripts/linux-packages.txt`).
   They open KWrite and check what HudKata relies on (its frame, moving it, minimizing and showing
-  it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture), and keep what KWin
-  did as the run's `linux-results`. `scripts/linux.sh` runs the same in a container on any machine
+  it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, its slide out of the
+  top and back in HudKata's overlay, and staying docked when moved), and keep what KWin did and how
+  the slide's frames were timed as the run's `linux-results`. `scripts/linux.sh` runs the same in a container on any machine
   with Docker (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did.
 
