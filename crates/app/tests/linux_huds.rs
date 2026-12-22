@@ -19,6 +19,7 @@ mod linux {
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
+    use hudkata_core::slide::Edge;
     use hudkata_linux::keys;
     use hudkata_linux::x::X;
     use serde_json::{Value, json};
@@ -283,6 +284,33 @@ mod linux {
             // Not the HUD window or the overlay: a menu is narrower than the display, and a row tall.
             (near && gh < 200.0 && gw < 600.0 && gw > 100.0).then_some((gx, gy, gw, gh))
         })
+    }
+
+    /// A drag with the left button from `from`, by `dx` and `dy`, in small steps, as a hand would.
+    fn drag(x: &X, from: (f64, f64), dx: f64, dy: f64) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        use x11rb::protocol::xtest::ConnectionExt as _;
+        let to = |p: (f64, f64)| {
+            let _ = x
+                .conn
+                .warp_pointer(x11rb::NONE, x.root, 0, 0, 0, 0, p.0 as i16, p.1 as i16);
+            let _ = x.conn.flush();
+        };
+        to(from);
+        sleep(100);
+        let _ = x.conn.xtest_fake_input(4, 1, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
+        sleep(100);
+        let steps = 15;
+        for n in 1..=steps {
+            let t = n as f64 / steps as f64;
+            to((from.0 + dx * t, from.1 + dy * t));
+            sleep(30);
+        }
+        sleep(100);
+        let _ = x.conn.xtest_fake_input(5, 1, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
     }
 
     /// The mouse moved to `at`.
@@ -550,6 +578,31 @@ mod linux {
             "its requests' file is taken, and made once",
             taken,
             json!(null),
+        );
+        // R2.6, R4.1: at the bottom, its tab dragged up makes the window taller, still docked.
+        save_settings(
+            &dir,
+            json!({ "prefix": "option" }),
+            Some(json!([{ "kind": "edge", "id": "1", "edge": "bottom" }])),
+            app.id(),
+        );
+        let bottom = run.until(|r| r.hud("1")["edge"] == "bottom");
+        let _ = x.activate(w);
+        sleep(800);
+        let before = frame(&x, w);
+        if let Some(f) = before {
+            let tab = hudkata_core::frame::frame(f, Edge::Bottom).tab;
+            drag(&x, (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0), 0.0, -150.0);
+        }
+        sleep(600);
+        let after = frame(&x, w);
+        let taller = before.zip(after).is_some_and(|(b, a)| {
+            (a.h - b.h - 150.0).abs() <= 4.0 && (a.y + a.h - (b.y + b.h)).abs() <= 2.0
+        });
+        run.check(
+            "at the bottom, its tab dragged up makes it taller, still docked",
+            bottom && taller,
+            json!({ "before": format!("{before:?}"), "after": format!("{after:?}") }),
         );
         sleep(400);
         double(&x, ALT_L);

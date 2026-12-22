@@ -958,6 +958,9 @@ impl<D: Driver> Manager<D> {
             return "out: not on this Space".into();
         };
         let id = self.huds[i].id;
+        // Only a HUD told to go while it has the focus has the focus to give back (R3.3): one going
+        // as the focus left it (R4.7) would take the focus from wherever it went.
+        let had_focus = self.has_focus(i);
         self.huds[i].frame = win.frame;
         self.huds[i].number = number;
         let picture = self.take_picture(i);
@@ -991,7 +994,9 @@ impl<D: Driver> Manager<D> {
             self.driver.overlay_hide();
         }
         self.huds[i].shown = false;
-        self.give_focus_back(i);
+        if had_focus {
+            self.give_focus_back(i);
+        }
         let how = if picture.is_some() {
             ""
         } else {
@@ -1004,9 +1009,23 @@ impl<D: Driver> Manager<D> {
         )
     }
 
-    /// The focus back to the window that had it before the HUD slid in, if it still lives (R3.3).
+    /// The focus back to the window that had it before the HUD slid in, if it still lives (R3.3). That
+    /// window a HUD now out of sight, the window that HUD noted, in turn: HUD 2 brought in over HUD 1,
+    /// which then went as the focus left it, gives the focus back to what had it before HUD 1.
     fn give_focus_back(&mut self, i: usize) {
-        let Some(before) = self.huds[i].focus_before.take() else {
+        let mut before = self.huds[i].focus_before.take();
+        for _ in 0..self.huds.len() {
+            let Some(b) = before else { break };
+            match self
+                .huds
+                .iter()
+                .position(|h| h.window == Some(b) && !h.shown)
+            {
+                Some(j) if j != i => before = self.huds[j].focus_before,
+                _ => break,
+            }
+        }
+        let Some(before) = before else {
             return;
         };
         if Some(before) == self.huds[i].window {
@@ -1547,9 +1566,15 @@ impl<D: Driver> Manager<D> {
             return;
         }
         let Some(d) = self.display_of(i) else { return };
-        let size =
-            crate::frame::resized(self.huds[i].edge, start, (dx, dy), (d.usable.w, d.usable.h));
-        self.driver.set_size(w, size.0, size.1);
+        // No more than 90% of its display either way, as a moved HUD (R4.1), and within its usable
+        // area.
+        let room = places::capped((d.usable.w, d.usable.h), &d);
+        let size = crate::frame::resized(self.huds[i].edge, start, (dx, dy), room);
+        // Moved first, then sized, then moved again: an app holds a window's size to what fits on
+        // its display from where it is, so a bottom HUD sized where it stands couldn't grow.
+        if let Some(target) = self.docked(i, size) {
+            self.set_frame(w, target);
+        }
         let actual = self
             .driver
             .window(w)

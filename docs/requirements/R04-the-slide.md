@@ -44,7 +44,9 @@ includes another app's panel taking the keyboard without that app becoming the a
 iTerm2's hotkey window does. The HUD window pressed, HUD mode or the id picker (R10.6) taking the
 keyboard doesn't count: the HUD stays in view until they close, and the focus is judged then; nor
 does the focus moving in the 600 ms after the HUD slid in or the user changed Space, while the
-system settles it. **Slide out when the focus leaves** turns it off for a HUD.
+system settles it. A HUD that slides out this way gives no focus back (R3.3): the focus has gone
+where the user put it, another HUD brought in over it included (the owner, Dec 22). **Slide out
+when the focus leaves** turns it off for a HUD.
 Pinning a HUD (R4.9, R10.3) turns it off until the pin is taken away, through every slide in and out
 by other means; taking the pin away judges the focus at once.
 

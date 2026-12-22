@@ -496,6 +496,94 @@ fn the_tab_resizes_the_window_docked() {
     );
 }
 
+/// R2.6, R4.1: a bottom HUD grows taller by its tab, though its app holds a window's size to what
+/// fits below it; no more than 90% of its display either way.
+#[test]
+fn a_bottom_hud_grows_by_its_tab_up_to_90_percent() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().holds_to_display = true;
+    press(&mut m, Key::Down);
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    let before = frame(&m, note);
+    assert_eq!(before.y + before.h, 900.0, "docked at the bottom");
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabDrag(id('1'), 0.0, -150.0));
+    let f = frame(&m, note);
+    assert_eq!((f.w, f.h), (600.0, 550.0), "taller by the drag");
+    assert_eq!(f.y + f.h, 900.0, "still docked");
+    m.handle(Event::TabDrag(id('1'), 2000.0, -2000.0));
+    let f = frame(&m, note);
+    assert_eq!((f.w, f.h), (1296.0, 810.0), "90% of 1440 × 900");
+    assert_eq!(f.y + f.h, 900.0);
+    m.handle(Event::TabGrab(id('1'), false));
+}
+
+/// R3.3, R4.7: HUD 2 brought in over HUD 1 takes the focus; HUD 1 goes as the focus left it, and
+/// gives no focus back, so HUD 2 stays; told to go, HUD 2 gives the focus back past HUD 1, out of
+/// sight, to the window that had it before HUD 1.
+#[test]
+fn a_second_hud_stays_as_the_first_goes() {
+    const MAIL: i32 = 30;
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Down);
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    // HUD 1 went as the focus left it for HUD 2's window; HUD 2, with the focus, goes by its id.
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('2'));
+    assert!(!hud(&m, '1').shown && !hud(&m, '2').shown);
+    m.driver_mut().app(MAIL, "Mail");
+    let mail = m
+        .driver_mut()
+        .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
+    m.driver_mut().focus(MAIL, Some(mail));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('2'));
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 1000);
+    assert!(!hud(&m, '1').shown, "HUD 1 went as the focus left it");
+    assert!(hud(&m, '2').shown, "HUD 2 stays");
+    assert_eq!(m.driver().frontmost, Some(OTHER), "with the focus");
+    press(&mut m, Key::Char('2'));
+    assert!(!hud(&m, '2').shown);
+    assert_eq!(m.driver().frontmost, Some(MAIL), "back past HUD 1 to Mail");
+    let _ = note;
+}
+
+/// R3.3, R4.7: a HUD going as the focus left it for another app leaves the focus there, not on the
+/// window that had it before the HUD came in.
+#[test]
+fn a_hud_going_as_the_focus_left_takes_none_back() {
+    const MAIL: i32 = 30;
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().app(MAIL, "Mail");
+    let mail = m
+        .driver_mut()
+        .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
+    m.driver_mut().focus(MAIL, Some(mail));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    wait(&mut m, 700);
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 1000);
+    assert!(!hud(&m, '1').shown);
+    assert_eq!(
+        m.driver().frontmost,
+        Some(OTHER),
+        "the focus stays where it went"
+    );
+    let _ = note;
+}
+
 /// R2.6: dragged away, it goes back to its edge once the mouse is up and it is still.
 #[test]
 fn a_dragged_window_goes_back_to_its_edge() {

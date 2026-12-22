@@ -54,8 +54,9 @@ R2.6. **A shown HUD stays on its edge.** The user uses it as any other window, b
   platform can't stop a drag, HudKata puts the window back on its edge when the user lets go.
 - **It is resized by its frame's tab** (R4.9), staying docked and centered on its edge, never by its
   own edges; where the platform can't stop a resize by an edge, HudKata puts the window back on its
-  edge at its new size. The tab keeps the window at least 160 × 120 points, and within the
-  display's usable area (R4.4).
+  edge at its new size. Dragged, the tab changes the window's width and height on every edge; it
+  keeps the window at least 160 × 120 points, and at most 90% of its display either way, as a moved
+  HUD (R4.1), within the display's usable area (R4.4) (the owner, Dec 22).
 - **A drag the system tiles keeps its size.** macOS 15 tiles a window dragged near a display's
   edge (to half the display, say); a HUD's window goes back to its edge at the size it had before
   the drag.

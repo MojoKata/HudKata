@@ -99,6 +99,10 @@ fn screen(x: &X) -> Rect {
     Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64)
 }
 
+/// The longest a move or a resize is waited for: KWin makes it a moment after it's asked, and an app
+/// may refuse a size.
+const APPLIED: Duration = Duration::from_millis(150);
+
 /// How far the mouse moves, with the press that opened a menu held, before its release chooses.
 const MENU_SLOP: f64 = 4.0;
 
@@ -416,6 +420,20 @@ impl LinuxDriver {
 
     /// Takes the pointer and the keyboard for `w` (a menu), trying for a while (`GRAB_TRIES`) while
     /// another client holds them; false if it couldn't, with neither held.
+    /// Waits, no longer than `APPLIED`, until `w`'s frame is as `done` wants: the window manager makes
+    /// a move or resize after it's asked, and the core reads the frame back at once, as the Mac's
+    /// calls let it.
+    fn applied(&self, w: WindowRef, done: impl Fn(Rect) -> bool) {
+        let _ = self.x.conn.flush();
+        let t0 = Instant::now();
+        while t0.elapsed() < APPLIED {
+            if self.window(w).is_some_and(|win| done(win.frame)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn take_input(&self, w: XWindow) -> bool {
         use x11rb::protocol::xproto::GrabStatus;
         for _ in 0..GRAB_TRIES {
@@ -1052,14 +1070,18 @@ impl Driver for LinuxDriver {
     }
     fn set_position(&mut self, w: WindowRef, x: f64, y: f64) {
         if let Some(c) = self.client(w) {
-            let _ = self.x.move_to(c, x.round() as i32, y.round() as i32);
+            let (x, y) = (x.round(), y.round());
+            let _ = self.x.move_to(c, x as i32, y as i32);
+            self.applied(w, |f| (f.x - x).abs() <= 1.0 && (f.y - y).abs() <= 1.0);
         }
     }
     fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
         if let Some(c) = self.client(w) {
-            let _ = self
-                .x
-                .resize(c, width.round() as u32, height.round() as u32);
+            let (width, height) = (width.round(), height.round());
+            let _ = self.x.resize(c, width as u32, height as u32);
+            self.applied(w, |f| {
+                (f.w - width).abs() <= 1.0 && (f.h - height).abs() <= 1.0
+            });
         }
     }
     fn set_minimized(&mut self, w: WindowRef, minimized: bool) {
@@ -1338,8 +1360,13 @@ impl Driver for LinuxDriver {
         let local = |r: Rect| Rect::new(r.x - area.x, r.y - area.y, r.w, r.h);
         let mut takes: Vec<Rect> = f.strips.iter().map(|r| local(*r)).collect();
         takes.push(local(f.tab));
-        if let Some(p) = self.frames.remove(&view.id) {
-            let _ = self.x.conn.destroy_window(p.window);
+        // The panel it has, moved and drawn again: a tab being dragged keeps the pointer, which the
+        // press gave to that window.
+        if let Some(p) = self.frames.get_mut(&view.id) {
+            let _ = p.place(&self.x, area);
+            let _ = p.take_clicks_in(&self.x, &takes);
+            let _ = p.show(&self.x, &canvas);
+            return;
         }
         if let Ok(p) = Panel::new(&self.x, area, true) {
             let _ = p.take_clicks_in(&self.x, &takes);
