@@ -21,6 +21,8 @@ of each slide, choosing the way to slide) is small. What decides the stack:
 - **macOS:** `objc2` reaches AppKit, Accessibility, ScreenCaptureKit and Core Animation, with more
   code and more `unsafe` than Swift needs. This is Rust's weak side here.
 - **Everywhere:** small binaries with no runtime to ship, and one set of tests for the core.
+- **Settings** (R7.2): one window in `egui`, the same code on every platform, which screen readers
+  reach through AccessKit (R9.2), styled after HUD mode (the owner, Dec 21).
 
 What was weighed against it:
 
@@ -76,7 +78,9 @@ A1.4. **The overlay.** A picture slides in an overlay: a window of HudKata's per
 the display, has no frame, takes no clicks or focus, sits above other windows (and under the menu bar,
 R4.2.2), and clips to the display (R4.2.1). The picture is a layer in it, and the slide is an
 animation the system's compositor runs (Core Animation, DirectComposition, or Clutter and KWin
-on Linux), not a redraw by HudKata each frame, so a busy HudKata can't make a slide stutter.
+on Linux's Wayland sessions), not a redraw by HudKata each frame, so a busy HudKata can't make a slide
+stutter. X11 has no such animation (A4.1): there HudKata moves the picture itself each frame, the
+one platform where it does, and keeps that work small and apart from the rest.
 
 A1.5. **The handover** (R5.3). Sliding out: the overlay shows the picture at the window's frame, the
 compositor has drawn it, and only then does the window go out of sight. Sliding in: when the

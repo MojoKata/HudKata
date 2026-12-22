@@ -9,6 +9,21 @@ window for pictures. Staying docked (R2.6) is as on Windows: HudKata hears the m
 [tdrop](https://github.com/noctuid/tdrop) shows any window as a drop-down this way, without the
 slide.
 
+- **The slide** is a picture of the window, from the Composite extension, sliding in HudKata's
+  overlay (A1.4), as on the Mac: the features to come need the pictures (the owner, Dec 21). X11 has
+  no compositor animation, so HudKata moves the picture each frame, timed to the display's refresh;
+  the proof of concept finds the cheapest way (a child window of the overlay holding the picture,
+  moved each frame, so the X server does the copying), and measures frames on time and the handover.
+- **HudKata's own windows** (the overlay, the HUD window and its rings, the labels, the id picker,
+  the frames and tabs, the notices) are X11 windows with a 32-bit visual, so they can be clear where
+  nothing is drawn, the compositor blending them. HudKata draws them in Rust: `tiny-skia` for shapes,
+  `cosmic-text` for text, with the system's fonts, put on the window through `x11rb`. No C library to
+  carry in the AppImage (A1.1).
+- **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
+  X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
+  a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a
+  real desktop shows (the feel, the slide on real hardware) is checked on the owner's machine.
+
 A4.2. **Wayland.** A Wayland client can't move another client's window or see it, and has no global
 hotkeys of its own. So:
 

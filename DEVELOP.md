@@ -35,7 +35,11 @@ found by trying it, not by reading. So the order is:
    [#53](https://github.com/MojoKata/HudKata/issues/53)) built with it, on Linux and macOS: Ubuntu
    22.04 with its stock KDE Plasma 5.24, in its X11 session
    ([#54](https://github.com/MojoKata/HudKata/issues/54)), with a small proof of concept first for
-   what A4.1 leaves open. Then Linux Mint, its current release with the latest KDE Plasma it can
+   what A4.1 leaves open. As the owner settled it (Dec 21): the slide is a picture in HudKata's
+   overlay, as on the Mac; HudKata draws its own windows in Rust (`tiny-skia`, `cosmic-text`);
+   Settings is `egui`; the prefix is Ctrl, Ctrl by default; the end-to-end tests run in a container
+   (Ubuntu 22.04, KWin on a virtual display), here and on CI, and the feel on the owner's machine;
+   each build is an x86_64 AppImage in the `dev` draft, beside the `.dmg`. Then Linux Mint, its current release with the latest KDE Plasma it can
    run, on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)); KDE Plasma 6 on Wayland,
    through the KWin script ([#60](https://github.com/MojoKata/HudKata/issues/60)); GNOME on Wayland,
    through the GNOME Shell extension ([#61](https://github.com/MojoKata/HudKata/issues/61)).
