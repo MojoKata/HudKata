@@ -184,6 +184,11 @@ mod tests {
         };
         assert_eq!(unpin.choice(true), Some(Choice::Pin(one)));
         assert_eq!(unpin.choice(false), None);
+        // A choice that isn't for a HUD names none, so a request can't make it.
+        assert_eq!(Choice::Pin(one).hud(), Some(one));
+        for c in [Choice::MakeHud, Choice::Settings, Choice::Quit] {
+            assert_eq!(c.hud(), None);
+        }
     }
 
     #[test]
