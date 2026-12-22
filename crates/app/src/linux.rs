@@ -119,6 +119,9 @@ pub fn main() -> i32 {
                 driver::post(ev);
             }
         }
+        for ev in m.driver_mut().tray_events() {
+            driver::post(ev);
+        }
         m.driver_mut().fire_due();
         if RELOAD.swap(false, Ordering::SeqCst) {
             configure();
