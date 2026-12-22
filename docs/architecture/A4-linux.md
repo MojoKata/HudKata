@@ -19,6 +19,11 @@ slide.
   nothing is drawn, the compositor blending them. HudKata draws them in Rust: `tiny-skia` for shapes,
   `cosmic-text` for text, with the system's fonts, put on the window through `x11rb`. No C library to
   carry in the AppImage (A1.1).
+- **What KWin does** (Plasma 5.24 on X11, `crates/linux/tests/x11_calls.rs`, Dec 21): it moves a
+  window wherever it's asked, past every edge of the display, so X11 has no walls (A2.2's macOS
+  has); minimizing hides a window and activating it as a pager shows it again, where it was, with the
+  focus; the focus goes to another window and back as a pager asks; XInput 2's raw key events show
+  Ctrl, Ctrl; and a window's picture through Composite takes about 6 ms in the container.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
   a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a

@@ -1,0 +1,134 @@
+//! Other apps' windows through EWMH (A4.1): the window manager's list of them, each one's process,
+//! title and frame; moving one, hiding it and showing it again; and the focus. Requests that the
+//! window manager carries out go to it as client messages on the root window, saying they come from
+//! a pager (source 2), which EWMH lets through focus-stealing prevention.
+
+use hudkata_core::geometry::Rect;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
+
+use crate::x::{Error, X};
+
+/// A request's source, for EWMH: a pager, as HudKata acts for the user.
+const PAGER: u32 = 2;
+
+impl X {
+    fn cardinals(&self, w: Window, prop: u32, kind: AtomEnum) -> Vec<u32> {
+        self.conn
+            .get_property(false, w, prop, kind, 0, 1024)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect()))
+            .unwrap_or_default()
+    }
+
+    /// The window manager's client windows, oldest first.
+    pub fn clients(&self) -> Vec<Window> {
+        self.cardinals(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)
+    }
+
+    /// The process that owns `w`, as it says.
+    pub fn pid(&self, w: Window) -> Option<u32> {
+        self.cardinals(w, self.atoms._NET_WM_PID, AtomEnum::CARDINAL)
+            .first()
+            .copied()
+    }
+
+    /// `w`'s title.
+    pub fn title(&self, w: Window) -> String {
+        let get = |prop: u32, kind: u32| {
+            self.conn
+                .get_property(false, w, prop, kind, 0, 4096)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.value).into_owned())
+                .filter(|s| !s.is_empty())
+        };
+        get(self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING)
+            .or_else(|| get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
+            .unwrap_or_default()
+    }
+
+    /// `w`'s frame on the screen, its decorations included (`_NET_FRAME_EXTENTS`), in pixels from
+    /// the screen's top left.
+    pub fn frame(&self, w: Window) -> Option<Rect> {
+        let g = self.conn.get_geometry(w).ok()?.reply().ok()?;
+        let at = self
+            .conn
+            .translate_coordinates(w, self.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let e = self.cardinals(w, self.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL);
+        let (l, r, t, b) = match e[..] {
+            [l, r, t, b] => (l as f64, r as f64, t as f64, b as f64),
+            _ => (0.0, 0.0, 0.0, 0.0),
+        };
+        Some(Rect::new(
+            at.dst_x as f64 - l,
+            at.dst_y as f64 - t,
+            g.width as f64 + l + r,
+            g.height as f64 + t + b,
+        ))
+    }
+
+    /// The window that has the focus, as the window manager says.
+    pub fn active(&self) -> Option<Window> {
+        self.cardinals(self.root, self.atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW)
+            .first()
+            .copied()
+            .filter(|w| *w != 0)
+    }
+
+    /// Whether the window manager has `w` hidden (minimized, or on another desktop).
+    pub fn hidden(&self, w: Window) -> bool {
+        self.cardinals(w, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
+            .contains(&self.atoms._NET_WM_STATE_HIDDEN)
+    }
+
+    fn tell(&self, w: Window, kind: u32, data: [u32; 5]) -> Result<(), Error> {
+        let e = ClientMessageEvent::new(32, w, kind, data);
+        self.conn.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            e,
+        )?;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    /// Moves `w`'s frame's top left to `(x, y)`, through the window manager
+    /// (`_NET_MOVERESIZE_WINDOW`, north-west gravity: the frame's corner).
+    pub fn move_to(&self, w: Window, x: i32, y: i32) -> Result<(), Error> {
+        let flags = 1 | (1 << 8) | (1 << 9) | (PAGER << 12);
+        self.tell(
+            w,
+            self.atoms._NET_MOVERESIZE_WINDOW,
+            [flags, x as u32, y as u32, 0, 0],
+        )
+    }
+
+    /// Hides `w` as minimizing does (ICCCM's `WM_CHANGE_STATE` to iconic).
+    pub fn minimize(&self, w: Window) -> Result<(), Error> {
+        const ICONIC: u32 = 3;
+        self.tell(w, self.atoms.WM_CHANGE_STATE, [ICONIC, 0, 0, 0, 0])
+    }
+
+    /// Gives `w` the focus, showing it if it was hidden (`_NET_ACTIVE_WINDOW`, as a pager).
+    pub fn activate(&self, w: Window) -> Result<(), Error> {
+        self.tell(w, self.atoms._NET_ACTIVE_WINDOW, [PAGER, 0, 0, 0, 0])
+    }
+
+    /// The top-level window that holds `w`: the window manager's frame, a child of the root.
+    pub fn top_level(&self, w: Window) -> Option<Window> {
+        let mut w = w;
+        loop {
+            let t = self.conn.query_tree(w).ok()?.reply().ok()?;
+            if t.parent == self.root || t.parent == 0 {
+                return Some(w);
+            }
+            w = t.parent;
+        }
+    }
+}

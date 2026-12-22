@@ -119,6 +119,14 @@ cargo test --package hudkata-macos --test three_calls -- results
 cargo test --package hudkata-app --test one_at_a_time   # HudKata beside a HudKata-POC stand-in
 ```
 
+On any machine with Docker, the Linux tests run in a container like CI's Ubuntu 22.04 runner, KWin
+on a virtual display (`tests/linux/Dockerfile`):
+
+```sh
+scripts/linux.sh                       # the unit tests, then the X11 calls, results in linux-results/
+scripts/linux.sh bash                  # a shell in its X11 session
+```
+
 HudKata itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI
 does, `packaging/package.sh` (its header says what it needs).
 
