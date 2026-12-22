@@ -133,7 +133,8 @@ its `ci` job is the one check the master branch requires.
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
   and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
-  on the HUD window opens HUD mode and the prefix closes it, and quitting brings the window back.
+  on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it,
+  Quit HudKata in the HUD window's menu brings the window back, and so does SIGTERM, as at logout.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did.
