@@ -324,6 +324,21 @@ mod linux {
                     gone.is_some() && !x.hidden(w),
                     json!({ "frame": rect(x.frame(w)), "hidden": x.hidden(w) }),
                 );
+                let a = &x.atoms;
+                let skips = [
+                    a._NET_WM_STATE_SKIP_TASKBAR,
+                    a._NET_WM_STATE_SKIP_PAGER,
+                    a._KDE_NET_WM_STATE_SKIP_SWITCHER,
+                ];
+                let unlisted = until(|| {
+                    let s = x.states(w);
+                    skips.iter().all(|k| s.contains(k)).then_some(())
+                });
+                run.check(
+                    "out of sight, it's out of the taskbar, the pager and Alt+Tab",
+                    unlisted.is_some(),
+                    json!(x.states(w)),
+                );
                 let unmapped = x
                     .conn
                     .get_window_attributes(overlay.window())
@@ -341,6 +356,15 @@ mod linux {
                             json!({ "slide": summary(m), "window": rect(x.frame(w)) }),
                         );
                         run.measure("the slide in", summary(m));
+                        let listed = until(|| {
+                            let s = x.states(w);
+                            skips.iter().all(|k| !s.contains(k)).then_some(())
+                        });
+                        run.check(
+                            "back in view, it's in the taskbar, the pager and Alt+Tab again",
+                            listed.is_some(),
+                            json!(x.states(w)),
+                        );
                     }
                     Err(e) => run.check("slid in", false, json!(e.to_string())),
                 }

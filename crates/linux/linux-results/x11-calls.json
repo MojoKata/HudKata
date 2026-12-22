@@ -7,6 +7,9 @@
     "active": 10485766,
     "hidden": false
   },
+  "back in view, it's in the taskbar, the pager and Alt+Tab again": [
+    419
+  ],
   "docked at the top": [
     636.0,
     0.0,
@@ -33,7 +36,7 @@
       515
     ]
   },
-  "its picture took, ms": 5.7974380000000005,
+  "its picture took, ms": 7.041442999999999,
   "its title": "note.txt  — KWrite",
   "minimized, it's hidden": true,
   "moved above the display's top": {
@@ -111,6 +114,12 @@
       515.0
     ]
   },
+  "out of sight, it's out of the taskbar, the pager and Alt+Tab": [
+    419,
+    417,
+    418,
+    420
+  ],
   "out of sight, it's parked past the display, still mapped": {
     "frame": [
       2020.0,
@@ -130,7 +139,7 @@
     "slide": {
       "first": [
         636.0,
-        -514.9983985663644,
+        -514.9980080293386,
         648.0,
         515.0
       ],
@@ -141,8 +150,8 @@
         648.0,
         515.0
       ],
-      "longest ms": 18.131940999999998,
-      "mean ms": 16.675029533333333
+      "longest ms": 16.784456,
+      "mean ms": 16.676102733333334
     },
     "window": [
       636.0,
@@ -154,7 +163,7 @@
   "slid out: the picture starts at the window and ends past the top": {
     "first": [
       636.0,
-      -2.684316768863937e-8,
+      -4.727212399302516e-9,
       648.0,
       515.0
     ],
@@ -165,8 +174,8 @@
       648.0,
       515.0
     ],
-    "longest ms": 16.788807,
-    "mean ms": 16.676125666666668
+    "longest ms": 16.782111,
+    "mean ms": 16.67450973333333
   },
   "the display": [
     1920.0,
@@ -189,7 +198,7 @@
   "the slide in": {
     "first": [
       636.0,
-      -514.9983985663644,
+      -514.9980080293386,
       648.0,
       515.0
     ],
@@ -200,13 +209,13 @@
       648.0,
       515.0
     ],
-    "longest ms": 18.131940999999998,
-    "mean ms": 16.675029533333333
+    "longest ms": 16.784456,
+    "mean ms": 16.676102733333334
   },
   "the slide out": {
     "first": [
       636.0,
-      -2.684316768863937e-8,
+      -4.727212399302516e-9,
       648.0,
       515.0
     ],
@@ -217,7 +226,7 @@
       648.0,
       515.0
     ],
-    "longest ms": 16.788807,
-    "mean ms": 16.676125666666668
+    "longest ms": 16.782111,
+    "mean ms": 16.67450973333333
   }
 }

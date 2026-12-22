@@ -29,7 +29,10 @@ slide.
   the pixels. A 250 ms slide out of the top and back in ran its 16 frames 16.7 ms apart, the longest
   16.8 ms, in the container. Out of sight, the window is parked past every display rather than
   minimized: KWin lets it go there, and it stays mapped, so its picture is current when it slides
-  back in, and no minimize animation can show. Staying docked: a window moved is heard
+  back in, and no minimize animation can show; while it's there it's left out of the taskbar, the
+  pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's
+  `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
+  only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
