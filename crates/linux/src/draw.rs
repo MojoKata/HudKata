@@ -278,3 +278,49 @@ impl Canvas {
         Some(Rgba(c.red(), c.green(), c.blue(), c.alpha()))
     }
 }
+
+/// A color darkened toward the night, as a HUD's tab is filled and a taken id is dimmed (R4.9,
+/// R10.6): the Mac's `muted`.
+pub fn muted(c: Rgba) -> Rgba {
+    let mix = |v: u8, dark: f64| (v as f64 * 0.38 + dark * 255.0 * 0.62).round() as u8;
+    Rgba(mix(c.0, 0.086), mix(c.1, 0.094), mix(c.2, 0.157), 240)
+}
+
+/// A line through `points` with its corners rounded by `r`, open: the frame's line.
+pub fn rounded_run(points: &[(f64, f64)], r: f64) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    let toward = |from: (f64, f64), to: (f64, f64), by: f64| {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let len = dx.hypot(dy).max(1e-9);
+        let k = (by / len).min(0.5);
+        (from.0 + dx * k, from.1 + dy * k)
+    };
+    pb.move_to(points[0].0 as f32, points[0].1 as f32);
+    for i in 1..points.len() - 1 {
+        let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
+        let (p, q) = (toward(b, a, r), toward(b, c, r));
+        pb.line_to(p.0 as f32, p.1 as f32);
+        pb.quad_to(b.0 as f32, b.1 as f32, q.0 as f32, q.1 as f32);
+    }
+    let last = points[points.len() - 1];
+    pb.line_to(last.0 as f32, last.1 as f32);
+    pb.finish()
+}
+
+/// A circle round `(cx, cy)` of radius `r`.
+pub fn circle(cx: f64, cy: f64, r: f64) -> Option<Path> {
+    PathBuilder::from_circle(cx as f32, cy as f32, r as f32)
+}
+
+impl Canvas {
+    /// Clears `path`'s inside to nothing.
+    pub fn clear(&mut self, path: &Path) {
+        let p = Paint {
+            blend_mode: tiny_skia::BlendMode::Clear,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        self.pixmap
+            .fill_path(path, &p, FillRule::Winding, Transform::identity(), None);
+    }
+}

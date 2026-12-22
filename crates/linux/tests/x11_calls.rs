@@ -27,10 +27,13 @@ mod linux {
     use hudkata_core::prefix::{Modifier, Prefix};
     use hudkata_core::rings;
     use hudkata_core::slide::{Edge, SlideDuration};
+    use hudkata_linux::draw::Fonts;
     use hudkata_linux::hudwindow::{self, HudWindow, SectorView};
     use hudkata_linux::keys::{self, Keys, Raw};
     use hudkata_linux::overlay::Overlay;
+    use hudkata_linux::panel::Panel;
     use hudkata_linux::slide::{self, Measured};
+    use hudkata_linux::views;
     use hudkata_linux::x::X;
     use hudkata_linux::{docked, picture};
     use serde_json::{Value, json};
@@ -475,6 +478,83 @@ mod linux {
                     colors_right,
                     json!(shown.as_ref().map(|p| [p.size.0, p.size.1])),
                 );
+
+                // A shown HUD's frame and tab, round KWrite docked at the top (R4.9).
+                let mut fonts = Fonts::new();
+                if let Some(win) = x.frame(w)
+                    && let Some((area, canvas)) =
+                        views::frame(&mut fonts, win, Edge::Top, one, false)
+                    && let Ok(panel) = Panel::new(&x, area, true)
+                {
+                    let f = hudkata_core::frame::frame(win, Edge::Top);
+                    let local = |r: Rect| Rect::new(r.x - area.x, r.y - area.y, r.w, r.h);
+                    let mut takes: Vec<Rect> = f.strips.iter().map(|r| local(*r)).collect();
+                    takes.push(local(f.tab));
+                    let _ = panel.take_clicks_in(&x, &takes);
+                    let _ = panel.show(&x, &canvas);
+                    std::thread::sleep(Duration::from_millis(200));
+                    let p = save(&x, panel.window, &dir, "frame");
+                    let want = hudwindow::hud_color(one);
+                    let left = p.as_ref().and_then(|p| {
+                        pixel(
+                            p,
+                            (win.x - hudkata_core::frame::PAD - area.x) as u32,
+                            (win.y + win.h / 2.0 - area.y) as u32,
+                        )
+                    });
+                    run.check(
+                        "a shown HUD's frame runs along its window in its color",
+                        left.is_some_and(|c| c[..3] == [want.0, want.1, want.2]),
+                        json!(left),
+                    );
+                    let _ = panel.hide(&x);
+                }
+                // The id picker, on KWrite's HUD (R10.6), and a sector's label (R10.3).
+                if let Some(canvas) = views::picker(&mut fonts, one, &[two])
+                    && let Ok(panel) = Panel::new(
+                        &x,
+                        Rect::new(
+                            sw / 2.0 - 182.0,
+                            sh / 2.0 - 182.0,
+                            canvas.pixmap.width() as f64,
+                            canvas.pixmap.height() as f64,
+                        ),
+                        true,
+                    )
+                {
+                    let _ = panel.show(&x, &canvas);
+                    std::thread::sleep(Duration::from_millis(200));
+                    let p = save(&x, panel.window, &dir, "picker");
+                    run.check(
+                        "the id picker shows",
+                        p.is_some_and(|p| p.colors(16) > 8),
+                        json!(null),
+                    );
+                    let _ = panel.hide(&x);
+                }
+                let text = format!("1  {}", x.title(w));
+                if let Some(canvas) = views::label(&mut fonts, &text, one)
+                    && let Ok(panel) = Panel::new(
+                        &x,
+                        Rect::new(
+                            sw - 500.0,
+                            sh - 300.0,
+                            canvas.pixmap.width() as f64,
+                            canvas.pixmap.height() as f64,
+                        ),
+                        false,
+                    )
+                {
+                    let _ = panel.show(&x, &canvas);
+                    std::thread::sleep(Duration::from_millis(200));
+                    let p = save(&x, panel.window, &dir, "label");
+                    run.check(
+                        "a sector's label shows",
+                        p.is_some_and(|p| p.colors(16) > 4),
+                        json!(text),
+                    );
+                    let _ = panel.hide(&x);
+                }
             }
         }
 

@@ -73,6 +73,31 @@ impl Panel {
         Ok(Self { window, gc, frame })
     }
 
+    /// Takes the mouse's presses only within `rects` (pixels, from its own top left): a frame takes
+    /// them on its strips and its tab, and lets the window inside have its own.
+    pub fn take_clicks_in(&self, x: &X, rects: &[Rect]) -> Result<(), Error> {
+        let r: Vec<x11rb::protocol::xproto::Rectangle> = rects
+            .iter()
+            .map(|r| x11rb::protocol::xproto::Rectangle {
+                x: r.x.round() as i16,
+                y: r.y.round() as i16,
+                width: r.w.round() as u16,
+                height: r.h.round() as u16,
+            })
+            .collect();
+        x.conn.shape_rectangles(
+            shape::SO::SET,
+            shape::SK::INPUT,
+            ClipOrdering::UNSORTED,
+            self.window,
+            0,
+            0,
+            &r,
+        )?;
+        x.conn.flush()?;
+        Ok(())
+    }
+
     /// Moves and sizes it to `frame`.
     pub fn place(&mut self, x: &X, frame: Rect) -> Result<(), Error> {
         self.frame = frame;
