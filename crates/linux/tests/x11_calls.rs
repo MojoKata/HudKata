@@ -2,7 +2,8 @@
 //! (`scripts/linux-session.sh`): run by the ci workflow's linux job and `scripts/linux.sh`. It opens
 //! KWrite and asks of its window what HudKata will: its frame; whether KWin lets it go where it's
 //! moved, beyond the display's edges too; hidden as minimizing does and shown again; the focus given
-//! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; and its picture. Each
+//! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture; its slide
+//! out of the top edge and back in HudKata's overlay; and staying docked when moved. Each
 //! check prints `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
 //! `x11-calls.json`. Exits with 1 if a check failed.
 
@@ -21,12 +22,15 @@ mod linux {
 
     use hudkata_core::geometry::Rect;
     use hudkata_core::prefix::{Modifier, Prefix};
+    use hudkata_core::slide::{Edge, SlideDuration};
     use hudkata_linux::keys::{self, Keys, Raw};
-    use hudkata_linux::picture;
+    use hudkata_linux::overlay::Overlay;
+    use hudkata_linux::slide::{self, Measured};
     use hudkata_linux::x::X;
+    use hudkata_linux::{docked, picture};
     use serde_json::{Value, json};
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::Window;
+    use x11rb::protocol::xproto::{ConnectionExt as _, MapState, Window};
 
     /// The ceiling on any wait: only a failure reaches it (docs/process/testing.md, "The rules").
     const CEILING: Duration = Duration::from_secs(20);
@@ -62,6 +66,13 @@ mod linux {
             std::thread::sleep(Duration::from_millis(50));
         }
         None
+    }
+
+    /// Whether `a` is at `b`, to the pixel: a frame's place is computed from the clock.
+    fn near(a: Option<&Rect>, b: Rect) -> bool {
+        a.is_some_and(|a| {
+            (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0 && a.w == b.w && a.h == b.h
+        })
     }
 
     fn rect(r: Option<Rect>) -> Value {
@@ -253,6 +264,115 @@ mod linux {
                 false,
                 json!(e.to_string()),
             ),
+        }
+
+        // The slide (R4.2, A1.5): out of the top edge and back, in HudKata's overlay.
+        let area = Rect::new(0.0, 0.0, sw, sh);
+        let duration = SlideDuration::new(Duration::from_millis(250)).expect("a duration");
+        match Overlay::new(&x, area) {
+            Err(e) => run.check("HudKata's overlay", false, json!(e.to_string())),
+            Ok(mut overlay) => {
+                run.check(
+                    "the overlay lets every click through",
+                    overlay.takes_clicks(&x).is_ok_and(|t| !t),
+                    json!(null),
+                );
+                let size = x.frame(w).map(|f| (f.w, f.h)).unwrap_or((600.0, 400.0));
+                let shown = Edge::Top.docked(size.0, size.1, area);
+                let at = moved(&x, w, (shown.x as i32, shown.y as i32));
+                run.check("docked at the top", at == Some(shown), rect(at));
+                // The picture draws in the overlay: its window shows the window's pixels.
+                if let Some(top) = x.top_level(w) {
+                    let _ = overlay.show(&x, top, shown);
+                    std::thread::sleep(Duration::from_millis(100));
+                    let seen = overlay
+                        .picture_window()
+                        .and_then(|p| picture::shown(&x, p).ok());
+                    let source = picture::picture(&x, w).ok();
+                    run.check(
+                        "the overlay's picture shows the window",
+                        seen.as_ref().is_some_and(|p| p.colors(16) > 1)
+                            && seen.as_ref().map(|p| p.size) == source.as_ref().map(|p| p.size),
+                        json!({ "colors": seen.as_ref().map(|p| p.colors(16)), "size": seen.as_ref().map(|p| [p.size.0, p.size.1]) }),
+                    );
+                    let _ = overlay.hide(&x);
+                }
+                let summary = |m: &Measured| {
+                    let n = m.intervals.len().max(1) as f64;
+                    let mean = m.intervals.iter().sum::<f64>() / n;
+                    let worst = m.intervals.iter().cloned().fold(0.0, f64::max);
+                    json!({ "frames": m.positions.len(), "mean ms": mean, "longest ms": worst,
+                            "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()) })
+                };
+                let out = slide::slide_out(&x, &mut overlay, w, shown, Edge::Top, area, duration);
+                let parked = slide::parked(&x, shown);
+                let gone = until(|| x.frame(w).filter(|f| f.x as i32 == parked.0));
+                match &out {
+                    Ok(m) => {
+                        run.check(
+                            "slid out: the picture starts at the window and ends past the top",
+                            near(m.positions.first(), shown)
+                                && near(m.positions.last(), Edge::Top.beyond(shown, area)),
+                            summary(m),
+                        );
+                        run.measure("the slide out", summary(m));
+                    }
+                    Err(e) => run.check("slid out", false, json!(e.to_string())),
+                }
+                run.check(
+                    "out of sight, it's parked past the display, still mapped",
+                    gone.is_some() && !x.hidden(w),
+                    json!({ "frame": rect(x.frame(w)), "hidden": x.hidden(w) }),
+                );
+                let unmapped = x
+                    .conn
+                    .get_window_attributes(overlay.window())
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .is_some_and(|a| a.map_state == MapState::UNMAPPED);
+                run.check("the overlay goes once it's out", unmapped, json!(null));
+                std::thread::sleep(Duration::from_millis(300));
+                let back = slide::slide_in(&x, &mut overlay, w, shown, Edge::Top, area, duration);
+                match &back {
+                    Ok(m) => {
+                        run.check(
+                            "slid in: the picture ends at the window's frame, and the window is there",
+                            near(m.positions.last(), shown) && x.frame(w) == Some(shown),
+                            json!({ "slide": summary(m), "window": rect(x.frame(w)) }),
+                        );
+                        run.measure("the slide in", summary(m));
+                    }
+                    Err(e) => run.check("slid in", false, json!(e.to_string())),
+                }
+                // Staying docked (R2.6): moved, it's put back.
+                if docked::watch(&x, w).is_ok() {
+                    let _ = Command::new("xdotool")
+                        .args(["windowmove", &w.to_string(), "500", "500"])
+                        .status();
+                    let mut corrected = 0;
+                    let end = Instant::now() + Duration::from_secs(3);
+                    while Instant::now() < end {
+                        match x.conn.poll_for_event() {
+                            Ok(Some(e)) => {
+                                if docked::keep(&x, &e, w, shown).unwrap_or(false) {
+                                    corrected += 1;
+                                }
+                            }
+                            _ => {
+                                if corrected > 0 && x.frame(w) == Some(shown) {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        }
+                    }
+                    run.check(
+                        "moved, it's put back on its edge",
+                        corrected > 0 && x.frame(w) == Some(shown),
+                        json!({ "corrections": corrected, "frame": rect(x.frame(w)) }),
+                    );
+                }
+            }
         }
 
         let _ = kwrite.kill();

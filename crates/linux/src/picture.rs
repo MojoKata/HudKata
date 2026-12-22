@@ -31,6 +31,20 @@ impl Picture {
     }
 }
 
+/// What `w` itself shows now, read back from the X server: for the tests, a picture in HudKata's
+/// overlay.
+pub fn shown(x: &X, w: Window) -> Result<Picture, Error> {
+    let g = x.conn.get_geometry(w)?.reply()?;
+    let image = x
+        .conn
+        .get_image(ImageFormat::Z_PIXMAP, w, 0, 0, g.width, g.height, !0)?
+        .reply()?;
+    Ok(Picture {
+        size: (g.width, g.height),
+        pixels: image.data,
+    })
+}
+
 /// The picture of `w`'s top-level window (its frame, the window manager's decorations included).
 pub fn picture(x: &X, w: Window) -> Result<Picture, Error> {
     let top = x.top_level(w).ok_or("no top-level window")?;

@@ -24,6 +24,13 @@ slide.
   has); minimizing hides a window and activating it as a pager shows it again, where it was, with the
   focus; the focus goes to another window and back as a pager asks; XInput 2's raw key events show
   Ctrl, Ctrl; and a window's picture through Composite takes about 6 ms in the container.
+- **The slide** (`crates/linux/src/slide.rs`, Dec 21): the picture is a child window of the overlay
+  whose background is the window's pixmap, so each frame is one move request and the X server copies
+  the pixels. A 250 ms slide out of the top and back in ran its 16 frames 16.7 ms apart, the longest
+  16.8 ms, in the container. Out of sight, the window is parked past every display rather than
+  minimized: KWin lets it go there, and it stays mapped, so its picture is current when it slides
+  back in, and no minimize animation can show. Staying docked: a window moved is heard
+  (`ConfigureNotify` on its frame) and put back.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
   a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a

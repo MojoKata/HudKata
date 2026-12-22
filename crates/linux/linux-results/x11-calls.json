@@ -7,6 +7,12 @@
     "active": 10485766,
     "hidden": false
   },
+  "docked at the top": [
+    636.0,
+    0.0,
+    648.0,
+    515.0
+  ],
   "given the focus, it has it": 10485766,
   "its frame": [
     636.0,
@@ -27,7 +33,7 @@
       515
     ]
   },
-  "its picture took, ms": 6.2573550000000004,
+  "its picture took, ms": 5.7974380000000005,
   "its title": "note.txt  — KWrite",
   "minimized, it's hidden": true,
   "moved above the display's top": {
@@ -96,12 +102,72 @@
     648.0,
     515.0
   ],
+  "moved, it's put back on its edge": {
+    "corrections": 1,
+    "frame": [
+      636.0,
+      0.0,
+      648.0,
+      515.0
+    ]
+  },
+  "out of sight, it's parked past the display, still mapped": {
+    "frame": [
+      2020.0,
+      0.0,
+      648.0,
+      515.0
+    ],
+    "hidden": false
+  },
   "shown again, it's where it was": [
     200.0,
     150.0,
     648.0,
     515.0
   ],
+  "slid in: the picture ends at the window's frame, and the window is there": {
+    "slide": {
+      "first": [
+        636.0,
+        -514.9983985663644,
+        648.0,
+        515.0
+      ],
+      "frames": 16,
+      "last": [
+        636.0,
+        0.0,
+        648.0,
+        515.0
+      ],
+      "longest ms": 18.131940999999998,
+      "mean ms": 16.675029533333333
+    },
+    "window": [
+      636.0,
+      0.0,
+      648.0,
+      515.0
+    ]
+  },
+  "slid out: the picture starts at the window and ends past the top": {
+    "first": [
+      636.0,
+      -2.684316768863937e-8,
+      648.0,
+      515.0
+    ],
+    "frames": 16,
+    "last": [
+      636.0,
+      -515.0,
+      648.0,
+      515.0
+    ],
+    "longest ms": 16.788807,
+    "mean ms": 16.676125666666668
+  },
   "the display": [
     1920.0,
     1080.0
@@ -110,5 +176,48 @@
     "active": 10485766
   },
   "the other window is listed": null,
-  "the raw key events are ours": null
+  "the overlay goes once it's out": null,
+  "the overlay lets every click through": null,
+  "the overlay's picture shows the window": {
+    "colors": 16,
+    "size": [
+      648,
+      515
+    ]
+  },
+  "the raw key events are ours": null,
+  "the slide in": {
+    "first": [
+      636.0,
+      -514.9983985663644,
+      648.0,
+      515.0
+    ],
+    "frames": 16,
+    "last": [
+      636.0,
+      0.0,
+      648.0,
+      515.0
+    ],
+    "longest ms": 18.131940999999998,
+    "mean ms": 16.675029533333333
+  },
+  "the slide out": {
+    "first": [
+      636.0,
+      -2.684316768863937e-8,
+      648.0,
+      515.0
+    ],
+    "frames": 16,
+    "last": [
+      636.0,
+      -515.0,
+      648.0,
+      515.0
+    ],
+    "longest ms": 16.788807,
+    "mean ms": 16.676125666666668
+  }
 }
