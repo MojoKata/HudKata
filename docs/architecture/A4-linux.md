@@ -38,7 +38,9 @@ slide.
   id picker take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw events reach it
   during its own grab too (2.0's didn't), and leaves a modifier's own key presses to the prefix, as
   the Mac never sends them as keys. A window is known to the core by its client window's X id, which
-  lasts as long as the window does. Menus come in a step of their own.
+  lasts as long as the window does. Popup menus (the HUD window's, a sector's, a tab's) are HudKata's
+  own panels, navy with a lit row, holding the mouse and keyboard while open; the menu bar item's
+  equivalent, a tray icon (a StatusNotifierItem over D-Bus, KDE's own), comes with Settings.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
   a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a

@@ -92,6 +92,11 @@ mod linux {
     }
 
     fn click(x: &X, at: (f64, f64)) {
+        click_with(x, at, 1);
+    }
+
+    /// A click of `button` at `at`.
+    fn click_with(x: &X, at: (f64, f64), button: u8) {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt as _;
         use x11rb::protocol::xtest::ConnectionExt as _;
@@ -101,10 +106,40 @@ mod linux {
         let _ = x.conn.flush();
         sleep(60);
         for kind in [4u8, 5u8] {
-            let _ = x.conn.xtest_fake_input(kind, 1, 0, x.root, 0, 0, 0);
+            let _ = x.conn.xtest_fake_input(kind, button, 0, x.root, 0, 0, 0);
             let _ = x.conn.flush();
             sleep(60);
         }
+    }
+
+    /// Waits for `app` to end: whether it did.
+    fn ends(app: &mut Child) -> bool {
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if matches!(app.try_wait(), Ok(Some(_))) {
+                return true;
+            }
+            sleep(50);
+        }
+        false
+    }
+
+    /// HudKata's menu near `at`: the frame of an override-redirect window, mapped, holding `at`'s
+    /// corner or just by it.
+    fn menu_near(x: &X, at: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+        use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.iter().rev().find_map(|c| {
+            let a = x.conn.get_window_attributes(*c).ok()?.reply().ok()?;
+            if !a.override_redirect || a.map_state != MapState::VIEWABLE {
+                return None;
+            }
+            let g = x.conn.get_geometry(*c).ok()?.reply().ok()?;
+            let (gx, gy, gw, gh) = (g.x as f64, g.y as f64, g.width as f64, g.height as f64);
+            let near = (gx - at.0).abs() <= gw && (gy - at.1).abs() <= gh;
+            // Not the HUD window or the overlay: a menu is narrower than the display, and a row tall.
+            (near && gh < 200.0 && gw < 600.0 && gw > 100.0).then_some((gx, gy, gw, gh))
+        })
     }
 
     /// The mouse moved to `at`.
@@ -291,34 +326,62 @@ mod linux {
             );
         }
 
-        // R7.3: quitting (SIGTERM, as logging out does) brings its window back into view.
+        // R7.3, R10.1: Quit HudKata in the HUD window's menu (a right click) brings its window back.
         sleep(400);
         let _ = x.activate(w);
         sleep(300);
         prefix(&x);
         tap(&x, ONE);
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
-        terminate(app.id());
-        let ended = {
-            let end = Instant::now() + CEILING;
-            let mut done = false;
-            while Instant::now() < end && !done {
-                done = matches!(app.try_wait(), Ok(Some(_)));
-                sleep(50);
+        if let Some((hx, hy, hw, hh)) = spot {
+            let at = (hx + hw / 2.0, hy + hh / 2.0);
+            click_with(&x, at, 3);
+            sleep(400);
+            // Its one row, Quit HudKata: the menu opens at the mouse, kept on the screen.
+            let menu = menu_near(&x, at);
+            run.check(
+                "a right click on the HUD window shows its menu",
+                menu.is_some(),
+                json!(null),
+            );
+            if let Some((mx, my, _, _)) = menu {
+                click(&x, (mx + 40.0, my + 17.0));
             }
-            done
-        };
+        }
+        let ended = ends(&mut app);
         let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
         run.check(
-            "quitting brings its window back into view",
+            "Quit HudKata in its menu brings its window back into view",
             out && ended && visible,
             json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)) }),
         );
         if !ended {
             let _ = app.kill();
         }
+
+        // R7.3: so does SIGTERM, as logging out sends.
+        let mut again = start(&dir, &report, 1);
+        let _ = std::fs::remove_file(&report);
+        let up = run.until(|r| r.state()["hudWindow"].is_array());
+        sleep(600);
+        let _ = x.activate(w);
+        sleep(300);
+        prefix(&x);
+        tap(&x, ONE);
+        let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        terminate(again.id());
+        let ended = ends(&mut again);
+        let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
+        run.check(
+            "SIGTERM, as at logout, brings its window back into view",
+            up && out && ended && visible,
+            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)) }),
+        );
+        if !ended {
+            let _ = again.kill();
+        }
         let mut errors = String::new();
-        for n in 0..1 {
+        for n in 0..2 {
             errors +=
                 &std::fs::read_to_string(dir.join(format!("hudkata-{n}.err"))).unwrap_or_default();
         }

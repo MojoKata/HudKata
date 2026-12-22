@@ -172,6 +172,95 @@ pub fn notice(fonts: &mut Fonts, text: &str) -> Option<Canvas> {
     Some(c)
 }
 
+/// A popup menu's look: its rows' height, a separator's, and the padding round its text.
+const ROW: f64 = 26.0;
+const SEPARATOR: f64 = 9.0;
+const PAD: f64 = 14.0;
+
+/// A popup menu (R10.3, R4.9): a navy panel with `entries` in rows, a checked one ticked, the
+/// `hovered` row lit in its HUD mode orange. Its canvas, and each row's place in it (pixels) with its
+/// entry's index, separators left out.
+pub fn menu(
+    fonts: &mut Fonts,
+    entries: &[hudkata_core::driver::MenuEntry],
+    hovered: Option<usize>,
+) -> Option<(Canvas, Vec<(Rect, usize)>)> {
+    use hudkata_core::driver::MenuEntry;
+    let check = 18.0;
+    let widest = entries
+        .iter()
+        .map(|e| match e {
+            MenuEntry::Item { title, .. } => Canvas::measure(fonts, title, 13.0, false),
+            MenuEntry::Separator => 0.0,
+        })
+        .fold(120.0, f64::max);
+    let w = (widest + PAD * 2.0 + check).ceil();
+    let h: f64 = entries
+        .iter()
+        .map(|e| {
+            if matches!(e, MenuEntry::Separator) {
+                SEPARATOR
+            } else {
+                ROW
+            }
+        })
+        .sum::<f64>()
+        + 8.0;
+    let mut c = Canvas::new(w as u32, h as u32)?;
+    let mut navy = NAVY;
+    navy.3 = 248;
+    c.fill(&draw::rounded(0.0, 0.0, w, h, 8.0, [true; 4])?, navy);
+    c.stroke(
+        &draw::rounded(0.5, 0.5, w - 1.0, h - 1.0, 7.5, [true; 4])?,
+        Rgba(255, 255, 255, 40),
+        1.0,
+    );
+    let mut rows = Vec::new();
+    let mut y = 4.0;
+    for (i, e) in entries.iter().enumerate() {
+        match e {
+            MenuEntry::Separator => {
+                let line = draw::rounded(
+                    PAD,
+                    y + SEPARATOR / 2.0,
+                    w - PAD * 2.0,
+                    1.0,
+                    0.0,
+                    [false; 4],
+                )?;
+                c.fill(&line, Rgba(255, 255, 255, 50));
+                y += SEPARATOR;
+            }
+            MenuEntry::Item { title, checked, .. } => {
+                let row = Rect::new(4.0, y, w - 8.0, ROW);
+                let lit = hovered == Some(i);
+                if lit {
+                    c.fill(
+                        &draw::rounded(row.x, row.y, row.w, row.h, 5.0, [true; 4])?,
+                        draw::ORANGE,
+                    );
+                }
+                let ink = if lit { NAVY } else { Rgba(235, 238, 245, 255) };
+                if *checked {
+                    c.text(fonts, "✓", 13.0, true, ink, (PAD + 4.0, y + ROW / 2.0));
+                }
+                let tw = Canvas::measure(fonts, title, 13.0, false);
+                c.text(
+                    fonts,
+                    title,
+                    13.0,
+                    false,
+                    ink,
+                    (PAD + check + tw / 2.0, y + ROW / 2.0),
+                );
+                rows.push((row, i));
+                y += ROW;
+            }
+        }
+    }
+    Some((c, rows))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +325,38 @@ mod tests {
         assert!(px.0 < hud_color(id('2')).0, "{px:?}");
         // Outside the disc: clear.
         assert_eq!(c.at(1, 1).unwrap().3, 0);
+    }
+
+    #[test]
+    fn a_menu_has_a_row_per_item_and_lights_the_hovered_one() {
+        use hudkata_core::driver::{Choice, MenuEntry};
+        let mut fonts = Fonts::new();
+        let item = |t: &str, checked| MenuEntry::Item {
+            title: t.into(),
+            checked,
+            choice: Choice::Quit,
+        };
+        let entries = vec![
+            item("Left", false),
+            item("Top", true),
+            MenuEntry::Separator,
+            item("Quit HudKata", false),
+        ];
+        let (c, rows) = menu(&mut fonts, &entries, Some(1)).unwrap();
+        assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![0, 1, 3]);
+        let lit = rows[1].0;
+        let px = c
+            .at((lit.x + lit.w - 6.0) as u32, (lit.y + lit.h / 2.0) as u32)
+            .unwrap();
+        assert_eq!(px, draw::ORANGE);
+        let plain = rows[0].0;
+        let px = c
+            .at(
+                (plain.x + plain.w - 6.0) as u32,
+                (plain.y + plain.h / 2.0) as u32,
+            )
+            .unwrap();
+        assert!(px.0 < 60, "{px:?}");
     }
 
     #[test]

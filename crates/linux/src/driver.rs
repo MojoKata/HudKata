@@ -97,6 +97,16 @@ fn take_due() -> Vec<Due> {
     })
 }
 
+/// A popup menu showing: its panel, its entries, each row's place and entry, the row lit, and
+/// whether the press that opened it is yet to be let go.
+struct Menu {
+    panel: Panel,
+    entries: Vec<MenuEntry>,
+    rows: Vec<(Rect, usize)>,
+    lit: Option<usize>,
+    opening: bool,
+}
+
 /// A press on one of HudKata's windows that may become a drag: the frame's tab.
 #[derive(Clone, Copy, Debug)]
 struct Grab {
@@ -130,6 +140,7 @@ pub struct LinuxDriver {
     picker_since: Instant,
     frames: HashMap<HudId, Panel>,
     notice: Option<Panel>,
+    menu: Option<Menu>,
     grab: Option<Grab>,
     fonts: Fonts,
     active: Option<XWindow>,
@@ -174,6 +185,7 @@ impl LinuxDriver {
             picker_since: Instant::now(),
             frames: HashMap::new(),
             notice: None,
+            menu: None,
             grab: None,
             fonts: Fonts::new(),
             active,
@@ -325,6 +337,9 @@ impl LinuxDriver {
                         .unwrap_or_default()
                 }
             };
+        }
+        if self.menu.is_some() {
+            return self.in_menu(e);
         }
         let hud = self.hud_window.as_ref().map(|h| h.window());
         let picker = self.picker.as_ref().map(|(p, _)| p.window);
@@ -491,6 +506,111 @@ impl LinuxDriver {
             XEvent::RandrScreenChangeNotify(_) => vec![Event::DisplaysChanged],
             _ => vec![],
         }
+    }
+
+    /// What `e` does while a menu shows: the mouse lights a row, a click or Return picks it (posting
+    /// its choice), the arrows move the light, and Esc or a press outside closes it.
+    fn in_menu(&mut self, e: &XEvent) -> Vec<Event> {
+        let Some(m) = self.menu.as_mut() else {
+            return vec![];
+        };
+        let row_at = |m: &Menu, x: f64, y: f64| {
+            m.rows
+                .iter()
+                .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+                .map(|(_, i)| *i)
+        };
+        let inside = |m: &Menu, x: f64, y: f64| {
+            x >= 0.0 && y >= 0.0 && x < m.panel.frame.w && y < m.panel.frame.h
+        };
+        let mut chose = None;
+        let mut close = false;
+        let mut lit = m.lit;
+        match e {
+            XEvent::MotionNotify(v) => lit = row_at(m, v.event_x as f64, v.event_y as f64),
+            XEvent::ButtonPress(b) => {
+                if !inside(m, b.event_x as f64, b.event_y as f64) {
+                    close = true;
+                }
+            }
+            XEvent::ButtonRelease(b) => {
+                let (x, y) = (b.event_x as f64, b.event_y as f64);
+                match row_at(m, x, y) {
+                    Some(i) => chose = Some(i),
+                    // The release of the press that opened it, off its rows: it stays.
+                    None if m.opening => {}
+                    None => close = !inside(m, x, y),
+                }
+                m.opening = false;
+            }
+            XEvent::KeyPress(k) if !self.keys.is_modifier(k.detail) => {
+                use hudkata_core::driver::Key;
+                let rows: Vec<usize> = m.rows.iter().map(|(_, i)| *i).collect();
+                let at = lit.and_then(|l| rows.iter().position(|r| *r == l));
+                match self.keys.press(k.detail, u16::from(k.state)).key {
+                    Key::Escape => close = true,
+                    Key::Return => chose = lit,
+                    Key::Down => {
+                        lit = rows
+                            .get(at.map_or(0, |a| (a + 1).min(rows.len() - 1)))
+                            .copied()
+                    }
+                    Key::Up => lit = rows.get(at.map_or(0, |a| a.saturating_sub(1))).copied(),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        if let Some(i) = chose {
+            let choice = match m.entries.get(i) {
+                Some(MenuEntry::Item { choice, .. }) => Some(choice.clone()),
+                _ => None,
+            };
+            self.close_menu();
+            return choice.map(|c| vec![Event::Chose(c)]).unwrap_or_default();
+        }
+        if close {
+            self.close_menu();
+            return vec![];
+        }
+        if lit != m.lit {
+            m.lit = lit;
+            let entries = m.entries.clone();
+            if let Some((canvas, _)) = views::menu(&mut self.fonts, &entries, lit)
+                && let Some(m) = self.menu.as_ref()
+            {
+                let _ = m.panel.show(&self.x, &canvas);
+            }
+        }
+        vec![]
+    }
+
+    /// Whether any mouse button is held.
+    fn any_button(&self) -> bool {
+        self.x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|p| u16::from(p.mask) & (0x1f << 8) != 0)
+    }
+
+    fn close_menu(&mut self) {
+        let Some(m) = self.menu.take() else { return };
+        let _ = m.panel.hide(&self.x);
+        let _ = self.x.conn.destroy_window(m.panel.window);
+        let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+        // The keyboard back to what held it: HUD mode, the picker, or nothing.
+        match (
+            self.picker.as_ref(),
+            self.mode_open,
+            self.hud_window.as_ref(),
+        ) {
+            (Some((p, _)), _, _) => self.grab_keyboard(p.window),
+            (None, true, Some(h)) => self.grab_keyboard(h.window()),
+            _ => self.ungrab_keyboard(),
+        }
+        let _ = self.x.conn.flush();
     }
 
     /// The mouse onto sector `at`, or off the sectors: HUD mode redrawn with it brightened, and its
@@ -1117,8 +1237,45 @@ impl Driver for LinuxDriver {
         }
     }
     fn menu(&mut self, entries: Vec<MenuEntry>) {
-        // Menus come in a later step (provisional, while the owner is away): say what it would show.
-        println!("menu (not shown yet on Linux): {} entries", entries.len());
+        self.close_menu();
+        let Some((canvas, rows)) = views::menu(&mut self.fonts, &entries, None) else {
+            return;
+        };
+        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
+        let at = self
+            .x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|p| (p.root_x as f64, p.root_y as f64))
+            .unwrap_or((0.0, 0.0));
+        // At the mouse, kept on the screen.
+        let area = self.area();
+        let x = at.0.min(area.x + area.w - w - 2.0).max(area.x + 2.0);
+        let y = at.1.min(area.y + area.h - h - 2.0).max(area.y + 2.0);
+        let Ok(panel) = Panel::new(&self.x, Rect::new(x, y, w, h), true) else {
+            return;
+        };
+        let _ = panel.show(&self.x, &canvas);
+        let _ = self.x.conn.grab_pointer(
+            false,
+            panel.window,
+            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+            x11rb::NONE,
+            x11rb::NONE,
+            x11rb::CURRENT_TIME,
+        );
+        self.grab_keyboard(panel.window);
+        self.menu = Some(Menu {
+            panel,
+            entries,
+            rows,
+            lit: None,
+            opening: self.any_button(),
+        });
     }
     fn status_menu(&mut self, entries: Vec<MenuEntry>) {
         let _ = entries;
