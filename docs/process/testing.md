@@ -119,8 +119,10 @@ its `ci` job is the one check the master branch requires.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage, the scripts' own tests and the
   requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
-- **`macos`,** the end-to-end tests on macOS 26, on an Apple silicon runner and an Intel one (see
-  `ci`), each packaging its own `.dmg` (`-arm64`, `-x86_64`) for the `dev` draft, whose images grant Accessibility and
+- **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
+  same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
+  real Intel Mac shows is on #48's checklist); each packages its own `.dmg` (`-arm64`, `-x86_64`)
+  for the `dev` draft. The Apple silicon image grants Accessibility and
   Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
   They check what came of what they did (the window moved, the still's size, HudKata refusing
   to start beside HudKata-POC and stepping aside when it starts); what they measured

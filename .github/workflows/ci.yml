@@ -12,7 +12,9 @@
 # (packaging/release-dev.sh). `linux`: the X11 calls of A4.1 on Ubuntu 22.04, with KWin on a virtual
 # display (scripts/linux-session.sh). `ci` is the one check the branch requires, and passes only when every
 # job before it did (scripts/ci_gate.py). HudKata supports the newest macOS, 26, on Apple silicon and
-# Intel (R1.1): each Mac job runs on both (`macos-26`, `macos-26-intel`). On master both must pass; on
+# Intel (R1.1): each Mac job runs on both (`macos-26`, `macos-26-intel`); on Intel, `macos` builds,
+# packages and checks the login item but runs no end-to-end test, as GitHub's Intel image doesn't
+# grant Accessibility (the owner, Dec 22). On master both must pass; on
 # a pull request, as GitHub's Mac runners are often short, a Mac job passes on either, a failure on
 # either failing it (the owner, Dec 22). `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
 # pull request whose tree (the pull request merged into its base) a passing run of its head or of the
@@ -154,6 +156,7 @@ jobs:
             target
           key: cargo-e2e-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build the end-to-end tests
+        if: matrix.os != 'macos-26-intel' # GitHub's Intel image doesn't grant Accessibility (Dec 22)
         id: build
         run: |
           for t in hudkata-macos:three_calls hudkata-app:one_at_a_time hudkata-app:huds; do
@@ -162,16 +165,18 @@ jobs:
             cat "${t#*:}-path"
           done
       - name: The three calls of A1.1
+        if: matrix.os != 'macos-26-intel' # GitHub's Intel image doesn't grant Accessibility (Dec 22)
         run: |
           mkdir -p results
           "$(cat three_calls-path)" results 2>&1 | tee results/log.txt
       - name: One at a time, beside the proof of concept
+        if: matrix.os != 'macos-26-intel' # GitHub's Intel image doesn't grant Accessibility (Dec 22)
         run: |
           mkdir -p results
           "$(cat one_at_a_time-path)" 2>&1 | tee results/one-at-a-time.txt
       # Recorded, as a person would see it: the run's macos-results keep the film
       - name: The HUDs, end to end
-        if: success() || failure()
+        if: (success() || failure()) && matrix.os != 'macos-26-intel'
         run: |
           mkdir -p results/huds
           screencapture -v -V 600 -x results/huds/run.mov > results/huds/recording.log 2>&1 &
