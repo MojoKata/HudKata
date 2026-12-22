@@ -518,6 +518,22 @@ fn a_bottom_hud_grows_by_its_tab_up_to_90_percent() {
     m.handle(Event::TabGrab(id('1'), false));
 }
 
+/// R2.6: let go, the tab's drag has its window at the drag's size, though the window manager let
+/// the last resize go.
+#[test]
+fn let_go_the_tab_leaves_the_drags_size() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabDrag(id('1'), 50.0, 30.0));
+    let asked = frame(&m, note);
+    m.driver_mut().win_mut(note).w.frame = Rect::new(400.0, 25.0, 640.0, 410.0);
+    m.handle(Event::TabGrab(id('1'), false));
+    assert_eq!(frame(&m, note), asked);
+    m.handle(Event::TabDrag(id('1'), 90.0, 90.0));
+    assert_eq!(frame(&m, note), asked, "let go: no more");
+}
+
 /// R3.3, R4.7: HUD 2 brought in over HUD 1 takes the focus; HUD 1 goes as the focus left it, and
 /// gives no focus back, so HUD 2 stays; told to go, HUD 2 gives the focus back past HUD 1, out of
 /// sight, to the window that had it before HUD 1.

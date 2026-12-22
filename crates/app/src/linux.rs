@@ -40,6 +40,23 @@ fn configure() {
     }
 }
 
+/// `events`, a run of the pointer's moves in one window cut to its last: a tab's drag asks for the
+/// whole drag since it began, so only the last counts, and a window manager slow to resize then
+/// doesn't leave a queue of them behind.
+fn latest_motion(events: Vec<x11rb::protocol::Event>) -> Vec<x11rb::protocol::Event> {
+    use x11rb::protocol::Event as X;
+    let mut out: Vec<X> = Vec::with_capacity(events.len());
+    for e in events {
+        if let (X::MotionNotify(new), Some(X::MotionNotify(old))) = (&e, out.last())
+            && new.event == old.event
+        {
+            out.pop();
+        }
+        out.push(e);
+    }
+    out
+}
+
 /// One HudKata at a time (R1.3): the lock it holds while it runs, or None if another holds it.
 fn only_one() -> Option<std::fs::File> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -93,7 +110,11 @@ pub fn main() -> i32 {
     write(&m);
     let mut stopping = false;
     loop {
+        let mut batch = Vec::new();
         while let Ok(Some(e)) = m.driver().x().conn.poll_for_event() {
+            batch.push(e);
+        }
+        for e in latest_motion(batch) {
             for ev in m.driver_mut().translate(&e) {
                 driver::post(ev);
             }
@@ -122,4 +143,41 @@ pub fn main() -> i32 {
         std::thread::sleep(wait);
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use x11rb::protocol::Event as X;
+    use x11rb::protocol::xproto::{ButtonPressEvent, MotionNotifyEvent};
+
+    fn motion(window: u32, y: i16) -> X {
+        X::MotionNotify(MotionNotifyEvent {
+            event: window,
+            root_y: y,
+            ..Default::default()
+        })
+    }
+
+    /// A run of moves in one window keeps its last; a move in another window, or a press between,
+    /// ends the run.
+    #[test]
+    fn a_run_of_moves_keeps_its_last() {
+        let events = vec![
+            motion(1, 10),
+            motion(1, 20),
+            motion(1, 30),
+            X::ButtonPress(ButtonPressEvent::default()),
+            motion(1, 40),
+            motion(2, 50),
+            motion(2, 60),
+        ];
+        let ys: Vec<Option<i16>> = super::latest_motion(events)
+            .iter()
+            .map(|e| match e {
+                X::MotionNotify(m) => Some(m.root_y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ys, vec![Some(30), None, Some(40), Some(60)]);
+    }
 }

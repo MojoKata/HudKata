@@ -595,11 +595,13 @@ mod linux {
             let tab = hudkata_core::frame::frame(f, Edge::Bottom).tab;
             drag(&x, (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0), 0.0, -150.0);
         }
-        sleep(600);
+        let taller_by = |a: Option<hudkata_core::geometry::Rect>| {
+            before.zip(a).is_some_and(|(b, a)| {
+                (a.h - b.h - 150.0).abs() <= 4.0 && (a.y + a.h - (b.y + b.h)).abs() <= 2.0
+            })
+        };
+        let taller = run.until(|_| taller_by(frame(&x, w)));
         let after = frame(&x, w);
-        let taller = before.zip(after).is_some_and(|(b, a)| {
-            (a.h - b.h - 150.0).abs() <= 4.0 && (a.y + a.h - (b.y + b.h)).abs() <= 2.0
-        });
         run.check(
             "at the bottom, its tab dragged up makes it taller, still docked",
             bottom && taller,

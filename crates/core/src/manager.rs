@@ -77,6 +77,8 @@ pub struct Hud {
     hidden_while_parked: bool,
     last_slide_end: Duration,
     dragged_from: Option<(f64, f64)>,
+    /// The tab's drag so far, while it is dragged.
+    drag: Option<(f64, f64)>,
     redock_pending: bool,
     repark_pending: bool,
     last_change: Duration,
@@ -110,6 +112,7 @@ impl Hud {
             hidden_while_parked: false,
             last_slide_end: Duration::ZERO,
             dragged_from: None,
+            drag: None,
             redock_pending: false,
             repark_pending: false,
             last_change: Duration::ZERO,
@@ -419,6 +422,11 @@ impl<D: Driver> Manager<D> {
             Event::TabClick(id) => self.tab_clicked(id),
             Event::TabGrab(id, on) => {
                 if let Some(i) = self.index(id) {
+                    // Let go: the drag's last size asked once more, as a window manager busy with
+                    // the app's last resize may have let a later one go (KWin, R2.6).
+                    if !on && let Some((dx, dy)) = self.huds[i].drag.take() {
+                        self.resize(id, dx, dy);
+                    }
                     let size = self.huds[i]
                         .window
                         .and_then(|w| self.driver.window(w))
@@ -1565,6 +1573,7 @@ impl<D: Driver> Manager<D> {
         if !self.huds[i].shown {
             return;
         }
+        self.huds[i].drag = Some((dx, dy));
         let Some(d) = self.display_of(i) else { return };
         // No more than 90% of its display either way, as a moved HUD (R4.1), and within its usable
         // area.

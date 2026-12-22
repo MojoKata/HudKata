@@ -50,7 +50,8 @@ slide.
   XKB's detectable auto-repeat keeps a held key from looking like taps. KWin moves and resizes a
   window a moment after it's asked, and the core reads the frame back at once, as the Mac's calls
   let it: the driver waits for the change, no more than 150 ms (an app may refuse a size). A HUD's
-  frame keeps its one panel, moved and drawn again, so a tab being dragged keeps the pointer.
+  frame keeps its one panel, moved and drawn again, so a tab being dragged keeps the pointer, and of
+  a run of the pointer's moves only the last is taken, as a drag asks for the whole drag so far.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
   a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a
