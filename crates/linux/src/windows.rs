@@ -27,6 +27,58 @@ impl X {
         self.cardinals(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)
     }
 
+    /// The client windows, bottom to top, as the window manager stacks them.
+    pub fn stacking(&self) -> Vec<Window> {
+        self.cardinals(
+            self.root,
+            self.atoms._NET_CLIENT_LIST_STACKING,
+            AtomEnum::WINDOW,
+        )
+    }
+
+    /// The part of the screen windows go in, panels left out (`_NET_WORKAREA`, the current desktop's).
+    pub fn workarea(&self) -> Option<Rect> {
+        let desktop = self
+            .cardinals(
+                self.root,
+                self.atoms._NET_CURRENT_DESKTOP,
+                AtomEnum::CARDINAL,
+            )
+            .first()
+            .copied()
+            .unwrap_or(0) as usize;
+        let a = self.cardinals(self.root, self.atoms._NET_WORKAREA, AtomEnum::CARDINAL);
+        let r = a.get(desktop * 4..desktop * 4 + 4)?;
+        Some(Rect::new(
+            r[0] as f64,
+            r[1] as f64,
+            r[2] as f64,
+            r[3] as f64,
+        ))
+    }
+
+    /// Sizes `w`'s frame to `width` by `height`, its decorations included, through the window
+    /// manager (`_NET_MOVERESIZE_WINDOW`), its top left where it is.
+    pub fn resize(&self, w: Window, width: u32, height: u32) -> Result<(), Error> {
+        let e = self.cardinals(w, self.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL);
+        let (dw, dh) = match e[..] {
+            [l, r, t, b] => (l + r, t + b),
+            _ => (0, 0),
+        };
+        let flags = 1 | (1 << 10) | (1 << 11) | (PAGER << 12);
+        self.tell(
+            w,
+            self.atoms._NET_MOVERESIZE_WINDOW,
+            [
+                flags,
+                0,
+                0,
+                width.saturating_sub(dw),
+                height.saturating_sub(dh),
+            ],
+        )
+    }
+
     /// The process that owns `w`, as it says.
     pub fn pid(&self, w: Window) -> Option<u32> {
         self.cardinals(w, self.atoms._NET_WM_PID, AtomEnum::CARDINAL)
@@ -47,6 +99,42 @@ impl X {
         get(self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING)
             .or_else(|| get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
             .unwrap_or_default()
+    }
+
+    /// `w`'s app icon, the largest it offers up to 256 pixels (`_NET_WM_ICON`).
+    pub fn icon(&self, w: Window) -> Option<crate::hudwindow::Icon> {
+        let all = self
+            .conn
+            .get_property(
+                false,
+                w,
+                self.atoms._NET_WM_ICON,
+                AtomEnum::CARDINAL,
+                0,
+                u32::MAX / 4,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        let v: Vec<u32> = all.value32()?.collect();
+        let mut best: Option<crate::hudwindow::Icon> = None;
+        let mut i = 0;
+        while i + 2 <= v.len() {
+            let (w, h) = (v[i], v[i + 1]);
+            let n = (w * h) as usize;
+            if w == 0 || h == 0 || i + 2 + n > v.len() {
+                break;
+            }
+            if w <= 256 && best.as_ref().is_none_or(|b| w > b.w) {
+                best = Some(crate::hudwindow::Icon {
+                    w,
+                    h,
+                    argb: v[i + 2..i + 2 + n].to_vec(),
+                });
+            }
+            i += 2 + n;
+        }
+        best
     }
 
     /// `w`'s frame on the screen, its decorations included (`_NET_FRAME_EXTENTS`), in pixels from

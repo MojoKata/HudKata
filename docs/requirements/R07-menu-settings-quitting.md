@@ -10,10 +10,19 @@ R7.2. **Settings.** One window, with:
 - a list of the HUDs, and for each: its id, edge, display (R6.1), duration (R4.3), **Slide out
   when the focus leaves** (R4.7), **Start the app when it isn't running** (R2.4), its title pattern
   (R2.3), and the way it slides (R5.5);
-- HudKata's own: the prefix's modifier (Cmd, Ctrl, Option, or off) and side (left, right, either)
-  (R3.6), **Start at login**, and **Reduce motion** (R9.1);
+- HudKata's own: the prefix (a modifier's double tap, Cmd, Ctrl or Option, and its side; one tap of
+  Scroll Lock or Pause; or None) (R3.6), **Start at login**, and **Reduce motion** (R9.1);
 - each permission HudKata uses on this platform, whether it has it, and a button that opens the
   system's setting for it (R8).
+
+It's opened from the menu bar item's menu and the HUD window's (**Settings…**); opened again while it
+is open, the window comes to the front. **Save**, at its bottom right, writes the changes, which take
+effect at once, and closes it; **Discard** beside it, or the window's close button, closes it with
+nothing written. **Start at login** is the system's own (an autostart entry on Linux, a login item
+on macOS), read when the window opens, so the box can't say other than what will happen. Built so
+far (Dec 22; `docs/mockups/settings`, and the mockup on #54): the prefix, its modifier's double tap, Scroll Lock, Pause or
+None; **Start at login**; and each HUD's edge, display (with more than one) and pin. The rest come
+with their features; a HUD's id is changed in the id picker (R10.6).
 
 R7.3. **Quitting** brings every HUD that is out of sight back into view, at its shown frame, before
 HudKata ends. So does logging out, or shutting down, when the system lets HudKata see it coming.

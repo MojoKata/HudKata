@@ -16,7 +16,7 @@ use crate::fingerprint::{self, Candidate, Fingerprint};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
-use crate::prefix::{Modifier, Modifiers, Prefix};
+use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
 use crate::slide::{Direction, Edge, SlideDuration};
 use crate::store::{self, SavedHud};
@@ -132,7 +132,8 @@ impl Hud {
 pub struct Manager<D: Driver> {
     driver: D,
     huds: Vec<Hud>,
-    prefix: Prefix,
+    /// The prefix, if it isn't turned off (R3.6, R7.2).
+    prefix: Option<Prefix>,
     mode_open: bool,
     mode_gen: u64,
     /// HUD mode waits, not closing by itself: opened by a click, or the mouse on its rings (R10.5).
@@ -161,7 +162,7 @@ impl<D: Driver> Manager<D> {
         Self {
             driver,
             huds: Vec::new(),
-            prefix: Prefix::new(Modifier::Cmd),
+            prefix: Some(Prefix::new(Modifier::Cmd)),
             mode_open: false,
             mode_gen: 0,
             mode_waits: false,
@@ -176,6 +177,30 @@ impl<D: Driver> Manager<D> {
             keyboard_watch: false,
             duration: SlideDuration::default(),
             events: Vec::new(),
+        }
+    }
+
+    /// Takes `modifier`'s double tap as the prefix (R3.6): the platform's default, Cmd, Cmd on
+    /// macOS, Ctrl, Ctrl on Linux, until the settings say otherwise.
+    pub fn set_prefix(&mut self, modifier: Modifier) {
+        self.take_prefix(Some(PrefixKey::Twice(modifier)));
+    }
+
+    /// Takes `key` as the prefix, or none; the driver takes a single-tap key from the apps, and gives
+    /// back one it had.
+    fn take_prefix(&mut self, key: Option<PrefixKey>) {
+        self.prefix = key.map(Prefix::of);
+        self.driver
+            .set_solo(self.prefix.as_ref().and_then(Prefix::solo));
+    }
+
+    /// The prefix, pressed: HUD mode opens, or closes if open (R3.6, R10.2).
+    fn prefixed(&mut self) {
+        self.note("prefix".into());
+        if self.mode_open {
+            self.close_mode(true)
+        } else {
+            self.open_mode(false)
         }
     }
 
@@ -325,16 +350,25 @@ impl<D: Driver> Manager<D> {
         match event {
             Event::Flags(held) => {
                 let now = self.driver.now();
-                if self.prefix.flags(held, now) {
-                    self.note("prefix".into());
-                    if self.mode_open {
-                        self.close_mode(true)
-                    } else {
-                        self.open_mode(false)
-                    }
+                if self.prefix.as_mut().is_some_and(|p| p.flags(held, now)) {
+                    self.prefixed();
                 }
             }
-            Event::KeyDown => self.prefix.key(),
+            Event::Solo(key, down) => {
+                let now = self.driver.now();
+                if self
+                    .prefix
+                    .as_mut()
+                    .is_some_and(|p| p.solo_key(key, down, now))
+                {
+                    self.prefixed();
+                }
+            }
+            Event::KeyDown => {
+                if let Some(p) = self.prefix.as_mut() {
+                    p.key();
+                }
+            }
             Event::HudWindowClick => {
                 if self.mode_open {
                     self.close_mode(true)
@@ -356,12 +390,17 @@ impl<D: Driver> Manager<D> {
                 if self.mode_open {
                     self.close_mode(true);
                 }
+                let settings = MenuEntry::Item {
+                    title: "Settings…".into(),
+                    checked: false,
+                    choice: Choice::Settings,
+                };
                 let quit = MenuEntry::Item {
                     title: "Quit HudKata".into(),
                     checked: false,
                     choice: Choice::Quit,
                 };
-                self.driver.menu(vec![quit]);
+                self.driver.menu(vec![settings, quit]);
             }
             Event::HudWindowResigned => {
                 if self.mode_open {
@@ -431,6 +470,8 @@ impl<D: Driver> Manager<D> {
             Event::MouseDown(x, y) => self.pressed((x, y)),
             Event::Timer(t) => self.timer(t),
             Event::Quit => self.quit(),
+            Event::Configure(settings, default) => self.configure(&settings, default),
+            Event::Requested(requests) => self.requested(&requests),
         }
     }
 
@@ -881,17 +922,19 @@ impl<D: Driver> Manager<D> {
             .count()
     }
 
-    /// Out of sight: parked in the corner, or its app hidden (R5.2).
+    /// Out of sight: parked, or its app hidden (R5.2); always parked where the platform doesn't hide
+    /// apps.
     fn put_out_of_sight(&mut self, i: usize, park: bool) -> f64 {
         let w = self.huds[i].window.expect("bound");
         let app = self.huds[i].app;
         let frame = self.huds[i].frame;
-        if park {
+        if park || !self.driver.hides_apps() {
             self.huds[i].away = Away::Parked;
-            let corner = places::parking_corner(&self.driver.displays());
-            self.driver.set_position(w, corner.0, corner.1);
+            let spot = self.driver.parking_spot(&self.driver.displays());
+            self.driver.set_position(w, spot.0, spot.1);
             let ms = self.driver.wait_moved(w, Some((frame.x, frame.y)), None);
             self.huds[i].parked_at = self.settle_in_corner(w);
+            self.driver.set_listed(w, false);
             ms
         } else {
             self.huds[i].away = Away::AppHidden;
@@ -1033,6 +1076,7 @@ impl<D: Driver> Manager<D> {
             {
                 self.set_frame(w, target);
             }
+            self.driver.set_listed(w, true);
             self.huds[i].parked_at = None;
         } else {
             // Hidden where it stood, or made to fit: to its frame first, and again once shown.
@@ -1115,9 +1159,10 @@ impl<D: Driver> Manager<D> {
             self.huds[i].away = Away::AppHidden;
         } else {
             self.huds[i].away = Away::Parked;
-            let corner = places::parking_corner(&self.driver.displays());
-            self.driver.set_position(w, corner.0, corner.1);
+            let spot = self.driver.parking_spot(&self.driver.displays());
+            self.driver.set_position(w, spot.0, spot.1);
             self.huds[i].parked_at = self.settle_in_corner(w);
+            self.driver.set_listed(w, false);
         }
         self.huds[i].shown = false;
         let id = self.huds[i].id;
@@ -1129,7 +1174,7 @@ impl<D: Driver> Manager<D> {
     /// covers (A2.3).
     fn settle_in_corner(&mut self, w: WindowRef) -> Option<Rect> {
         let displays = self.driver.displays();
-        let corner = places::parking_corner(&displays);
+        let corner = self.driver.parking_spot(&displays);
         let bottom = displays
             .iter()
             .find(|d| {
@@ -1160,6 +1205,7 @@ impl<D: Driver> Manager<D> {
         if self.huds[i].away == Away::Parked {
             let f = self.huds[i].frame;
             self.set_frame(w, f);
+            self.driver.set_listed(w, true);
         }
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
@@ -1340,7 +1386,7 @@ impl<D: Driver> Manager<D> {
     fn adopt(&mut self, id: HudId, w: WindowRef, app: Pid, number: u32, s: &SavedHud) -> String {
         let i = self.index(id).expect("loaded");
         let displays = self.driver.displays();
-        let corner = places::parking_corner(&displays);
+        let corner = self.driver.parking_spot(&displays);
         let now = self.driver.window(w).map(|w| w.frame);
         let hidden = self.driver.app_hidden(app);
         let parked = now.is_some_and(|f| places::looks_parked(f, corner));
@@ -1876,6 +1922,11 @@ impl<D: Driver> Manager<D> {
             checked: false,
             choice: Choice::MakeHud,
         });
+        items.push(MenuEntry::Item {
+            title: "Settings…".into(),
+            checked: false,
+            choice: Choice::Settings,
+        });
         items.push(MenuEntry::Separator);
         items.push(MenuEntry::Item {
             title: "Quit".into(),
@@ -1883,6 +1934,30 @@ impl<D: Driver> Manager<D> {
             choice: Choice::Quit,
         });
         self.driver.status_menu(items);
+    }
+
+    /// The settings the Settings window saved (R7.2): the prefix, or none.
+    fn configure(&mut self, settings: &crate::settings::Settings, default: Modifier) {
+        let key = settings.prefix_key(default);
+        self.take_prefix(key);
+        self.note(format!("settings: prefix {key:?}"));
+    }
+
+    /// The changes to HUDs the Settings window asked for (R7.2), made as their menu choices would;
+    /// one for a HUD that's gone, nothing.
+    fn requested(&mut self, requests: &[crate::settings::Request]) {
+        for r in requests {
+            let pinned = r
+                .id()
+                .and_then(|id| self.index(id))
+                .is_some_and(|i| self.huds[i].pinned);
+            if let Some(c) = r
+                .choice(pinned)
+                .filter(|c| c.hud().and_then(|id| self.index(id)).is_some())
+            {
+                self.chose(c);
+            }
+        }
     }
 
     fn chose(&mut self, c: Choice) {
@@ -1912,6 +1987,7 @@ impl<D: Driver> Manager<D> {
                 }
                 None => self.note("make a HUD: no window".into()),
             },
+            Choice::Settings => self.driver.open_settings(),
             Choice::Quit => self.quit(),
         }
     }

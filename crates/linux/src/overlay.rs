@@ -23,28 +23,54 @@ pub struct Overlay {
     picture: Option<Picture>,
 }
 
-/// A picture in the overlay: its window, and the pixmap it shows, held until it goes.
+/// A picture in the overlay: its window, and the pixmap it shows, freed as it goes if the overlay
+/// named it.
 struct Picture {
     window: Window,
     pixmap: u32,
+    owned: bool,
 }
 
-/// The screen's 32-bit TrueColor visual, for windows that are clear where nothing is drawn.
-fn argb_visual(x: &X) -> Option<Visualid> {
-    let screen = x.conn.setup().roots.iter().find(|s| s.root == x.root)?;
-    screen
-        .allowed_depths
-        .iter()
-        .filter(|d| d.depth == 32)
-        .flat_map(|d| d.visuals.iter())
-        .find(|v| v.class == x11rb::protocol::xproto::VisualClass::TRUE_COLOR)
-        .map(|v| v.visual_id)
+/// A window's picture, held for a slide to come (the core's `PictureRef`): its pixmap, named through
+/// Composite, which follows the window while it stays mapped and the same size, and what showing it
+/// needs.
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    /// The pixmap.
+    pub pixmap: u32,
+    /// Its depth.
+    pub depth: u8,
+    /// Its window's visual.
+    pub visual: Visualid,
+    /// Its size, in pixels.
+    pub size: (u16, u16),
+}
+
+/// Holds `top`'s picture: its pixmap named, to show in the overlay until [`release`]d.
+pub fn hold(x: &X, top: Window) -> Result<Held, Error> {
+    let pixmap = x.conn.generate_id()?;
+    x.conn.composite_name_window_pixmap(top, pixmap)?;
+    let attrs = x.conn.get_window_attributes(top)?.reply()?;
+    let g = x.conn.get_geometry(top)?.reply()?;
+    Ok(Held {
+        pixmap,
+        depth: g.depth,
+        visual: attrs.visual,
+        size: (g.width, g.height),
+    })
+}
+
+/// Lets a held picture go.
+pub fn release(x: &X, held: Held) -> Result<(), Error> {
+    x.conn.free_pixmap(held.pixmap)?;
+    x.conn.flush()?;
+    Ok(())
 }
 
 impl Overlay {
     /// An overlay over `area` (pixels, the screen's top left), not yet shown.
     pub fn new(x: &X, area: Rect) -> Result<Self, Error> {
-        let visual = argb_visual(x).ok_or("no 32-bit visual")?;
+        let visual = x.argb_visual().ok_or("no 32-bit visual")?;
         let colormap = x.conn.generate_id()?;
         x.conn
             .create_colormap(ColormapAlloc::NONE, colormap, x.root, visual)?;
@@ -84,6 +110,23 @@ impl Overlay {
         })
     }
 
+    /// The part of the screen it covers.
+    pub fn area(&self) -> Rect {
+        self.area
+    }
+
+    /// Where the picture is, while one shows.
+    pub fn picture_at(&self, x: &X) -> Option<Rect> {
+        let p = self.picture.as_ref()?;
+        let g = x.conn.get_geometry(p.window).ok()?.reply().ok()?;
+        Some(Rect::new(
+            self.area.x + g.x as f64,
+            self.area.y + g.y as f64,
+            g.width as f64,
+            g.height as f64,
+        ))
+    }
+
     /// The overlay's window.
     pub fn window(&self) -> Window {
         self.window
@@ -93,14 +136,22 @@ impl Overlay {
     /// other window. The picture is the window's pixmap as it is now, named through Composite, and
     /// stays as it is while the window goes out of sight.
     pub fn show(&mut self, x: &X, top: Window, at: Rect) -> Result<(), Error> {
+        let held = hold(x, top)?;
+        self.show_held(x, &held, at)?;
+        if let Some(p) = self.picture.as_mut() {
+            p.owned = true;
+        }
+        Ok(())
+    }
+
+    /// Shows `held` at `at` (pixels, the screen's top left), above every other window; it stays
+    /// the caller's to [`release`].
+    pub fn show_held(&mut self, x: &X, held: &Held, at: Rect) -> Result<(), Error> {
         self.hide_picture(x)?;
-        let pixmap = x.conn.generate_id()?;
-        x.conn.composite_name_window_pixmap(top, pixmap)?;
-        let attrs = x.conn.get_window_attributes(top)?.reply()?;
-        let depth = x.conn.get_geometry(top)?.reply()?.depth;
+        let (pixmap, depth) = (held.pixmap, held.depth);
         let colormap = x.conn.generate_id()?;
         x.conn
-            .create_colormap(ColormapAlloc::NONE, colormap, x.root, attrs.visual)?;
+            .create_colormap(ColormapAlloc::NONE, colormap, x.root, held.visual)?;
         let window = x.conn.generate_id()?;
         x.conn.create_window(
             depth,
@@ -112,7 +163,7 @@ impl Overlay {
             at.h as u16,
             0,
             WindowClass::INPUT_OUTPUT,
-            attrs.visual,
+            held.visual,
             &CreateWindowAux::new()
                 .background_pixmap(pixmap)
                 .border_pixel(0)
@@ -125,7 +176,11 @@ impl Overlay {
             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
         )?;
         x.conn.flush()?;
-        self.picture = Some(Picture { window, pixmap });
+        self.picture = Some(Picture {
+            window,
+            pixmap,
+            owned: false,
+        });
         Ok(())
     }
 
@@ -151,7 +206,9 @@ impl Overlay {
     fn hide_picture(&mut self, x: &X) -> Result<(), Error> {
         if let Some(p) = self.picture.take() {
             x.conn.destroy_window(p.window)?;
-            x.conn.free_pixmap(p.pixmap)?;
+            if p.owned {
+                x.conn.free_pixmap(p.pixmap)?;
+            }
         }
         Ok(())
     }

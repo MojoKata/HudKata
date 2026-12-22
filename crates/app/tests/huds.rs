@@ -845,6 +845,86 @@ mod mac {
         );
         run.app = None;
 
+        // R7.2: the Settings window, a program of its own (`hudkata settings`): it opens, drawn;
+        // Discard closes it with nothing written; Save writes the settings and closes it.
+        let _ = std::fs::remove_file(dir.join("settings.json"));
+        let settings_window = |run: &Run, n: usize| {
+            let file = std::fs::File::create(run.dir.join(format!("settings-{n}.err")))
+                .map(Stdio::from)
+                .unwrap_or(Stdio::null());
+            let child = Command::new(APP)
+                .arg("settings")
+                .env("HUDKATA_STORE", run.dir.join("kept.json"))
+                .stderr(file)
+                .spawn();
+            let mut child = child.ok()?;
+            let pid = child.id() as i32;
+            let mut found = None;
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            while Instant::now() < end && found.is_none() {
+                found = windows::windows(pid)
+                    .into_iter()
+                    .filter_map(windows::window)
+                    .find(|w| w.title == "HudKata Settings")
+                    .map(|w| w.frame);
+                sleep(200);
+            }
+            match found {
+                Some(frame) => Some((child, frame)),
+                None => {
+                    let _ = child.kill();
+                    None
+                }
+            }
+        };
+        // Button `n` from the right (0, Save; 1, Discard), as the window lays them out.
+        let button = |f: hudkata_core::geometry::Rect, n: f64| {
+            let (bw, bh, margin, gap) = (84.0, 28.0, 12.0, 8.0);
+            (
+                f.x + f.w - margin - bw / 2.0 - n * (bw + gap),
+                f.y + f.h - margin - bh / 2.0,
+            )
+        };
+        let closes = |child: &mut Child| {
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            while Instant::now() < end {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return true;
+                }
+                sleep(100);
+            }
+            let _ = child.kill();
+            false
+        };
+        let opened = settings_window(&run, 0);
+        run.check(
+            "the Settings window opens",
+            opened.is_some(),
+            json!(opened.as_ref().map(|(_, f)| [f.x, f.y, f.w, f.h])),
+        );
+        if let Some((mut child, f)) = opened {
+            sleep(1000);
+            run.shot("settings", (f.x, f.y, f.w, f.h));
+            synth::click(button(f, 1.0));
+            let closed = closes(&mut child);
+            run.check(
+                "Discard closes it, nothing written",
+                closed && !dir.join("settings.json").exists(),
+                json!({ "closed": closed }),
+            );
+        }
+        if let Some((mut child, f)) = settings_window(&run, 1) {
+            sleep(1000);
+            synth::click(button(f, 0.0));
+            let closed = closes(&mut child);
+            let written = std::fs::read_to_string(dir.join("settings.json")).ok();
+            run.check(
+                "Save writes the settings and closes it",
+                closed && written.is_some(),
+                json!({ "closed": closed, "settings": written }),
+            );
+        }
+
         let mut errors = String::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             if e.path().extension().is_some_and(|x| x == "err") {

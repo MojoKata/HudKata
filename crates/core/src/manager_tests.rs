@@ -106,7 +106,10 @@ fn starting_places_the_hud_window_and_the_menu() {
             MenuEntry::Separator => None,
         })
         .collect();
-    assert_eq!(titles, vec!["Make the front window a HUD", "Quit"]);
+    assert_eq!(
+        titles,
+        vec!["Make the front window a HUD", "Settings…", "Quit"]
+    );
 }
 
 /// R3.1, R10.2, R10.5: the prefix opens HUD mode, remembering the focused window; Esc closes it.
@@ -413,12 +416,19 @@ fn the_hud_window_opens_hud_mode_and_has_quit() {
     m.handle(Event::HudWindowClick);
     m.handle(Event::HudWindowMenu);
     assert!(!m.mode_open(), "its menu closes HUD mode first");
+    let settings = MenuEntry::Item {
+        title: "Settings…".into(),
+        checked: false,
+        choice: Choice::Settings,
+    };
     let quit = MenuEntry::Item {
         title: "Quit HudKata".into(),
         checked: false,
         choice: Choice::Quit,
     };
-    assert_eq!(m.driver().menu, Some(vec![quit]));
+    assert_eq!(m.driver().menu, Some(vec![settings, quit]));
+    m.handle(Event::Chose(Choice::Settings));
+    assert!(m.driver().calls.iter().any(|c| c == "settings"));
 }
 
 /// R2.5, R8.4: ⌫ gives the HUD back, its window where it was before, its picture let go.
@@ -931,4 +941,143 @@ fn the_mouse_on_the_rings_holds_hud_mode_open() {
     m.handle(Event::ModeKey(KeyPress::plain(Key::Escape)));
     assert!(!m.mode_open());
     assert!(m.report().contains(r#""hovered":null"#));
+}
+
+/// R5.2, A4.1: where the platform hides no apps (Linux), an only window is parked past every display,
+/// out of the taskbar and the switcher while it's there, and listed again as it slides back in.
+#[test]
+fn where_apps_cant_be_hidden_an_only_window_is_parked_unlisted() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.away == Away::Parked, "{:?}", h.away);
+    assert!(!m.driver().app_hidden(TEXT));
+    assert_eq!(frame(&m, note).x, 1540.0, "past the display's right");
+    assert!(m.driver().unlisted.contains(&note));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert!(frame(&m, note).x < 1440.0);
+    assert!(!m.driver().unlisted.contains(&note));
+}
+
+/// R7.3, A4.1: quitting brings a parked window back, listed again.
+#[test]
+fn quitting_lists_a_parked_window_again() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().unlisted.contains(&note));
+    m.restore_all();
+    assert!(!m.driver().unlisted.contains(&note));
+    assert!(frame(&m, note).x < 1440.0);
+}
+
+/// R3.6: on Linux the prefix is Ctrl, Ctrl; Cmd, Cmd then does nothing.
+#[test]
+fn the_prefix_can_be_ctrl_ctrl() {
+    let (mut m, _, _) = setup();
+    m.set_prefix(crate::prefix::Modifier::Ctrl);
+    prefix(&mut m);
+    assert!(!m.mode_open(), "Cmd, Cmd isn't the prefix now");
+    for _ in 0..2 {
+        m.handle(Event::Flags(Modifiers::CTRL));
+        m.driver_mut().now += ms(50);
+        m.handle(Event::Flags(Modifiers::NONE));
+        m.driver_mut().now += ms(100);
+    }
+    assert!(m.mode_open());
+}
+
+/// R7.2, R3.6: the settings set the prefix, or none; the changes asked for are made once each.
+#[test]
+fn settings_set_the_prefix_and_requests_move_a_hud() {
+    use crate::settings::{Request, Settings};
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let none = Settings {
+        prefix: Some("none".into()),
+    };
+    m.handle(Event::Configure(none, crate::prefix::Modifier::Cmd));
+    prefix(&mut m);
+    assert!(!m.mode_open(), "no prefix");
+    m.handle(Event::Requested(vec![Request::Edge {
+        id: "1".into(),
+        edge: "left".into(),
+    }]));
+    assert_eq!(hud(&m, '1').edge, Edge::Left);
+    assert_eq!(frame(&m, note).x, 0.0, "docked on the left");
+    m.handle(Event::Configure(
+        Settings::default(),
+        crate::prefix::Modifier::Cmd,
+    ));
+    prefix(&mut m);
+    assert!(m.mode_open(), "back to the default prefix");
+}
+
+/// R7.2, R4.9: a pin asked for is what the HUD is to be: asked twice, it stays pinned; a request for
+/// a HUD that's gone does nothing.
+#[test]
+fn a_pin_request_sets_the_pin_once() {
+    use crate::settings::Request;
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    let pin = |on: bool| Request::Pin {
+        id: "1".into(),
+        pinned: on,
+    };
+    m.handle(Event::Requested(vec![pin(true), pin(true)]));
+    assert!(hud(&m, '1').pinned);
+    m.handle(Event::Requested(vec![pin(false)]));
+    assert!(!hud(&m, '1').pinned);
+    let before = m.driver().calls.len();
+    m.handle(Event::Requested(vec![Request::Edge {
+        id: "7".into(),
+        edge: "left".into(),
+    }]));
+    assert_eq!(m.driver().calls.len(), before, "no HUD 7: nothing done");
+}
+
+/// R3.6: Scroll Lock, or Pause, chosen as the prefix, is taken from the apps, and one tap of it opens
+/// and closes HUD mode; the modifiers' taps then don't; back to a modifier, the key is given back.
+#[test]
+fn a_single_tap_key_can_be_the_prefix() {
+    use crate::prefix::Solo;
+    use crate::settings::Settings;
+    let (mut m, _, _) = setup();
+    assert_eq!(m.driver().solo, None);
+    let set = |m: &mut Manager<Fake>, p: &str| {
+        m.handle(Event::Configure(
+            Settings {
+                prefix: Some(p.into()),
+            },
+            crate::prefix::Modifier::Cmd,
+        ))
+    };
+    set(&mut m, "scrolllock");
+    assert_eq!(m.driver().solo, Some(Solo::ScrollLock));
+    prefix(&mut m);
+    assert!(!m.mode_open(), "Cmd, Cmd isn't the prefix now");
+    let tap = |m: &mut Manager<Fake>, k: Solo| {
+        m.handle(Event::Solo(k, true));
+        m.driver_mut().now += ms(60);
+        m.handle(Event::Solo(k, false));
+        m.driver_mut().now += ms(100);
+    };
+    tap(&mut m, Solo::Pause);
+    assert!(!m.mode_open(), "Pause isn't the prefix");
+    tap(&mut m, Solo::ScrollLock);
+    assert!(m.mode_open());
+    tap(&mut m, Solo::ScrollLock);
+    assert!(!m.mode_open());
+    set(&mut m, "pause");
+    assert_eq!(m.driver().solo, Some(Solo::Pause));
+    tap(&mut m, Solo::Pause);
+    assert!(m.mode_open());
+    set(&mut m, "ctrl");
+    assert_eq!(m.driver().solo, None, "given back");
+    set(&mut m, "none");
+    assert_eq!(m.driver().solo, None);
 }

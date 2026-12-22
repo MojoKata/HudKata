@@ -42,6 +42,8 @@ pub struct MacDriver {
     picker: Picker,
     frames: Frames,
     notice: Notice,
+    /// The Settings window's process, while it runs (R7.2): one at a time.
+    settings: Option<std::process::Child>,
 }
 
 impl MacDriver {
@@ -59,6 +61,7 @@ impl MacDriver {
             picker: Picker::new(mtm),
             frames: Frames::default(),
             notice: Notice::new(mtm),
+            settings: None,
         }
     }
 
@@ -127,6 +130,13 @@ impl Driver for MacDriver {
     fn app_hidden(&self, app: Pid) -> bool {
         windows::app_hidden(app)
     }
+    fn hides_apps(&self) -> bool {
+        true
+    }
+    fn parking_spot(&self, displays: &[Display]) -> (f64, f64) {
+        hudkata_core::places::parking_corner(displays)
+    }
+    fn set_listed(&mut self, _w: WindowRef, _listed: bool) {}
     fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
         if windows::app_hidden(app) == hidden {
             return;
@@ -437,6 +447,24 @@ impl Driver for MacDriver {
     }
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
+    }
+    fn open_settings(&mut self) {
+        // The one it opened, still running: brought to the front.
+        if let Some(child) = self.settings.as_mut()
+            && matches!(child.try_wait(), Ok(None))
+        {
+            if let Some(app) = Self::running(child.id() as Pid) {
+                app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+            }
+            return;
+        }
+        // The Settings window: this program again, as `settings` (R7.2).
+        self.settings = std::env::current_exe()
+            .ok()
+            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+    }
+    fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
+        crate::hotkey::take(key);
     }
     fn quit(&mut self) {
         NSApplication::sharedApplication(self.mtm).terminate(None);

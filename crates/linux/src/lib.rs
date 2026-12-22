@@ -2,13 +2,20 @@
 //! A4.1's questions with, run by `tests/x11_calls.rs` under KWin: the windows and their frames
 //! ([`windows`]), moving, hiding and the focus through EWMH, the prefix's taps from XInput 2's raw key
 //! events ([`keys`]), a window's picture from the Composite extension ([`picture`]), the slide in
-//! HudKata's overlay ([`overlay`], [`slide`]), and staying docked ([`docked`]).
+//! HudKata's overlay ([`overlay`], [`slide`]), staying docked ([`docked`]), and HudKata's own windows,
+//! drawn in Rust ([`draw`], [`panel`]): the HUD window ([`hudwindow`]), a HUD's frame, the id picker
+//! and a sector's label ([`views`]).
 #![cfg(target_os = "linux")]
 
 pub mod docked;
+pub mod draw;
+pub mod driver;
+pub mod hudwindow;
 pub mod keys;
 pub mod overlay;
+pub mod panel;
 pub mod picture;
 pub mod slide;
+pub mod views;
 pub mod windows;
 pub mod x;

@@ -25,7 +25,9 @@ import areas
 REPO = "MojoKata/HudKata"
 WORKFLOW = "ci.yml"
 JOB = "unit (ubuntu-24.04)"
-LOOK_BACK = 10  # master's runs looked through for one whose job passed
+LOOK_BACK = 10  # master's runs looked through for one whose job passed, and shortcut runs followed
+# what the CI shortcut's step says when its tree passed already (agents/skills/pr-stack/same_tree.py)
+TESTED_IN = re.compile(r"passed in run (\d+); the parts are skipped")
 MOVE = 0.5  # points, in lines or in regions, for an area's row
 TOTAL = "all"
 BANDS = ((95.0, "⭐"), (80.0, "🟢"), (60.0, "🟡"), (0.0, "🔴"))
@@ -72,17 +74,35 @@ def master_run():
     sys.exit(f"no run of master in the last {LOOK_BACK} whose {JOB} job passed")
 
 
+def tested_in(run):
+    """The run whose tree `run` matched, when its `tested` job found one and the rest were skipped
+    (the pr-stack skill's CI shortcut, docs/process/testing.md, "CI"); else None."""
+    jobs = json.loads(gh("run", "view", str(run), "--repo", REPO, "--json", "jobs"))["jobs"]
+    job = next((j for j in jobs if j["name"] == "tested" and j["conclusion"] == "success"), None)
+    if not job:
+        return None
+    log = gh("run", "view", "--repo", REPO, "--job", str(job["databaseId"]), "--log")
+    m = TESTED_IN.search(log)
+    return int(m.group(1)) if m else None
+
+
 def pr_run(pr):
-    """The pull request's run on its head commit: its id and log."""
+    """The pull request's run on its head commit: its id and log. A run the CI shortcut passed
+    has the log of the run that tested the same tree."""
     head = json.loads(gh("pr", "view", str(pr), "--repo", REPO, "--json", "headRefOid"))["headRefOid"]
     runs = json.loads(gh("run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--commit", head,
                          "--event", "pull_request", "--limit", "1", "--json", "databaseId"))
     if not runs:
         sys.exit(f"no run of #{pr}'s head {head[:7]} yet")
-    log = job_log(runs[0]["databaseId"])
-    if log is None:
-        sys.exit(f"#{pr}'s run {runs[0]['databaseId']}: its {JOB} job hasn't passed")
-    return runs[0]["databaseId"], log
+    run = runs[0]["databaseId"]
+    for _ in range(LOOK_BACK):
+        log = job_log(run)
+        if log is not None:
+            return run, log
+        run = tested_in(run)
+        if run is None:
+            break
+    sys.exit(f"#{pr}'s run {runs[0]['databaseId']}: its {JOB} job hasn't passed")
 
 
 def touched(pr):

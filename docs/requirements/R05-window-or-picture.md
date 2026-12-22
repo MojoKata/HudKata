@@ -23,8 +23,10 @@ parked once it is still. While another app's panel holds the keyboard without th
 active one (iTerm2's hotkey window), an only window is parked too, its app hidden only once the panel
 lets the keyboard go: hiding the active app would make the system activate another, and the panel,
 losing the keyboard, would close. When the window of a HUD whose app HudKata hid closes, HudKata
-shows the app again. A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
-platform uses.
+shows the app again. On Linux, which hides no apps, every HUD's window is parked past every display,
+and left out of the taskbar, the pager and the window switcher while it's there, so nothing lists a
+window that can't be seen (the owner, Dec 21). A window is never minimized, whose animation shows.
+A2.3, A3.5 and A4 say which means each platform uses.
 
 R5.3. **The handover.** A picture slide hands over to the real window without a visible step:
 

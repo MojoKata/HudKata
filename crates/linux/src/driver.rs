@@ -1,0 +1,1488 @@
+//! The core's driver on Linux, X11 (A4.1): the [`Driver`] trait over the pieces of this crate, and
+//! the events X tells HudKata, translated for the core ([`LinuxDriver::translate`]). Events and timers
+//! wait in a queue of their own ([`post`], [`due`]): what's posted while the core handles one waits its
+//! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use hudkata_core::driver::{
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView,
+    Timer, Window, WindowRef,
+};
+use hudkata_core::frame as framing;
+use hudkata_core::geometry::Rect;
+use hudkata_core::id::HudId;
+use hudkata_core::picker::{self, RADIUS};
+use hudkata_core::places::Display;
+use hudkata_core::rings::QUARTER;
+use hudkata_core::slide::{Direction, Edge, Slide, SlideDuration};
+use x11rb::connection::Connection;
+use x11rb::protocol::Event as XEvent;
+use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
+};
+
+use crate::draw::Fonts;
+use crate::hudwindow::{self, DROPS, HudWindow};
+use crate::keys::{Keys, Raw};
+use crate::overlay::{self, Held, Overlay};
+use crate::panel::Panel;
+use crate::slide::FRAME;
+use crate::views;
+use crate::x::X;
+
+/// A time the driver set: the core's, or its own.
+#[derive(Clone, Debug)]
+enum Due {
+    Core(Timer),
+    HideNotice,
+    /// A sector's label, if the mouse still rests on it (R10.3): its id and the hover it was set for.
+    Label(HudId, u64),
+    /// The next frame of the picker's pulse (R10.6).
+    Pulse,
+}
+
+/// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
+/// part of the work area (`_NET_WORKAREA`) as what's usable. None at all, the whole screen.
+pub fn displays(x: &X) -> Vec<Display> {
+    let usable = x.workarea().unwrap_or_else(|| screen(x));
+    let monitors = x
+        .conn
+        .randr_get_monitors(x.root, true)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.monitors)
+        .unwrap_or_default();
+    let mut found: Vec<(Display, bool)> = monitors
+        .iter()
+        .map(|m| {
+            let frame = Rect::new(m.x as f64, m.y as f64, m.width as f64, m.height as f64);
+            let name = x
+                .conn
+                .get_atom_name(m.name)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                .unwrap_or_else(|| "display".into());
+            let display = Display {
+                key: name.clone(),
+                name,
+                frame,
+                usable: overlap(frame, usable).unwrap_or(frame),
+                scale: 1.0,
+            };
+            (display, m.primary)
+        })
+        .collect();
+    // The main display first, as the core takes them.
+    found.sort_by_key(|(_, primary)| !primary);
+    let mut out: Vec<Display> = found.into_iter().map(|(d, _)| d).collect();
+    if out.is_empty() {
+        let frame = screen(x);
+        out.push(Display {
+            key: "screen".into(),
+            name: "screen".into(),
+            frame,
+            usable,
+            scale: 1.0,
+        });
+    }
+    out
+}
+
+/// The whole screen, every display in it.
+fn screen(x: &X) -> Rect {
+    Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64)
+}
+
+/// How far the mouse moves, with the press that opened a menu held, before its release chooses.
+const MENU_SLOP: f64 = 4.0;
+
+/// How many times, `GRAB_WAIT` apart, a menu tries for the pointer and keyboard another client holds.
+const GRAB_TRIES: usize = 10;
+const GRAB_WAIT: Duration = Duration::from_millis(20);
+
+/// Where a menu opened at `at` may go: the usable part of the display under it, if one is.
+fn menu_area(displays: &[Display], at: (f64, f64)) -> Option<Rect> {
+    displays
+        .iter()
+        .find(|d| {
+            let f = d.frame;
+            at.0 >= f.x && at.0 < f.x + f.w && at.1 >= f.y && at.1 < f.y + f.h
+        })
+        .map(|d| d.usable)
+}
+
+/// How long the mouse rests on a sector before its label shows (R10.3).
+const LABEL_DELAY: Duration = Duration::from_millis(500);
+/// The picker's pulse: a frame this often, a cycle this long (0.6 s each way, R10.6).
+const PULSE_FRAME: Duration = Duration::from_millis(50);
+const PULSE_CYCLE: f64 = 1.2;
+
+thread_local! {
+    static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    static TIMERS: RefCell<Vec<(Instant, Due)>> = const { RefCell::new(Vec::new()) };
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Posts `event`, to be handed to the core in its turn.
+pub fn post(event: Event) {
+    QUEUE.with(|q| q.borrow_mut().push_back(event));
+}
+
+/// The next event waiting, if one is.
+pub fn next() -> Option<Event> {
+    QUEUE.with(|q| q.borrow_mut().pop_front())
+}
+
+/// Marks the core as handling an event, or not: while it does, watched windows' moves are its own.
+pub fn set_busy(busy: bool) {
+    BUSY.with(|b| b.set(busy));
+}
+
+fn after(delay: Duration, due: Due) {
+    TIMERS.with(|t| t.borrow_mut().push((Instant::now() + delay, due)));
+}
+
+/// How long until the next timer is due, if one is set.
+pub fn until_due() -> Option<Duration> {
+    TIMERS.with(|t| {
+        t.borrow()
+            .iter()
+            .map(|(at, _)| at.saturating_duration_since(Instant::now()))
+            .min()
+    })
+}
+
+fn take_due() -> Vec<Due> {
+    TIMERS.with(|t| {
+        let now = Instant::now();
+        let mut t = t.borrow_mut();
+        let (due, later): (Vec<_>, Vec<_>) = t.drain(..).partition(|(at, _)| *at <= now);
+        *t = later;
+        due.into_iter().map(|(_, d)| d).collect()
+    })
+}
+
+/// A popup menu showing: its panel, its entries, each row's place and entry, the row lit, and
+/// whether the press that opened it is yet to be let go.
+struct Menu {
+    panel: Panel,
+    entries: Vec<MenuEntry>,
+    rows: Vec<(Rect, usize)>,
+    lit: Option<usize>,
+    /// The press that opened it, still held: where the mouse was then (root), if it was.
+    opening: Option<(f64, f64)>,
+}
+
+/// A press on one of HudKata's windows that may become a drag: the frame's tab.
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    id: HudId,
+    from: (f64, f64),
+    dragging: bool,
+}
+
+/// The driver.
+pub struct LinuxDriver {
+    x: X,
+    keys: Keys,
+    start: Instant,
+    store: PathBuf,
+    /// Watched windows, by their top-level (frame) window.
+    watched: HashMap<XWindow, WindowRef>,
+    pictures: HashMap<u64, Held>,
+    next_picture: u64,
+    overlay: Option<Overlay>,
+    hud_window: Option<HudWindow>,
+    mode: Vec<hudwindow::SectorView>,
+    hints: HashMap<HudId, String>,
+    mode_open: bool,
+    hovered: Option<Option<HudId>>,
+    hover_gen: u64,
+    pointer: (f64, f64),
+    label: Option<Panel>,
+    picker: Option<(Panel, (f64, f64))>,
+    picker_view: Option<PickerView>,
+    picker_hovered: Option<HudId>,
+    picker_since: Instant,
+    frames: HashMap<HudId, Panel>,
+    notice: Option<Panel>,
+    menu: Option<Menu>,
+    grab: Option<Grab>,
+    fonts: Fonts,
+    active: Option<XWindow>,
+    /// The Settings window's process, while it runs (R7.2): one at a time.
+    settings: Option<std::process::Child>,
+    /// The single-tap prefix's key, taken from the apps, and its keycode.
+    solo: Option<(hudkata_core::prefix::Solo, u8)>,
+    quit: bool,
+}
+
+impl LinuxDriver {
+    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`.
+    pub fn new(store: PathBuf) -> Result<Self, crate::x::Error> {
+        let x = X::connect()?;
+        let keys = Keys::listen(&x)?;
+        // A key held repeats as presses alone, then one release, not as press and release pairs that
+        // would each look like a tap of the single-tap prefix's key.
+        {
+            use x11rb::protocol::xkb::{self, ConnectionExt as _};
+            if x.conn
+                .xkb_use_extension(1, 0)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some()
+            {
+                let detect = xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT;
+                let _ = x.conn.xkb_per_client_flags(
+                    xkb::ID::USE_CORE_KBD.into(),
+                    detect,
+                    detect,
+                    xkb::BoolCtrl::from(0u32),
+                    xkb::BoolCtrl::from(0u32),
+                    xkb::BoolCtrl::from(0u32),
+                );
+            }
+        }
+        // The root's changes: the focus, the desktop, the client list; and the displays.
+        x.conn.change_window_attributes(
+            x.root,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )?;
+        let _ = x
+            .conn
+            .randr_select_input(x.root, x11rb::protocol::randr::NotifyMask::SCREEN_CHANGE);
+        x.conn.flush()?;
+        let active = x.active();
+        Ok(Self {
+            x,
+            keys,
+            start: Instant::now(),
+            store,
+            watched: HashMap::new(),
+            pictures: HashMap::new(),
+            next_picture: 0,
+            overlay: None,
+            hud_window: None,
+            mode: Vec::new(),
+            hints: HashMap::new(),
+            mode_open: false,
+            hovered: None,
+            hover_gen: 0,
+            pointer: (0.0, 0.0),
+            label: None,
+            picker: None,
+            picker_view: None,
+            picker_hovered: None,
+            picker_since: Instant::now(),
+            frames: HashMap::new(),
+            notice: None,
+            menu: None,
+            grab: None,
+            fonts: Fonts::new(),
+            active,
+            settings: None,
+            solo: None,
+            quit: false,
+        })
+    }
+
+    /// The X session.
+    pub fn x(&self) -> &X {
+        &self.x
+    }
+
+    /// Whether the core asked to quit.
+    pub fn quitting(&self) -> bool {
+        self.quit
+    }
+
+    /// The timers that are due, as events for the core (and the driver's own, done here).
+    pub fn fire_due(&mut self) {
+        for d in take_due() {
+            match d {
+                Due::Core(t) => post(Event::Timer(t)),
+                Due::HideNotice => {
+                    if let Some(n) = self.notice.take() {
+                        let _ = n.hide(&self.x);
+                        let _ = self.x.conn.destroy_window(n.window);
+                    }
+                }
+                Due::Label(id, set_for) => {
+                    if set_for == self.hover_gen && self.hovered == Some(Some(id)) {
+                        self.show_label(id);
+                    }
+                }
+                Due::Pulse => {
+                    if self.picker.is_some() {
+                        self.draw_picker();
+                        after(PULSE_FRAME, Due::Pulse);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The core knows a window by its client window's X id, which lasts as long as the window does.
+    fn reference(w: XWindow) -> WindowRef {
+        WindowRef(u64::from(w))
+    }
+
+    fn client(&self, w: WindowRef) -> Option<XWindow> {
+        u32::try_from(w.0).ok()
+    }
+
+    fn clients_of(&self, app: Pid) -> Vec<XWindow> {
+        self.x
+            .clients()
+            .into_iter()
+            .filter(|w| self.x.pid(*w) == Some(app as u32))
+            .collect()
+    }
+
+    fn stacking(&self) -> Vec<XWindow> {
+        self.x.stacking()
+    }
+
+    fn class(&self, w: XWindow) -> Option<String> {
+        let r = self
+            .x
+            .conn
+            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+            .ok()?
+            .reply()
+            .ok()?;
+        // WM_CLASS is the instance, then the class, each ended by a zero.
+        let mut parts = r.value.split(|b| *b == 0).filter(|p| !p.is_empty());
+        let instance = parts.next();
+        parts
+            .next()
+            .or(instance)
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+    }
+
+    fn area(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.x.size.0 as f64, self.x.size.1 as f64)
+    }
+
+    fn mode_input(&self, panel: XWindow) {
+        // Only the quarter-disc and the rings take clicks: their circle, in rows.
+        use x11rb::protocol::shape::{self, ConnectionExt as _};
+        use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+        let outer = self
+            .mode
+            .iter()
+            .map(|v| v.sector.r1)
+            .fold(QUARTER, f64::max);
+        let mut rows = Vec::new();
+        let step = 4.0;
+        let mut dy = 0.0;
+        while dy < outer {
+            let half = (outer * outer - dy * dy).max(0.0).sqrt();
+            rows.push(Rectangle {
+                x: (DROPS - half).floor() as i16,
+                y: (DROPS - dy - step).floor() as i16,
+                width: half.ceil() as u16,
+                height: step as u16,
+            });
+            dy += step;
+        }
+        let _ = self.x.conn.shape_rectangles(
+            shape::SO::SET,
+            shape::SK::INPUT,
+            ClipOrdering::UNSORTED,
+            panel,
+            0,
+            0,
+            &rows,
+        );
+    }
+
+    fn grab_keyboard(&self, w: XWindow) {
+        let _ = self.x.conn.grab_keyboard(
+            false,
+            w,
+            x11rb::CURRENT_TIME,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        );
+        let _ = self.x.conn.flush();
+    }
+
+    /// Takes the pointer and the keyboard for `w` (a menu), trying for a while (`GRAB_TRIES`) while
+    /// another client holds them; false if it couldn't, with neither held.
+    fn take_input(&self, w: XWindow) -> bool {
+        use x11rb::protocol::xproto::GrabStatus;
+        for _ in 0..GRAB_TRIES {
+            let pointer = self
+                .x
+                .conn
+                .grab_pointer(
+                    false,
+                    w,
+                    EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                    x11rb::NONE,
+                    x11rb::NONE,
+                    x11rb::CURRENT_TIME,
+                )
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some_and(|r| r.status == GrabStatus::SUCCESS);
+            let keyboard = pointer
+                && self
+                    .x
+                    .conn
+                    .grab_keyboard(
+                        false,
+                        w,
+                        x11rb::CURRENT_TIME,
+                        GrabMode::ASYNC,
+                        GrabMode::ASYNC,
+                    )
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .is_some_and(|r| r.status == GrabStatus::SUCCESS);
+            if keyboard {
+                return true;
+            }
+            if pointer {
+                let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+            }
+            let _ = self.x.conn.flush();
+            std::thread::sleep(GRAB_WAIT);
+        }
+        false
+    }
+
+    fn ungrab_keyboard(&self) {
+        let _ = self.x.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+        let _ = self.x.conn.flush();
+    }
+
+    /// What `e` means to the core, if anything: the events to post.
+    pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
+        // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
+        // as its raw release doesn't while it is grabbed.
+        if let Some((key, code)) = self.solo {
+            match e {
+                XEvent::XinputRawKeyPress(k) | XEvent::XinputRawKeyRelease(k)
+                    if k.detail == code as u32 =>
+                {
+                    return vec![];
+                }
+                XEvent::KeyPress(k) if k.detail == code => return vec![Event::Solo(key, true)],
+                XEvent::KeyRelease(k) if k.detail == code => {
+                    return vec![Event::Solo(key, false)];
+                }
+                _ => {}
+            }
+        }
+        if let Some(raw) = self.keys.read(e) {
+            return match raw {
+                Raw::Flags(m) => vec![Event::Flags(m)],
+                Raw::KeyDown => vec![Event::KeyDown],
+                Raw::Solo(k, down) => vec![Event::Solo(k, down)],
+                Raw::Press => {
+                    let p = self
+                        .x
+                        .conn
+                        .query_pointer(self.x.root)
+                        .ok()
+                        .and_then(|c| c.reply().ok());
+                    p.map(|p| vec![Event::MouseDown(p.root_x as f64, p.root_y as f64)])
+                        .unwrap_or_default()
+                }
+            };
+        }
+        if self.menu.is_some() {
+            return self.in_menu(e);
+        }
+        let hud = self.hud_window.as_ref().map(|h| h.window());
+        let picker = self.picker.as_ref().map(|(p, _)| p.window);
+        match e {
+            XEvent::KeyPress(k) if self.keys.is_prefix_key(k.detail) => vec![],
+            XEvent::KeyPress(k) => {
+                let press = self.keys.press(k.detail, u16::from(k.state));
+                if picker.is_some() {
+                    vec![Event::PickerKey(press)]
+                } else if self.mode_open {
+                    vec![Event::ModeKey(press)]
+                } else {
+                    vec![]
+                }
+            }
+            XEvent::ButtonPress(b) if Some(b.event) == hud => {
+                if b.detail == 3 {
+                    let at = (b.event_x as f64, b.event_y as f64);
+                    match self
+                        .mode_open
+                        .then(|| hudwindow::sector_at(&self.mode, at.0, at.1))
+                        .flatten()
+                    {
+                        Some(id) => vec![Event::SectorMenu(id)],
+                        None => vec![Event::HudWindowMenu],
+                    }
+                } else {
+                    vec![]
+                }
+            }
+            XEvent::ButtonRelease(b) if Some(b.event) == hud && b.detail == 1 => {
+                let at = (b.event_x as f64, b.event_y as f64);
+                match self
+                    .mode_open
+                    .then(|| hudwindow::sector_at(&self.mode, at.0, at.1))
+                    .flatten()
+                {
+                    Some(id) => vec![Event::SectorClick(id)],
+                    None => vec![Event::HudWindowClick],
+                }
+            }
+            XEvent::MotionNotify(m) if Some(m.event) == hud && self.mode_open => {
+                self.pointer = (m.root_x as f64, m.root_y as f64);
+                let at = hudwindow::sector_at(&self.mode, m.event_x as f64, m.event_y as f64);
+                if self.hovered == Some(at) {
+                    return vec![];
+                }
+                self.hover(at);
+                vec![Event::ModePointer(at)]
+            }
+            XEvent::ButtonRelease(b) if Some(b.event) == picker && b.detail == 1 => {
+                let side = (RADIUS + 2.0) * 2.0;
+                let (cx, cy) = (b.event_x as f64 - side / 2.0, side / 2.0 - b.event_y as f64);
+                picker::hit(&picker::layout(), cx, cy)
+                    .map(|id| vec![Event::PickerClick(id)])
+                    .unwrap_or_default()
+            }
+            XEvent::MotionNotify(m) if Some(m.event) == picker => {
+                let side = (RADIUS + 2.0) * 2.0;
+                let (cx, cy) = (m.event_x as f64 - side / 2.0, side / 2.0 - m.event_y as f64);
+                let at = picker::hit(&picker::layout(), cx, cy);
+                if at != self.picker_hovered {
+                    self.picker_hovered = at;
+                    self.draw_picker();
+                }
+                vec![Event::PickerNear]
+            }
+            XEvent::ButtonPress(b) => {
+                let Some(id) = self.frame_of(b.event) else {
+                    return vec![];
+                };
+                if b.detail == 3 {
+                    return vec![Event::TabMenu(id)];
+                }
+                self.grab = Some(Grab {
+                    id,
+                    from: (b.root_x as f64, b.root_y as f64),
+                    dragging: false,
+                });
+                vec![Event::TabGrab(id, true)]
+            }
+            XEvent::MotionNotify(m) => {
+                let Some(g) = self.grab.as_mut() else {
+                    return vec![];
+                };
+                let (dx, dy) = (m.root_x as f64 - g.from.0, m.root_y as f64 - g.from.1);
+                if !g.dragging && dx.hypot(dy) < framing::CLICK_SLOP {
+                    return vec![];
+                }
+                g.dragging = true;
+                vec![Event::TabDrag(g.id, dx, dy)]
+            }
+            XEvent::ButtonRelease(_) => {
+                let Some(g) = self.grab.take() else {
+                    return vec![];
+                };
+                let mut out = vec![Event::TabGrab(g.id, false)];
+                if !g.dragging {
+                    out.push(Event::TabClick(g.id));
+                }
+                out
+            }
+            XEvent::ConfigureNotify(c) => {
+                let Some(w) = self.watched.get(&c.window).copied() else {
+                    return vec![];
+                };
+                if BUSY.with(|b| b.get()) {
+                    return vec![];
+                }
+                vec![Event::Moved(w), Event::Resized(w)]
+            }
+            XEvent::DestroyNotify(d) => {
+                let gone = self.watched.remove(&d.window);
+                gone.map(|w| vec![Event::Closed(w)]).unwrap_or_default()
+            }
+            XEvent::UnmapNotify(u) => {
+                // A client window unmapped and gone from the list: closed.
+                let Some(w) = self.watched.get(&u.window).copied() else {
+                    return vec![];
+                };
+                let client = self.client(w);
+                if client.is_some_and(|c| !self.x.clients().contains(&c)) {
+                    self.watched.remove(&u.window);
+                    return vec![Event::Closed(w)];
+                }
+                vec![]
+            }
+            XEvent::PropertyNotify(p) if p.window == self.x.root => {
+                if p.atom == self.x.atoms._NET_ACTIVE_WINDOW {
+                    let now = self.x.active();
+                    let before = std::mem::replace(&mut self.active, now);
+                    let mut out = Vec::new();
+                    for w in [before, now].into_iter().flatten() {
+                        if let Some(pid) = self.x.pid(w) {
+                            let e = Event::FocusMoved(pid as Pid);
+                            if !out.contains(&e) {
+                                out.push(e);
+                            }
+                        }
+                    }
+                    if (self.mode_open || picker.is_some()) && now != before {
+                        // A click elsewhere gave another window the focus: as the Mac's HUD window
+                        // resigning the keyboard (R10.5).
+                        out.push(Event::HudWindowResigned);
+                    }
+                    return out;
+                }
+                let name = self
+                    .x
+                    .conn
+                    .get_atom_name(p.atom)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                    .unwrap_or_default();
+                if name == "_NET_CURRENT_DESKTOP" {
+                    return vec![Event::SpaceChanged];
+                }
+                if name == "_NET_WORKAREA" {
+                    return vec![Event::DisplaysChanged];
+                }
+                vec![]
+            }
+            XEvent::RandrScreenChangeNotify(_) => vec![Event::DisplaysChanged],
+            _ => vec![],
+        }
+    }
+
+    /// What `e` does while a menu shows: the mouse lights a row, a click or Return picks it (posting
+    /// its choice), the arrows move the light, and Esc or a press outside closes it.
+    fn in_menu(&mut self, e: &XEvent) -> Vec<Event> {
+        let Some(m) = self.menu.as_mut() else {
+            return vec![];
+        };
+        let row_at = |m: &Menu, x: f64, y: f64| {
+            m.rows
+                .iter()
+                .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+                .map(|(_, i)| *i)
+        };
+        let inside = |m: &Menu, x: f64, y: f64| {
+            x >= 0.0 && y >= 0.0 && x < m.panel.frame.w && y < m.panel.frame.h
+        };
+        // Where the mouse is on the menu, from where it is on the screen: a press or release may come
+        // to another window of HudKata's, the one clicked to open it, before the menu has the pointer.
+        let local =
+            |m: &Menu, rx: i16, ry: i16| (rx as f64 - m.panel.frame.x, ry as f64 - m.panel.frame.y);
+        let mut chose = None;
+        let mut close = false;
+        let mut lit = m.lit;
+        match e {
+            XEvent::MotionNotify(v) => {
+                let (x, y) = local(m, v.root_x, v.root_y);
+                lit = row_at(m, x, y);
+            }
+            XEvent::ButtonPress(b) => {
+                let (x, y) = local(m, b.root_x, b.root_y);
+                if !inside(m, x, y) {
+                    close = true;
+                }
+            }
+            XEvent::ButtonRelease(b) => {
+                let (x, y) = local(m, b.root_x, b.root_y);
+                // The release of the press that opened it, the mouse not moved to a row: it stays
+                // open, though a menu kept on the screen may have opened under the mouse.
+                let unmoved = m.opening.is_some_and(|(ox, oy)| {
+                    (b.root_x as f64 - ox).abs() < MENU_SLOP
+                        && (b.root_y as f64 - oy).abs() < MENU_SLOP
+                });
+                match row_at(m, x, y) {
+                    _ if unmoved => {}
+                    Some(i) => chose = Some(i),
+                    None if m.opening.is_some() => {}
+                    None => close = !inside(m, x, y),
+                }
+                m.opening = None;
+            }
+            XEvent::KeyPress(k) if !self.keys.is_prefix_key(k.detail) => {
+                use hudkata_core::driver::Key;
+                let rows: Vec<usize> = m.rows.iter().map(|(_, i)| *i).collect();
+                let at = lit.and_then(|l| rows.iter().position(|r| *r == l));
+                match self.keys.press(k.detail, u16::from(k.state)).key {
+                    Key::Escape => close = true,
+                    Key::Return => chose = lit,
+                    Key::Down => {
+                        lit = rows
+                            .get(at.map_or(0, |a| (a + 1).min(rows.len() - 1)))
+                            .copied()
+                    }
+                    Key::Up => lit = rows.get(at.map_or(0, |a| a.saturating_sub(1))).copied(),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        if let Some(i) = chose {
+            let choice = match m.entries.get(i) {
+                Some(MenuEntry::Item { choice, .. }) => Some(choice.clone()),
+                _ => None,
+            };
+            self.close_menu();
+            return choice.map(|c| vec![Event::Chose(c)]).unwrap_or_default();
+        }
+        if close {
+            self.close_menu();
+            return vec![];
+        }
+        if lit != m.lit {
+            m.lit = lit;
+            let entries = m.entries.clone();
+            if let Some((canvas, _)) = views::menu(&mut self.fonts, &entries, lit)
+                && let Some(m) = self.menu.as_ref()
+            {
+                let _ = m.panel.show(&self.x, &canvas);
+            }
+        }
+        vec![]
+    }
+
+    /// Whether any mouse button is held.
+    fn any_button(&self) -> bool {
+        self.x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|p| u16::from(p.mask) & (0x1f << 8) != 0)
+    }
+
+    fn close_menu(&mut self) {
+        let Some(m) = self.menu.take() else { return };
+        let _ = m.panel.hide(&self.x);
+        let _ = self.x.conn.destroy_window(m.panel.window);
+        let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+        // The keyboard back to what held it: HUD mode, the picker, or nothing.
+        match (
+            self.picker.as_ref(),
+            self.mode_open,
+            self.hud_window.as_ref(),
+        ) {
+            (Some((p, _)), _, _) => self.grab_keyboard(p.window),
+            (None, true, Some(h)) => self.grab_keyboard(h.window()),
+            _ => self.ungrab_keyboard(),
+        }
+        let _ = self.x.conn.flush();
+    }
+
+    /// The mouse onto sector `at`, or off the sectors: HUD mode redrawn with it brightened, and its
+    /// label shown, at once if one showed already, else once the mouse rests (R10.3).
+    fn hover(&mut self, at: Option<HudId>) {
+        self.hovered = Some(at);
+        self.hover_gen += 1;
+        if let Some(h) = self.hud_window.as_mut() {
+            let _ = h.open(&self.x, &self.mode, at);
+        }
+        let showing = self.label.is_some();
+        self.hide_label();
+        match at {
+            Some(id) if showing => self.show_label(id),
+            Some(id) => after(LABEL_DELAY, Due::Label(id, self.hover_gen)),
+            None => {}
+        }
+    }
+
+    fn show_label(&mut self, id: HudId) {
+        let Some(text) = self.hints.get(&id).cloned() else {
+            return;
+        };
+        let Some(canvas) = views::label(&mut self.fonts, &text, id) else {
+            return;
+        };
+        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
+        // Above and left of the mouse, toward the display's middle, on the screen.
+        let area = self.area();
+        let x = (self.pointer.0 - w - 6.0).clamp(area.x + 4.0, area.x + area.w - w - 4.0);
+        let y = (self.pointer.1 - h - 14.0).clamp(area.y + 4.0, area.y + area.h - h - 4.0);
+        if let Ok(p) = Panel::new(&self.x, Rect::new(x, y, w, h), false) {
+            let _ = p.show(&self.x, &canvas);
+            self.label = Some(p);
+        }
+    }
+
+    fn hide_label(&mut self) {
+        if let Some(p) = self.label.take() {
+            let _ = p.hide(&self.x);
+            let _ = self.x.conn.destroy_window(p.window);
+            let _ = self.x.conn.flush();
+        }
+    }
+
+    /// The picker drawn as it is now: the id under the mouse, the pulse's phase (R10.6).
+    fn draw_picker(&mut self) {
+        let (Some((panel, _)), Some(view)) = (self.picker.as_ref(), self.picker_view.as_ref())
+        else {
+            return;
+        };
+        let t = self.picker_since.elapsed().as_secs_f64() / PULSE_CYCLE;
+        let pulse = (1.0 - (t * std::f64::consts::TAU).cos()) / 2.0;
+        let hovered = self.picker_hovered.filter(|h| !view.used.contains(h));
+        if let Some(canvas) =
+            views::picker(&mut self.fonts, view.current, &view.used, hovered, pulse)
+        {
+            let _ = panel.show(&self.x, &canvas);
+        }
+    }
+
+    fn frame_of(&self, w: XWindow) -> Option<HudId> {
+        self.frames
+            .iter()
+            .find(|(_, p)| p.window == w)
+            .map(|(id, _)| *id)
+    }
+
+    /// Reads X's events for `seconds`, posting what they mean (a slide, a wait for a window to move).
+    fn read_for(&mut self, seconds: f64) {
+        let end = Instant::now() + Duration::from_secs_f64(seconds);
+        loop {
+            while let Ok(Some(e)) = self.x.conn.poll_for_event() {
+                for ev in self.translate(&e) {
+                    post(ev);
+                }
+            }
+            if Instant::now() >= end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2).min(end - Instant::now()));
+        }
+    }
+
+    fn slide_overlay(&mut self, from: Rect, to: Rect, direction: Direction, duration: Duration) {
+        let Some(overlay) = self.overlay.as_ref() else {
+            return;
+        };
+        let Some(d) = SlideDuration::new(duration) else {
+            let _ = overlay.move_to(&self.x, to);
+            return;
+        };
+        let (beyond, shown) = match direction {
+            Direction::In => (from, to),
+            Direction::Out => (to, from),
+        };
+        let slide = Slide::new(direction, Duration::ZERO, d);
+        let start = Instant::now();
+        let mut next = start;
+        loop {
+            let now = start.elapsed();
+            let _ = overlay.move_to(&self.x, slide.frame(now, beyond, shown));
+            if slide.finished(now) {
+                break;
+            }
+            next += FRAME;
+            if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+        }
+    }
+}
+
+fn read_proc_start(pid: Pid) -> Option<f64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after = stat.rsplit_once(')')?.1;
+    let ticks: f64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    let boot = std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("btime ")
+                .and_then(|v| v.trim().parse::<f64>().ok())
+        })?;
+    Some(boot + ticks / 100.0)
+}
+
+impl Driver for LinuxDriver {
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+    fn log(&mut self, text: &str) {
+        println!("{text}");
+    }
+    fn after(&mut self, delay: Duration, timer: Timer) {
+        after(delay, Due::Core(timer));
+    }
+    fn pump(&mut self, seconds: f64) {
+        self.read_for(seconds);
+    }
+
+    fn displays(&self) -> Vec<Display> {
+        displays(&self.x)
+    }
+    fn dock(&self) -> Option<Rect> {
+        None
+    }
+
+    fn our_app(&self) -> Pid {
+        std::process::id() as Pid
+    }
+    fn keyboard_app(&self) -> Option<Pid> {
+        self.x
+            .active()
+            .and_then(|w| self.x.pid(w))
+            .map(|p| p as Pid)
+    }
+    fn frontmost_app(&self) -> Option<Pid> {
+        self.keyboard_app()
+    }
+    fn activate(&mut self, app: Pid) {
+        if let Some(w) = self.focused_window(app).and_then(|w| self.client(w)) {
+            let _ = self.x.activate(w);
+        }
+    }
+    fn app_hidden(&self, _app: Pid) -> bool {
+        false
+    }
+    fn set_app_hidden(&mut self, _app: Pid, _hidden: bool) {}
+    fn hides_apps(&self) -> bool {
+        false
+    }
+    fn parking_spot(&self, displays: &[Display]) -> (f64, f64) {
+        let right = displays
+            .iter()
+            .map(|d| d.frame.x + d.frame.w)
+            .fold(self.x.size.0 as f64, f64::max);
+        (right + 100.0, 0.0)
+    }
+    fn set_listed(&mut self, w: WindowRef, listed: bool) {
+        if let Some(c) = self.client(w) {
+            let _ = self.x.set_listed(c, listed);
+        }
+    }
+    fn app_name(&self, app: Pid) -> Option<String> {
+        if let Some(w) = self.clients_of(app).first()
+            && let Some(c) = self.class(*w)
+        {
+            return Some(c);
+        }
+        std::fs::read_to_string(format!("/proc/{app}/comm"))
+            .ok()
+            .map(|s| s.trim().to_string())
+    }
+    fn bundle(&self, app: Pid) -> Option<String> {
+        self.clients_of(app).first().and_then(|w| self.class(*w))
+    }
+    fn apps_with(&self, bundle: &str) -> Vec<Pid> {
+        let mut out: Vec<Pid> = self
+            .x
+            .clients()
+            .into_iter()
+            .filter(|w| self.class(*w).as_deref() == Some(bundle))
+            .filter_map(|w| self.x.pid(w).map(|p| p as Pid))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+    fn started(&self, app: Pid) -> Option<f64> {
+        read_proc_start(app)
+    }
+
+    fn focused_window(&self, app: Pid) -> Option<WindowRef> {
+        let active = self
+            .x
+            .active()
+            .filter(|w| self.x.pid(*w) == Some(app as u32));
+        let w = active.or_else(|| {
+            self.stacking()
+                .into_iter()
+                .rev()
+                .find(|w| self.x.pid(*w) == Some(app as u32))
+        })?;
+        Some(Self::reference(w))
+    }
+    fn windows(&self, app: Pid) -> Vec<WindowRef> {
+        self.clients_of(app)
+            .into_iter()
+            .map(Self::reference)
+            .collect()
+    }
+    fn window(&self, w: WindowRef) -> Option<Window> {
+        let c = self.client(w)?;
+        if !self.x.clients().contains(&c) {
+            return None;
+        }
+        Some(Window {
+            app: self.x.pid(c)? as Pid,
+            frame: self.x.frame(c)?,
+            title: self.x.title(c),
+            document: None,
+            minimized: self.x.hidden(c),
+        })
+    }
+    fn number(&self, w: WindowRef) -> Option<u32> {
+        self.client(w)
+    }
+    fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
+        self.clients_of(app)
+            .into_iter()
+            .find(|w| *w == number)
+            .map(Self::reference)
+    }
+    fn front_to_back(&self, app: Pid) -> Vec<Rect> {
+        self.stacking()
+            .into_iter()
+            .rev()
+            .filter(|w| self.x.pid(*w) == Some(app as u32) && !self.x.hidden(*w))
+            .filter_map(|w| self.x.frame(w))
+            .collect()
+    }
+    fn set_position(&mut self, w: WindowRef, x: f64, y: f64) {
+        if let Some(c) = self.client(w) {
+            let _ = self.x.move_to(c, x.round() as i32, y.round() as i32);
+        }
+    }
+    fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
+        if let Some(c) = self.client(w) {
+            let _ = self
+                .x
+                .resize(c, width.round() as u32, height.round() as u32);
+        }
+    }
+    fn set_minimized(&mut self, w: WindowRef, minimized: bool) {
+        if let Some(c) = self.client(w) {
+            let _ = if minimized {
+                self.x.minimize(c)
+            } else {
+                self.x.activate(c)
+            };
+        }
+    }
+    fn raise(&mut self, w: WindowRef) {
+        if let Some(c) = self.client(w) {
+            let _ = self.x.activate(c);
+        }
+    }
+    fn watch(&mut self, w: WindowRef) {
+        if let Some(c) = self.client(w)
+            && let Some(top) = self.x.top_level(c)
+        {
+            let _ = self.x.conn.change_window_attributes(
+                top,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+            );
+            let _ = self.x.conn.flush();
+            self.watched.insert(top, w);
+        }
+    }
+    fn unwatch(&mut self, w: WindowRef) {
+        self.watched.retain(|_, r| *r != w);
+    }
+    fn mouse_down(&self) -> bool {
+        self.x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|p| u16::from(p.mask) & (1 << 8) != 0)
+    }
+    /// What a press at `at` lands on (R4.9): `w` itself, or nothing, keeps its HUD; any other window
+    /// doesn't.
+    fn press_target(&self, at: (f64, f64), _app: Pid, w: WindowRef) -> PressTarget {
+        let own = self.client(w);
+        let point = Rect::new(at.0, at.1, 0.0, 0.0);
+        for c in self.stacking().into_iter().rev() {
+            if self.x.hidden(c) || !self.x.frame(c).is_some_and(|f| f.contains(point)) {
+                continue;
+            }
+            return if Some(c) == own {
+                PressTarget::Keeps
+            } else {
+                PressTarget::Other
+            };
+        }
+        PressTarget::Keeps
+    }
+    fn wait_on_screen(&mut self, w: WindowRef, on: bool, seconds: f64) -> f64 {
+        let t0 = Instant::now();
+        let area = self.area();
+        while t0.elapsed().as_secs_f64() < seconds {
+            let shows = self
+                .window(w)
+                .is_some_and(|win| !win.minimized && win.frame.intersects(area));
+            if shows == on {
+                break;
+            }
+            self.read_for(0.004);
+        }
+        t0.elapsed().as_secs_f64() * 1000.0
+    }
+    fn wait_moved(
+        &mut self,
+        w: WindowRef,
+        from: Option<(f64, f64)>,
+        to: Option<(f64, f64)>,
+    ) -> f64 {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(1) {
+            if let Some(f) = self.window(w).map(|w| w.frame) {
+                if let Some(a) = from
+                    && ((f.x - a.0).abs() > 0.5 || (f.y - a.1).abs() > 0.5)
+                {
+                    break;
+                }
+                if let Some(b) = to
+                    && (f.x - b.0).abs() < 0.5
+                    && (f.y - b.1).abs() < 0.5
+                {
+                    break;
+                }
+            }
+            self.read_for(0.004);
+        }
+        t0.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn picture(&mut self, w: WindowRef, frame: Rect, _scale: f64) -> Option<(PictureRef, Rect)> {
+        let c = self.client(w)?;
+        let top = self.x.top_level(c)?;
+        let held = overlay::hold(&self.x, top).ok()?;
+        self.next_picture += 1;
+        self.pictures.insert(self.next_picture, held);
+        Some((
+            PictureRef(self.next_picture),
+            Rect::new(0.0, 0.0, frame.w, frame.h),
+        ))
+    }
+    fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef> {
+        let frame = self.window(w)?.frame;
+        self.picture(w, frame, scale).map(|(p, _)| p)
+    }
+    fn drop_picture(&mut self, p: PictureRef) {
+        if let Some(h) = self.pictures.remove(&p.0) {
+            let _ = overlay::release(&self.x, h);
+        }
+    }
+    fn overlay_show(
+        &mut self,
+        display: &Display,
+        p: PictureRef,
+        _window_in: Rect,
+        at: Rect,
+        beyond: Option<Edge>,
+        _shadow: bool,
+        _above: Option<WindowRef>,
+    ) {
+        let Some(held) = self.pictures.get(&p.0).copied() else {
+            return;
+        };
+        if !self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| o.area() == display.frame)
+        {
+            if let Some(mut o) = self.overlay.take() {
+                let _ = o.hide(&self.x);
+            }
+            self.overlay = Overlay::new(&self.x, display.frame).ok();
+        }
+        let start = match beyond {
+            Some(edge) => edge.beyond(at, display.usable),
+            None => at,
+        };
+        if let Some(o) = self.overlay.as_mut() {
+            let _ = o.show_held(&self.x, &held, start);
+        }
+    }
+    fn overlay_shadow(&mut self, _on: bool) {}
+    fn overlay_slide(
+        &mut self,
+        to: Rect,
+        beyond: Option<Edge>,
+        direction: Direction,
+        duration: Duration,
+    ) {
+        let Some(from) = self.overlay.as_ref().and_then(|o| o.picture_at(&self.x)) else {
+            return;
+        };
+        let area = self
+            .displays()
+            .into_iter()
+            .find(|d| d.frame.intersects(from))
+            .map(|d| d.usable)
+            .unwrap_or_else(|| self.area());
+        let end = match (direction, beyond) {
+            (Direction::Out, Some(edge)) => edge.beyond(from, area),
+            _ => to,
+        };
+        self.slide_overlay(from, end, direction, duration);
+    }
+    fn overlay_hide(&mut self) {
+        if let Some(o) = self.overlay.as_mut() {
+            let _ = o.hide(&self.x);
+        }
+    }
+
+    fn place_hud_window(&mut self, spot: Rect, flush: bool) {
+        if self.hud_window.is_none() {
+            self.hud_window = HudWindow::new(&self.x, spot, flush).ok();
+        }
+        if let Some(h) = self.hud_window.as_mut() {
+            h.place(spot, flush);
+            if !self.mode_open {
+                let _ = h.idle(&self.x);
+            }
+        }
+    }
+    fn open_mode(&mut self, sectors: Vec<SectorView>) {
+        self.hints = sectors.iter().map(|s| (s.id, s.hint.clone())).collect();
+        let views: Vec<hudwindow::SectorView> = sectors
+            .iter()
+            .map(|s| hudwindow::SectorView {
+                id: s.id,
+                sector: s.sector,
+                icon: s
+                    .app
+                    .and_then(|a| self.clients_of(a).first().copied())
+                    .and_then(|w| self.x.icon(w)),
+            })
+            .collect();
+        self.mode = views;
+        self.mode_open = true;
+        self.hovered = None;
+        let Some(h) = self.hud_window.as_mut() else {
+            return;
+        };
+        let _ = h.open(&self.x, &self.mode, None);
+        let w = h.window();
+        self.mode_input(w);
+        self.grab_keyboard(w);
+    }
+    fn close_mode(&mut self) {
+        self.mode_open = false;
+        self.hovered = None;
+        self.hide_label();
+        self.ungrab_keyboard();
+        if let Some(h) = self.hud_window.as_mut() {
+            let _ = h.idle(&self.x);
+            let w = h.window();
+            // The tab takes its clicks again, all of it.
+            use x11rb::protocol::shape::{self, ConnectionExt as _};
+            let _ = self
+                .x
+                .conn
+                .shape_mask(shape::SO::SET, shape::SK::INPUT, w, 0, 0, x11rb::NONE);
+            let _ = self.x.conn.flush();
+        }
+    }
+    fn hud_window_has_keyboard(&self) -> bool {
+        self.mode_open || self.picker.is_some()
+    }
+    fn open_picker(&mut self, view: PickerView) {
+        self.close_picker();
+        let Some(canvas) = views::picker(&mut self.fonts, view.current, &view.used, None, 0.0)
+        else {
+            return;
+        };
+        let side = canvas.pixmap.width() as f64;
+        let frame = Rect::new(
+            view.center.0 - side / 2.0,
+            view.center.1 - side / 2.0,
+            side,
+            side,
+        );
+        if let Ok(p) = Panel::new(&self.x, frame, true) {
+            let _ = p.show(&self.x, &canvas);
+            self.grab_keyboard(p.window);
+            self.picker = Some((p, view.center));
+            self.picker_view = Some(view);
+            self.picker_hovered = None;
+            self.picker_since = Instant::now();
+            after(PULSE_FRAME, Due::Pulse);
+        }
+    }
+    fn close_picker(&mut self) {
+        self.picker_view = None;
+        if let Some((p, _)) = self.picker.take() {
+            let _ = p.hide(&self.x);
+            let _ = self.x.conn.destroy_window(p.window);
+            if !self.mode_open {
+                self.ungrab_keyboard();
+            }
+        }
+    }
+    fn show_frame(&mut self, view: FrameView) {
+        let Some((area, canvas)) = views::frame(
+            &mut self.fonts,
+            view.window,
+            view.edge,
+            view.id,
+            view.pinned,
+        ) else {
+            return;
+        };
+        let f = framing::frame(view.window, view.edge);
+        let local = |r: Rect| Rect::new(r.x - area.x, r.y - area.y, r.w, r.h);
+        let mut takes: Vec<Rect> = f.strips.iter().map(|r| local(*r)).collect();
+        takes.push(local(f.tab));
+        if let Some(p) = self.frames.remove(&view.id) {
+            let _ = self.x.conn.destroy_window(p.window);
+        }
+        if let Ok(p) = Panel::new(&self.x, area, true) {
+            let _ = p.take_clicks_in(&self.x, &takes);
+            let _ = p.show(&self.x, &canvas);
+            self.frames.insert(view.id, p);
+        }
+    }
+    fn hide_frame(&mut self, id: HudId) {
+        if let Some(p) = self.frames.remove(&id) {
+            let _ = p.hide(&self.x);
+            let _ = self.x.conn.destroy_window(p.window);
+            let _ = self.x.conn.flush();
+        }
+    }
+    fn notice(&mut self, text: &str, at: Rect) {
+        if let Some(n) = self.notice.take() {
+            let _ = self.x.conn.destroy_window(n.window);
+        }
+        let Some(canvas) = views::notice(&mut self.fonts, text) else {
+            return;
+        };
+        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
+        let frame = Rect::new(at.x + (at.w - w) / 2.0, at.y + (at.h - h) / 2.0, w, h);
+        if let Ok(p) = Panel::new(&self.x, frame, false) {
+            let _ = p.show(&self.x, &canvas);
+            self.notice = Some(p);
+            after(Duration::from_millis(2500), Due::HideNotice);
+        }
+    }
+    fn menu(&mut self, entries: Vec<MenuEntry>) {
+        self.close_menu();
+        let Some((canvas, rows)) = views::menu(&mut self.fonts, &entries, None) else {
+            return;
+        };
+        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
+        let at = self
+            .x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|p| (p.root_x as f64, p.root_y as f64))
+            .unwrap_or((0.0, 0.0));
+        // At the mouse, kept inside the usable part (the panels left out) of the display under it.
+        let area = menu_area(&self.displays(), at).unwrap_or_else(|| self.area());
+        let x = at.0.min(area.x + area.w - w - 2.0).max(area.x + 2.0);
+        let y = at.1.min(area.y + area.h - h - 2.0).max(area.y + 2.0);
+        let Ok(panel) = Panel::new(&self.x, Rect::new(x, y, w, h), true) else {
+            return;
+        };
+        let _ = panel.show(&self.x, &canvas);
+        // The pointer and the keyboard, for its clicks and keys; while another client holds either,
+        // tried again a moment later, and if it still can't have them, no menu: one that can't be
+        // closed by a click elsewhere or Esc would be stuck open.
+        if !self.take_input(panel.window) {
+            let _ = panel.hide(&self.x);
+            let _ = self.x.conn.destroy_window(panel.window);
+            let _ = self.x.conn.flush();
+            eprintln!("HudKata: no menu: the pointer or keyboard is held elsewhere");
+            return;
+        }
+        self.menu = Some(Menu {
+            panel,
+            entries,
+            rows,
+            lit: None,
+            opening: self.any_button().then_some(at),
+        });
+    }
+    fn status_menu(&mut self, entries: Vec<MenuEntry>) {
+        let _ = entries;
+    }
+
+    fn save(&mut self, text: &str) {
+        if let Some(dir) = self.store.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.store.with_extension("json.new");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.store);
+        }
+    }
+    fn load(&self) -> Option<String> {
+        std::fs::read_to_string(&self.store).ok()
+    }
+    fn open_settings(&mut self) {
+        // The one it opened, still running: its window to the front, as a pager would ask.
+        if let Some(child) = self.settings.as_mut()
+            && matches!(child.try_wait(), Ok(None))
+        {
+            let pid = child.id();
+            if let Some(w) = self
+                .x
+                .clients()
+                .into_iter()
+                .find(|w| self.x.pid(*w) == Some(pid))
+            {
+                let _ = self.x.activate(w);
+                let _ = self.x.conn.flush();
+            }
+            return;
+        }
+        // The Settings window: this program again, as `settings` (R7.2).
+        self.settings = std::env::current_exe()
+            .ok()
+            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+    }
+    fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
+        use x11rb::protocol::xproto::ModMask;
+        // Taken with any modifiers held, so an app never gets it while it is the prefix.
+        if let Some((_, code)) = self.solo.take() {
+            let _ = self.x.conn.ungrab_key(code, self.x.root, ModMask::ANY);
+        }
+        let code =
+            key.and_then(|k| Some((k, crate::keys::code_of(&self.x, crate::keys::solo_sym(k))?)));
+        if let Some((key, code)) = code {
+            let taken = self
+                .x
+                .conn
+                .grab_key(
+                    false,
+                    self.x.root,
+                    ModMask::ANY,
+                    code,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )
+                .ok()
+                .and_then(|c| c.check().ok());
+            if taken.is_some() {
+                self.solo = Some((key, code));
+            }
+        }
+        let _ = self.x.conn.flush();
+    }
+    fn quit(&mut self) {
+        self.quit = true;
+    }
+}
+
+/// Where `a` and `b` overlap, if they do.
+fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}

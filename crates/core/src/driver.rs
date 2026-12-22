@@ -101,8 +101,25 @@ pub enum Choice {
     Toggle(HudId),
     /// The front window made a HUD, from the menu bar item's menu (R7.1).
     MakeHud,
+    /// The Settings window opened (R7.2).
+    Settings,
     /// HudKata quits (R7.3).
     Quit,
+}
+
+impl Choice {
+    /// The HUD it is for, if it is for one.
+    pub fn hud(&self) -> Option<HudId> {
+        match self {
+            Choice::Edge(id, _)
+            | Choice::Display(id, _)
+            | Choice::Pin(id)
+            | Choice::ChangeId(id)
+            | Choice::Remove(id)
+            | Choice::Toggle(id) => Some(*id),
+            Choice::MakeHud | Choice::Settings | Choice::Quit => None,
+        }
+    }
 }
 
 /// A line of a menu.
@@ -149,6 +166,9 @@ pub enum Event {
     Flags(Modifiers),
     /// A key went down, anywhere.
     KeyDown,
+    /// The single-tap prefix's key went down (true) or up, anywhere (R3.6): the driver takes it
+    /// from the apps once told ([`Driver::set_solo`]), and reports no `KeyDown` for it.
+    Solo(crate::prefix::Solo, bool),
     /// The HUD window clicked (R10.1).
     HudWindowClick,
     /// The HUD window right-clicked (R10.1).
@@ -200,6 +220,11 @@ pub enum Event {
     Timer(Timer),
     /// HudKata is to quit: Quit, Cmd+Q, Ctrl+C in a terminal, logging out or shutting down (R7.3).
     Quit,
+    /// The settings, as the Settings window saved them (R7.2): HudKata starting, or told to read them
+    /// again; with the platform's prefix, for when none is set.
+    Configure(crate::settings::Settings, crate::prefix::Modifier),
+    /// The changes to HUDs the Settings window asked for (R7.2), taken from its files, oldest first.
+    Requested(Vec<crate::settings::Request>),
 }
 
 /// What a press outside HudKata lands on, for a shown HUD's frame (R4.9).
@@ -282,6 +307,16 @@ pub trait Driver {
     fn app_hidden(&self, app: Pid) -> bool;
     /// Hides `app` or shows it, and waits until it is.
     fn set_app_hidden(&mut self, app: Pid, hidden: bool);
+    /// Whether the platform hides an app, all its windows at once (R5.2): macOS does. Where it
+    /// doesn't, a HUD's window always goes out of sight by parking.
+    fn hides_apps(&self) -> bool;
+    /// Where a window parks out of sight, its top left: on macOS, the right-most display's bottom-right
+    /// corner, where its walls keep a corner in view under the HUD window (A2.3); where windows can go
+    /// past every display, past them (A4.1).
+    fn parking_spot(&self, displays: &[Display]) -> (f64, f64);
+    /// Whether `w` is in the taskbar, the pager and the window switcher: out of sight, a parked
+    /// window isn't, where the platform lists windows so (A4.1); a no-op where it doesn't.
+    fn set_listed(&mut self, w: WindowRef, listed: bool);
     /// `app`'s name.
     fn app_name(&self, app: Pid) -> Option<String>;
     /// `app`'s bundle id.
@@ -386,6 +421,13 @@ pub trait Driver {
     fn save(&mut self, text: &str);
     /// Reads it.
     fn load(&self) -> Option<String>;
+    /// Opens the Settings window (R7.2): a program of its own, which writes the settings and tells
+    /// HudKata to read them again. One at a time: while the one it opened runs, its window is brought
+    /// to the front instead.
+    fn open_settings(&mut self);
+    /// Takes `key` from the apps as the single-tap prefix (R3.6), reporting its presses as
+    /// [`Event::Solo`]; none, giving back any it took.
+    fn set_solo(&mut self, key: Option<crate::prefix::Solo>);
     /// Ends HudKata, once the manager has brought every window back.
     fn quit(&mut self);
 }

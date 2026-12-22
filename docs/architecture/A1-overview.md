@@ -22,7 +22,15 @@ of each slide, choosing the way to slide) is small. What decides the stack:
   code and more `unsafe` than Swift needs. This is Rust's weak side here.
 - **Everywhere:** small binaries with no runtime to ship, and one set of tests for the core.
 - **Settings** (R7.2): one window in `egui`, the same code on every platform, which screen readers
-  reach through AccessKit (R9.2), styled after HUD mode (the owner, Dec 21).
+  reach through AccessKit (R9.2), styled after HUD mode (the owner, Dec 21). It runs as a program of
+  its own, the same binary (`hudkata settings`), so `egui`'s event loop never meets HudKata's (AppKit's
+  on macOS, X's on Linux), and a crash in it can't take the HUDs with it (decided while the owner
+  was away, Dec 21). Each file has one writer (the owner, Dec 22): the window writes `settings.json`
+  beside the HUDs' file, which HudKata only reads, and each save's changes to HUDs as requests, a
+  file of their own in `requests/`, each saying what the HUD is to be; it tells the running HudKata
+  (SIGHUP), which takes each requests' file by renaming it, makes them as their menu choices would,
+  and removes it. Starting at login is the system's own, which the window reads and sets itself.
+  HudKata opens one Settings window at a time, and brings it to the front when asked again.
 
 What was weighed against it:
 

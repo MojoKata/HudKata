@@ -25,6 +25,7 @@ pub mod picker;
 pub mod places;
 pub mod prefix;
 pub mod rings;
+pub mod settings;
 pub mod slide;
 pub mod store;
 pub mod toggle;

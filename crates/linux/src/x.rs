@@ -10,9 +10,13 @@ mod atoms {
     x11rb::atom_manager! {
         pub Atoms: AtomsCookie {
             _NET_CLIENT_LIST,
+            _NET_CLIENT_LIST_STACKING,
+            _NET_WORKAREA,
+            _NET_CURRENT_DESKTOP,
             _NET_ACTIVE_WINDOW,
             _NET_WM_PID,
             _NET_WM_NAME,
+            _NET_WM_ICON,
             _NET_FRAME_EXTENTS,
             _NET_MOVERESIZE_WINDOW,
             _NET_WM_STATE,
@@ -45,6 +49,23 @@ pub struct X {
 pub type Error = Box<dyn std::error::Error>;
 
 impl X {
+    /// The screen's 32-bit TrueColor visual, for windows that are clear where nothing is drawn.
+    pub fn argb_visual(&self) -> Option<x11rb::protocol::xproto::Visualid> {
+        let screen = self
+            .conn
+            .setup()
+            .roots
+            .iter()
+            .find(|s| s.root == self.root)?;
+        screen
+            .allowed_depths
+            .iter()
+            .filter(|d| d.depth == 32)
+            .flat_map(|d| d.visuals.iter())
+            .find(|v| v.class == x11rb::protocol::xproto::VisualClass::TRUE_COLOR)
+            .map(|v| v.visual_id)
+    }
+
     /// Connects to `$DISPLAY`.
     pub fn connect() -> Result<Self, Error> {
         let (conn, screen) = x11rb::connect(None)?;

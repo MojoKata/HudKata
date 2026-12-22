@@ -34,6 +34,20 @@ slide.
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
+- **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode and the
+  id picker take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw events reach it
+  during its own grab too (2.0's didn't), and leaves a modifier's own key presses to the prefix, as
+  the Mac never sends them as keys. A window is known to the core by its client window's X id, which
+  lasts as long as the window does. Popup menus (the HUD window's, a sector's, a tab's) are HudKata's
+  own panels, navy with a lit row, holding the mouse and keyboard while open: at the mouse, kept in
+  the usable part (`_NET_WORKAREA`, a panel's strut left out) of the display under it; if another
+  client holds the mouse or keyboard, tried again for 200 ms, then not opened, as a menu that can't
+  be closed would stay stuck; and the release of the press that opened it chooses nothing unless the
+  mouse moved, as a menu kept on the screen may open under it. The menu bar item's equivalent, a
+  tray icon (a StatusNotifierItem over D-Bus, KDE's own), is the next step (the owner, Dec 22).
+  Scroll Lock or Pause, as the prefix, is grabbed on the root (any modifiers), so no app gets it;
+  its press and release come as the grab's own events, as its raw release doesn't while grabbed, and
+  XKB's detectable auto-repeat keeps a held key from looking like taps.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
   a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a

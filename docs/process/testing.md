@@ -71,7 +71,8 @@ a module puts it in an area, or starts one.
 
 Every pull request's description ends with its **Test coverage impact**, which
 `scripts/coverage_impact.py --pr N` prints once its `ci` run has passed: each area's lines and
-regions before (master's last green run) and after (the pull request's), and the gain. The rows are
+regions before (master's last green run) and after (the pull request's; when the CI shortcut
+passed it, the run that tested the same tree), and the gain. The rows are
 each area the pull request's files are in, however little it moved; any other area that moved half
 a point or more; and the total, always. Each figure after carries its band's mark: ⭐ from 95%, 🟢
 from 80%, 🟡 from 60%, 🔴 under it. With `--all` it lists every area, for a full report.
@@ -109,6 +110,12 @@ Not yet: coverage is the measure. It is taken up when the owner raises it, start
 The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and push to master, and
 its `ci` job is the one check the master branch requires.
 
+- **`tested`,** first: the pr-stack skill's CI shortcut (`agents/skills/pr-stack`). On a pull
+  request whose tree (the pull request merged into master) a passing run of its head commit, or of
+  the head's parents, already tested, it answers `true` (`agents/skills/pr-stack/same_tree.py`),
+  and the jobs below are skipped: master merged into a stacked pull request after the squash below
+  it, or an empty commit, changes nothing they would test. Any doubt answers `false`, and a push to
+  master always runs in full.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
 - **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
@@ -120,8 +127,11 @@ its `ci` job is the one check the master branch requires.
   pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
-  panicked. Then it packages HudKata's `.dmg` (`packaging/package.sh`), so a change that
-  breaks the packaging fails before it merges.
+  panicked. It ends with the Settings window (`hudkata settings`): it opens, Discard closes it with
+  nothing written, and Save writes the settings and closes it. Then it packages HudKata's `.dmg`
+  (`packaging/package.sh`), so a change that breaks the packaging fails before it merges, and checks
+  Start at login on the app as installed, in Applications: turned on, read back from the system
+  (`SMAppService`), and turned off (`hudkata --login`).
 - **`dev`,** on a push to master that changes the Rust app or its packaging: that `.dmg` as the
   draft pre-release `dev` (`packaging/release-dev.sh`; DEVELOP.md, "HudKata and HudKata-POC").
 - **`linux`,** on GitHub's Ubuntu 22.04 runner, the first Linux target's system (#54): the X11 calls
@@ -130,8 +140,21 @@ its `ci` job is the one check the master branch requires.
   They open KWrite and check what HudKata relies on (its frame, moving it, minimizing and showing
   it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, its slide out of the
   top and back in HudKata's overlay, and staying docked when moved), and keep what KWin did and how
-  the slide's frames were timed as the run's `linux-results`. `scripts/linux.sh` runs the same in a container on any machine
-  with Docker (`tests/linux/Dockerfile`).
-- **`ci`** passes only when every job before it did.
+  the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
+  runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
+  and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
+  on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
+  Settings… in the HUD window's menu opens the Settings window, drawn, and again brings the same one
+  to the front, Discard closes it with nothing written, Save writes and closes it, and Start at login
+  stays on as the autostart entry made elsewhere says; the settings saved, the requests' file is
+  taken and made once, Alt, Alt and then Scroll Lock, tapped once, become the prefix; with the
+  keyboard held by another client no menu opens, and with a panel along the bottom the HUD window's
+  menu stays above it; Quit HudKata in the HUD window's menu brings the window back, and so does
+  SIGTERM, as at logout.
+  `scripts/linux.sh` runs the same in a container on any machine with Docker
+  (`tests/linux/Dockerfile`).
+- **`ci`** passes only when every job before it did, or when `tested` answered `true`. On a pull
+  request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
+  failed run keeps none, so the run after it runs in full.
 
 The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.
