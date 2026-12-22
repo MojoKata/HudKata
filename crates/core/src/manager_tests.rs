@@ -932,3 +932,35 @@ fn the_mouse_on_the_rings_holds_hud_mode_open() {
     assert!(!m.mode_open());
     assert!(m.report().contains(r#""hovered":null"#));
 }
+
+/// R5.2, A4.1: where the platform hides no apps (Linux), an only window is parked past every display,
+/// out of the taskbar and the switcher while it's there, and listed again as it slides back in.
+#[test]
+fn where_apps_cant_be_hidden_an_only_window_is_parked_unlisted() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.away == Away::Parked, "{:?}", h.away);
+    assert!(!m.driver().app_hidden(TEXT));
+    assert_eq!(frame(&m, note).x, 1540.0, "past the display's right");
+    assert!(m.driver().unlisted.contains(&note));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert!(frame(&m, note).x < 1440.0);
+    assert!(!m.driver().unlisted.contains(&note));
+}
+
+/// R7.3, A4.1: quitting brings a parked window back, listed again.
+#[test]
+fn quitting_lists_a_parked_window_again() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().unlisted.contains(&note));
+    m.restore_all();
+    assert!(!m.driver().unlisted.contains(&note));
+    assert!(frame(&m, note).x < 1440.0);
+}

@@ -282,6 +282,16 @@ pub trait Driver {
     fn app_hidden(&self, app: Pid) -> bool;
     /// Hides `app` or shows it, and waits until it is.
     fn set_app_hidden(&mut self, app: Pid, hidden: bool);
+    /// Whether the platform hides an app, all its windows at once (R5.2): macOS does. Where it
+    /// doesn't, a HUD's window always goes out of sight by parking.
+    fn hides_apps(&self) -> bool;
+    /// Where a window parks out of sight, its top left: on macOS, the right-most display's bottom-right
+    /// corner, where its walls keep a corner in view under the HUD window (A2.3); where windows can go
+    /// past every display, past them (A4.1).
+    fn parking_spot(&self, displays: &[Display]) -> (f64, f64);
+    /// Whether `w` is in the taskbar, the pager and the window switcher: out of sight, a parked
+    /// window isn't, where the platform lists windows so (A4.1); a no-op where it doesn't.
+    fn set_listed(&mut self, w: WindowRef, listed: bool);
     /// `app`'s name.
     fn app_name(&self, app: Pid) -> Option<String>;
     /// `app`'s bundle id.

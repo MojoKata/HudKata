@@ -102,6 +102,11 @@ pub struct Fake {
     pub press: Option<PressTarget>,
     /// Windows watched.
     pub watched: Vec<WindowRef>,
+    /// Plays Linux rather than macOS: hides no apps, parks past every display, and lists a window or
+    /// not.
+    pub plays_linux: bool,
+    /// Windows left out of the taskbar, the pager and the switcher.
+    pub unlisted: Vec<WindowRef>,
 }
 
 impl Fake {
@@ -260,6 +265,27 @@ impl Driver for Fake {
     }
     fn app_hidden(&self, app: Pid) -> bool {
         self.apps.get(&app).is_some_and(|a| a.hidden)
+    }
+    fn hides_apps(&self) -> bool {
+        !self.plays_linux
+    }
+    fn parking_spot(&self, displays: &[Display]) -> (f64, f64) {
+        if self.plays_linux {
+            let right = displays
+                .iter()
+                .map(|d| d.frame.x + d.frame.w)
+                .fold(0.0, f64::max);
+            (right + 100.0, 0.0)
+        } else {
+            crate::places::parking_corner(displays)
+        }
+    }
+    fn set_listed(&mut self, w: WindowRef, listed: bool) {
+        self.unlisted.retain(|u| *u != w);
+        if !listed {
+            self.unlisted.push(w);
+        }
+        self.call(format!("listed {} {listed}", w.0));
     }
     fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
         if let Some(a) = self.apps.get_mut(&app)

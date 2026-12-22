@@ -881,17 +881,19 @@ impl<D: Driver> Manager<D> {
             .count()
     }
 
-    /// Out of sight: parked in the corner, or its app hidden (R5.2).
+    /// Out of sight: parked, or its app hidden (R5.2); always parked where the platform doesn't hide
+    /// apps.
     fn put_out_of_sight(&mut self, i: usize, park: bool) -> f64 {
         let w = self.huds[i].window.expect("bound");
         let app = self.huds[i].app;
         let frame = self.huds[i].frame;
-        if park {
+        if park || !self.driver.hides_apps() {
             self.huds[i].away = Away::Parked;
-            let corner = places::parking_corner(&self.driver.displays());
-            self.driver.set_position(w, corner.0, corner.1);
+            let spot = self.driver.parking_spot(&self.driver.displays());
+            self.driver.set_position(w, spot.0, spot.1);
             let ms = self.driver.wait_moved(w, Some((frame.x, frame.y)), None);
             self.huds[i].parked_at = self.settle_in_corner(w);
+            self.driver.set_listed(w, false);
             ms
         } else {
             self.huds[i].away = Away::AppHidden;
@@ -1033,6 +1035,7 @@ impl<D: Driver> Manager<D> {
             {
                 self.set_frame(w, target);
             }
+            self.driver.set_listed(w, true);
             self.huds[i].parked_at = None;
         } else {
             // Hidden where it stood, or made to fit: to its frame first, and again once shown.
@@ -1115,9 +1118,10 @@ impl<D: Driver> Manager<D> {
             self.huds[i].away = Away::AppHidden;
         } else {
             self.huds[i].away = Away::Parked;
-            let corner = places::parking_corner(&self.driver.displays());
-            self.driver.set_position(w, corner.0, corner.1);
+            let spot = self.driver.parking_spot(&self.driver.displays());
+            self.driver.set_position(w, spot.0, spot.1);
             self.huds[i].parked_at = self.settle_in_corner(w);
+            self.driver.set_listed(w, false);
         }
         self.huds[i].shown = false;
         let id = self.huds[i].id;
@@ -1129,7 +1133,7 @@ impl<D: Driver> Manager<D> {
     /// covers (A2.3).
     fn settle_in_corner(&mut self, w: WindowRef) -> Option<Rect> {
         let displays = self.driver.displays();
-        let corner = places::parking_corner(&displays);
+        let corner = self.driver.parking_spot(&displays);
         let bottom = displays
             .iter()
             .find(|d| {
@@ -1160,6 +1164,7 @@ impl<D: Driver> Manager<D> {
         if self.huds[i].away == Away::Parked {
             let f = self.huds[i].frame;
             self.set_frame(w, f);
+            self.driver.set_listed(w, true);
         }
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
@@ -1340,7 +1345,7 @@ impl<D: Driver> Manager<D> {
     fn adopt(&mut self, id: HudId, w: WindowRef, app: Pid, number: u32, s: &SavedHud) -> String {
         let i = self.index(id).expect("loaded");
         let displays = self.driver.displays();
-        let corner = places::parking_corner(&displays);
+        let corner = self.driver.parking_spot(&displays);
         let now = self.driver.window(w).map(|w| w.frame);
         let hidden = self.driver.app_hidden(app);
         let parked = now.is_some_and(|f| places::looks_parked(f, corner));

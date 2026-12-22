@@ -127,6 +127,13 @@ impl Driver for MacDriver {
     fn app_hidden(&self, app: Pid) -> bool {
         windows::app_hidden(app)
     }
+    fn hides_apps(&self) -> bool {
+        true
+    }
+    fn parking_spot(&self, displays: &[Display]) -> (f64, f64) {
+        hudkata_core::places::parking_corner(displays)
+    }
+    fn set_listed(&mut self, _w: WindowRef, _listed: bool) {}
     fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
         if windows::app_hidden(app) == hidden {
             return;
