@@ -1,23 +1,29 @@
-# The macOS proof of concept
+# The macOS proof of concept: HudKata-POC
 
 A throwaway (`DEVELOP.md`, "The macOS proof of concept"): spikes that answer what macOS lets
-HudKata do to another app's window. `.github/workflows/poc.yml` builds it and runs a round on an
-Apple silicon runner; the run's `poc-results` artifact holds `results.json`, the pictures, each
-slide's frames and contact sheets, and a screenshot and recording of the run.
+HudKata do to another app's window. Since Dec 21 the Rust app is HudKata, and this is
+**HudKata-POC**: `HudKata-POC.app`, `com.mojokata.hudkata.poc`, its HUDs in
+`~/Library/Application Support/HudKata-POC/`. It is kept, but **not built**:
+`.github/workflows/poc.yml` runs only when started by hand, when the owner asks to bring it back. A
+run builds it and runs a round on an Apple silicon runner; its `poc-results` artifact holds
+`results.json`, the pictures, each slide's frames and contact sheets, and a screenshot and recording
+of the run.
 
-## On a Mac, from the `dev` draft release
+## On a Mac, from the `poc` draft release
 
-Each merge to master packages HudKata.app, in a .dmg that opens to its own window
-(`docs/mockups/dmg-window`; `packaging/dmg_art.py` draws it and the icon, dmgbuild makes the .dmg), and
-puts it in the repository's Releases as the draft
-pre-release `dev` (only people with write access see it), with steps for opening it: drag it to
-Applications, **Open Anyway** once in System Settings › Privacy & Security, then turn HudKata on under
-**Accessibility** and **Screen & System Audio Recording** and open it again. Its menu bar item says how
-to use it, and **Quit HudKata** brings the window back first. It is signed with the development
-certificate "HudKata Dev (CI)", so the permissions last from build to build. If HudKata is listed and
-checked in both but still asks, an older build's grants are in the way: clear them once with
-`tccutil reset Accessibility com.mojokata.hudkata` and
-`tccutil reset ScreenCapture com.mojokata.hudkata` (A2.7).
+A run on master packages HudKata-POC.app, in a .dmg that opens to its own window
+(`docs/mockups/dmg-window`; `poc/packaging/dmg_art.py` draws it and the icon, dmgbuild makes the
+.dmg), and puts it in the repository's Releases as the draft pre-release `poc` (only people with
+write access see it), with steps for opening it: drag it to Applications, **Open Anyway** once in
+System Settings › Privacy & Security, then turn HudKata-POC on under **Accessibility** and **Screen &
+System Audio Recording** and open it again. Its menu bar item says how to use it, and **Quit
+HudKata-POC** brings the windows back first. It is signed with the development certificate "HudKata
+Dev (CI)", so the permissions last from build to build. If HudKata-POC is listed and checked in both
+but still asks, an older build's grants are in the way: clear them once with
+`tccutil reset Accessibility com.mojokata.hudkata.poc` and
+`tccutil reset ScreenCapture com.mojokata.hudkata.poc` (A2.7). HudKata and HudKata-POC take the same
+keys, so only one runs at a time: HudKata won't start while HudKata-POC runs, and steps aside when it
+starts.
 
 ## On a Mac, from source
 

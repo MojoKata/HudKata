@@ -1,6 +1,6 @@
 [package]
 name = "hudkata-app"
-description = "HudKata as an app: HudKata Next, the Rust app beside the proof of concept (DEVELOP.md)"
+description = "HudKata as an app (DEVELOP.md)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -30,7 +30,7 @@ name = "one_at_a_time"
 harness = false
 test = false
 
-# HudKata Next's HUDs, end to end, on a Mac: run by the ci workflow's macos job.
+# HudKata's HUDs, end to end, on a Mac: run by the ci workflow's macos job.
 [[test]]
 name = "huds"
 harness = false

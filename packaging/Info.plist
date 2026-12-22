@@ -5,11 +5,11 @@
     <key>CFBundleExecutable</key>
     <string>hudkata</string>
     <key>CFBundleIdentifier</key>
-    <string>com.mojokata.hudkata.next</string>
+    <string>com.mojokata.hudkata</string>
     <key>CFBundleName</key>
-    <string>HudKata Next</string>
+    <string>HudKata</string>
     <key>CFBundleDisplayName</key>
-    <string>HudKata Next</string>
+    <string>HudKata</string>
     <key>CFBundleIconFile</key>
     <string>HudKata</string>
     <key>CFBundlePackageType</key>

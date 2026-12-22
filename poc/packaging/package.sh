@@ -1,6 +1,6 @@
 #!/bin/sh
-# package.sh COMMIT OUT: HudKata.app from the release build (swift build -c release --package-path poc),
-# signed, in OUT/HudKata-<short commit>-arm64.dmg, and its .sha256 beside it. Run from the
+# package.sh COMMIT OUT: HudKata-POC.app from the release build (swift build -c release --package-path poc),
+# signed, in OUT/HudKata-POC-<short commit>-arm64.dmg, and its .sha256 beside it. Run from the
 # repository's top folder, on a Mac, with PACK_PYTHON a Python that has Pillow and dmgbuild (the
 # workflow's pinned ones).
 #
@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 PY=${PACK_PYTHON:-python3}
 ART="$WORK/art"
 STAGE="$WORK/stage"
-APP="$STAGE/HudKata.app"
+APP="$STAGE/HudKata-POC.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
 # the icon and the window's pictures
 "$PY" poc/packaging/dmg_art.py icon "$ART"
@@ -68,14 +68,14 @@ cp LICENSE "$STAGE/LICENSE.txt"
 for f in "$STAGE/Fix Mac won't open.txt" "$STAGE/LICENSE.txt"; do
     "$APP/Contents/MacOS/HudKata" --set-icon "$ART/text-icon.png" "$f" || echo "no icon for $f" >&2
 done
-DMG="$OUT/HudKata-$SHORT-arm64.dmg"
+DMG="$OUT/HudKata-POC-$SHORT-arm64.dmg"
 rm -f "$DMG"
 # dmgbuild's hdiutil step fails now and then on CI's Macs: three tries
 tries=0
 DMGBUILD="$(dirname "$PY")/dmgbuild"
 [ -x "$DMGBUILD" ] || DMGBUILD=dmgbuild
 until "$DMGBUILD" -s poc/packaging/dmg_settings.py -D stage="$STAGE" -D icns="$ART/HudKata.icns" \
-        -D background="$ART/background.tiff" "HudKata" "$DMG"; do
+        -D background="$ART/background.tiff" "HudKata-POC" "$DMG"; do
     tries=$((tries + 1))
     [ "$tries" -lt 3 ] || { echo "package.sh: dmgbuild failed $tries times" >&2; exit 1; }
     sleep 5

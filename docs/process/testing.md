@@ -113,17 +113,17 @@ its `ci` job is the one check the master branch requires.
   warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
 - **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
   Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
-  They check what came of what they did (the window moved, the still's size, HudKata Next refusing
-  to start beside the proof of concept and stepping aside when it starts); what they measured
+  They check what came of what they did (the window moved, the still's size, HudKata refusing
+  to start beside HudKata-POC and stepping aside when it starts); what they measured
   (times, pixels) is kept as the run's `macos-results` and fails nothing, as it varies with the
-  runner's load. `crates/app/tests/huds.rs` runs HudKata Next as the app, with TextEdit and Finder,
+  runner's load. `crates/app/tests/huds.rs` runs HudKata as the app, with TextEdit and Finder,
   pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
-  panicked. Then it packages HudKata Next's `.dmg` (`packaging/package.sh`), so a change that
+  panicked. Then it packages HudKata's `.dmg` (`packaging/package.sh`), so a change that
   breaks the packaging fails before it merges.
-- **`next`,** on a push to master that changes the Rust app or its packaging: that `.dmg` as the
-  draft pre-release `next` (`packaging/release-next.sh`; DEVELOP.md, "HudKata Next").
+- **`dev`,** on a push to master that changes the Rust app or its packaging: that `.dmg` as the
+  draft pre-release `dev` (`packaging/release-dev.sh`; DEVELOP.md, "HudKata and HudKata-POC").
 - **`ci`** passes only when every job before it did.
 
 The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.

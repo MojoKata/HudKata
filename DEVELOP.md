@@ -10,9 +10,10 @@ later ([`LICENSE`](LICENSE)).
 | Area | State |
 |---|---|
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
-| The macOS proof of concept | Run in CI (below), and frozen; the final look on the owner's Mac under way ([#39](https://github.com/MojoKata/HudKata/issues/39)) |
+| The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
-| Code | The macOS proof of concept, in `poc/`; the Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS driver, and HudKata Next (below), the app, which does all the proof of concept does, in the `next` draft |
+| Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS driver, and the app, HudKata, in the `dev` draft; HudKata-POC in `poc/` |
+| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)), with Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) |
 
 ## The plan of attack
 
@@ -24,71 +25,66 @@ found by trying it, not by reading. So the order is:
 2. **The Rust project:** the workspace (a `core` crate and a `macos` driver crate), its `ci` check,
    the three macOS calls that show whether the macOS driver can be in Rust (A1.1), and the first of
    the core with its tests. If the three calls go badly, only the driver crate becomes Swift. From
-   its first build the app is **HudKata Next** (below), installed beside the proof of concept.
-3. **The Mac app:** the core and its fake driver (A1.2), and the macOS driver, moved over from the
-   proof of concept piece by piece, each with its tests, following the requirements where the two
-   differed as the owner settled them (Dec 20): all the proof of concept does, the HUDs kept across a
-   restart (R1.4, R2.3) among it, and each HUD on its own display (R4.1, R6.1, R6.5); and beside
-   them quitting at logout and shutdown (R7.3), the pictures dropped as a HUD is given back (R8.4),
-   names for screen readers (R9.2), and one HudKata at a time (R1.3, but its Settings). Once it does
-   all that, and the final look is done again with it, one pull request makes it HudKata,
-   `com.mojokata.hudkata`, in the `dev` build, and removes `poc/`.
-4. **The rest of the requirements on macOS:** Settings (R7.2) and all that hangs on it (R1.3's,
-   R2.4's starting the app, R3.6's choices, R4.3's durations, R4.7's switch, R5.5), reversing a slide
-   (R4.6), windows brought back after a crash (R2.7), reduced motion (R9.1), and full-screen apps
-   (R6.4, once the final look answers A2.6).
-5. **Linux,** in this order, each with a small proof of concept first for what A4 leaves open:
-   X11, built for and tested on Linux Mint; KDE Plasma on Wayland, through the KWin script; GNOME on
-   Wayland, through the GNOME Shell extension.
+   its first build the app was HudKata Next, installed beside the proof of concept (below).
+3. **The Mac app:** done (Dec 21). The core and its fake driver (A1.2), and the macOS driver, moved
+   over from the proof of concept piece by piece, each with its tests, following the requirements
+   where the two differed as the owner settled them (Dec 20). Its look on the owner's Mac
+   ([#48](https://github.com/MojoKata/HudKata/issues/48)) was good enough to go on: HudKata Next
+   became HudKata, and the proof of concept HudKata-POC (below).
+4. **Linux, on X11 first,** with **Settings** (R7.2,
+   [#53](https://github.com/MojoKata/HudKata/issues/53)) built with it, on Linux and macOS: Ubuntu
+   22.04 with its stock KDE Plasma 5.24, in its X11 session
+   ([#54](https://github.com/MojoKata/HudKata/issues/54)), with a small proof of concept first for
+   what A4.1 leaves open. Then Linux Mint, its current release with the latest KDE Plasma it can
+   run, on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)); KDE Plasma 6 on Wayland,
+   through the KWin script ([#60](https://github.com/MojoKata/HudKata/issues/60)); GNOME on Wayland,
+   through the GNOME Shell extension ([#61](https://github.com/MojoKata/HudKata/issues/61)).
+5. **The rest of the requirements,** for later, each with its issue: reversing a slide (R4.6,
+   [#55](https://github.com/MojoKata/HudKata/issues/55)), windows brought back after a crash (R2.7,
+   [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
+   [#57](https://github.com/MojoKata/HudKata/issues/57)), and full-screen apps (R6.4,
+   [#58](https://github.com/MojoKata/HudKata/issues/58), once the final look answers A2.6).
 6. **Windows,** with a small proof of concept first for A3's open questions (moving once a refresh, a
    DWM thumbnail beyond the display).
 7. **The first release:** packaging and signing, with the Intel Mac app beside the Apple silicon one.
 
-**The proof of concept is frozen.** It is the reference the Mac app is held to, so `poc/` gets only
-fixes for what gets in the way of using it. Anything new goes into the requirements and is built
-once, in Rust. Its `dev` build stays the one to use until step 3 ends, with HudKata Next beside it.
-One exception: the HUDs kept across a restart, with their ids and the id picker, and Esc on a shown
-HUD (R2.2, R2.3, R2.8, R10.4, R10.6) went into it as well, as rebuilding every HUD by hand after each
-update got in the way of using it.
+**The proof of concept is HudKata-POC,** kept but not built (Dec 21): `poc/` stays, but nothing
+builds it unless the owner asks to bring it back, when `.github/workflows/poc.yml` is run by hand.
+It is the reference HudKata was held to, and gets no changes.
 
 Later: a setting for a HUD's size against its edge (R4.4), once docking at the window's own size
 works on every platform.
 
-## HudKata Next
+## HudKata and HudKata-POC
 
-The Rust app, while the proof of concept is still the one to use, is installed beside it on the same
-Mac as an app of its own. They run one at a time, as both take the same prefix.
+The Rust app is **HudKata** (Dec 21): `HudKata.app`, bundle id `com.mojokata.hudkata`, its HUDs in
+`~/Library/Application Support/HudKata/`, in the `dev` draft pre-release. Until then it was HudKata
+Next, installed beside the proof of concept; the proof of concept is now **HudKata-POC**.
 
-- **Its own app:** `HudKata Next.app`, bundle id `com.mojokata.hudkata.next`, with its own grants of
-  Accessibility and Screen Recording and its own menu bar item.
-- **Its own HUDs,** and its own list of windows out of sight, in
-  `~/Library/Application Support/HudKata Next/`. It never reads or writes the proof of concept's.
-- **One at a time.** Started while the proof of concept (`com.mojokata.hudkata`) runs, it says to
-  quit HudKata from its menu bar item first, and exits, doing nothing to it. When the proof of
-  concept starts while it runs, it steps aside: it brings its windows back, keeps its HUDs, says why,
-  and quits.
+- **HudKata-POC:** `HudKata-POC.app`, bundle id `com.mojokata.hudkata.poc`, its HUDs in
+  `HudKata-POC/`, its draft `poc`. It is not built (above).
+- **One at a time.** Both take the same prefix. Started while HudKata-POC runs, HudKata says to quit
+  it from its menu bar item first, and exits, doing nothing to it. When HudKata-POC starts while
+  HudKata runs, HudKata steps aside: it brings its windows back, keeps its HUDs, says why, and quits.
+- **HudKata Next's HUDs, carried over once:** on HudKata's first start, HudKata Next's `huds.json`
+  takes the place of the proof of concept's in `HudKata/`, which is kept beside it as
+  `huds.poc.json`; HudKata Next's is renamed `huds.carried.json`, so it happens once
+  (`crates/app/src/carry.rs`).
 - **The prefix is Cmd, Cmd** (either side) and nothing else (R3.6's default), until Settings (R7.2)
-  lets it be changed in step 4. The proof of concept takes Ctrl, Ctrl and Option, Option as well, and
-  keeps doing so until it is removed.
-- **The `next` draft pre-release:** each push to master that changes the Rust app replaces it with a
-  `.dmg` of `HudKata Next.app`, signed with the development certificate "HudKata Dev (CI)" (A2.7), so
-  its grants last from build to build. Its packaging is the top-level `packaging/`, begun from a copy
-  of the proof of concept's. The `dev` draft stays the proof of concept's.
-- **At the end of step 3,** the pull request that removes `poc/` makes it HudKata: `HudKata.app`,
-  `com.mojokata.hudkata`, its HUDs in `HudKata/`, in the `dev` draft, and `next` goes.
-  `packaging/dmg_art.py` began as a copy of `poc/packaging/dmg_art.py`; the mockup draws through the
-  top-level one, whose window has room for Finder's bars (#48, 3.6), and the frozen copy keeps the
-  proof of concept's.
+  lets it be changed.
+- **The `dev` draft pre-release:** each push to master that changes the Rust app replaces it with a
+  `.dmg` of `HudKata.app` (`packaging/release-dev.sh`), signed with the development certificate
+  "HudKata Dev (CI)" (A2.7), so its grants last from build to build, and carry over from the proof
+  of concept, which had the same id and certificate. Its packaging is the top-level `packaging/`.
 
-**Built** (step 3): all the proof of concept does, as the requirements have it since the owner
-settled where the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in,
-parking and hiding, staying docked, the frame and its tab, the id picker, the focus, each HUD on its
-own display, the HUDs kept across a restart, the menus, quitting at logout and shutdown, and one at a
-time beside the proof of concept. The core's manager does it through the macOS driver
-(`crates/core`, `crates/macos`); `crates/app/tests/huds.rs` drives it on CI's Mac as a person would,
-and `crates/app/tests/one_at_a_time.rs` keeps it out of the proof of concept's way. What only a real
-Mac shows (the slide at 120 Hz, real keyboards and displays of other scales, Spaces) is the final
-look, done again with it before it replaces the proof of concept.
+**Built:** all the proof of concept does, as the requirements have it since the owner settled where
+the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in, parking and hiding,
+staying docked, the frame and its tab, the id picker, the focus, each HUD on its own display, the
+HUDs kept across a restart, the menus, quitting at logout and shutdown, and one at a time beside
+HudKata-POC; and since, HUD mode waiting when clicked open, and hover and labels on its rings. The
+core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
+`crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
+`crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.
 
 ## Tests
 
@@ -116,10 +112,10 @@ measured to the folder given:
 
 ```sh
 cargo test --package hudkata-macos --test three_calls -- results
-cargo test --package hudkata-app --test one_at_a_time   # HudKata Next beside a stand-in
+cargo test --package hudkata-app --test one_at_a_time   # HudKata beside a HudKata-POC stand-in
 ```
 
-HudKata Next itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI
+HudKata itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI
 does, `packaging/package.sh` (its header says what it needs).
 
 ## The macOS proof of concept
@@ -134,8 +130,7 @@ image grants its agent and `/bin/bash`), opens the test apps (TextEdit, Safari a
 presses the hotkeys with synthetic key events, and keeps what each spike measured, with recordings
 of each slide and every frame's change counted, as the run's artifacts. A runner is a virtual
 machine with one display at 60 Hz, so what needs real hardware waits for **the final look**: one
-session on the owner's Mac, with HudKata.app from the `dev` draft release, or `HudKata hud` built
-from source (`poc/README.md`).
+session on the owner's Mac, with what is now HudKata-POC (`poc/README.md`).
 
 | Spike | What it found | Architecture | Where |
 |---|---|---|---|
@@ -168,5 +163,5 @@ certificate.
 and back, ten times in a row, the recordings show no jump, flash or double, and at the final look
 the owner can't tell that a picture moved instead of the window. In CI, TextEdit (with a second
 window) and Safari each made ten toggles, and the Electron window went out of and into every edge;
-the final look is the rest. What it finds goes into A2 and the requirements. Its code stays in `poc/`
-until the Mac app replaces it (step 3 of the plan).
+the final look is the rest. What it found went into A2 and the requirements. Its code stays in
+`poc/` as HudKata-POC, not built.

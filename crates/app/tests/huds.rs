@@ -1,7 +1,7 @@
-//! HudKata Next's HUDs, end to end, on a Mac (the ci workflow's macos job): HudKata Next started as
+//! HudKata's HUDs, end to end, on a Mac (the ci workflow's macos job): HudKata started as
 //! the app, TextEdit and Finder as the apps whose windows become HUDs, and the keys and mouse pressed
 //! as a person would (synthetic events through the HID event tap). What came of each step is read
-//! from the windows themselves, through Accessibility, and from the state HudKata Next writes for the
+//! from the windows themselves, through Accessibility, and from the state HudKata writes for the
 //! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
 //! folder given (or `results`), as `huds.json`. Exits with 1 if a check failed.
 
@@ -34,7 +34,7 @@ mod mac {
     use objc2_core_graphics::CGEventFlags;
     use serde_json::{Value, json};
 
-    const NEXT: &str = env!("CARGO_BIN_EXE_hudkata");
+    const APP: &str = env!("CARGO_BIN_EXE_hudkata");
     /// The ceiling on any wait: only a failure reaches it (docs/process/testing.md, "The rules").
     const CEILING: f64 = 30.0;
     const NONE: CGEventFlags = CGEventFlags(0);
@@ -154,26 +154,26 @@ mod mac {
                 .status();
         }
 
-        fn start_next(&mut self) {
+        fn start_app(&mut self) {
             let _ = std::fs::remove_file(&self.report);
             let file = |name: &str| {
                 std::fs::File::create(self.dir.join(name))
                     .map(Stdio::from)
                     .unwrap_or(Stdio::null())
             };
-            let child = Command::new(NEXT)
+            let child = Command::new(APP)
                 .env("HUDKATA_HEADLESS", "1")
                 .env("HUDKATA_REPORT", &self.report)
                 .env("HUDKATA_STORE", self.dir.join("kept.json"))
-                .stdout(file(&format!("next-{}.log", self.seen.len())))
-                .stderr(file(&format!("next-{}.err", self.seen.len())))
+                .stdout(file(&format!("hudkata-{}.log", self.seen.len())))
+                .stderr(file(&format!("hudkata-{}.err", self.seen.len())))
                 .spawn()
-                .expect("HudKata Next starts");
+                .expect("HudKata starts");
             self.app = Some(child);
         }
 
         /// Ctrl+C, as in a terminal: every window back, then it quits (R7.3).
-        fn stop_next(&mut self) -> bool {
+        fn stop_app(&mut self) -> bool {
             let Some(mut child) = self.app.take() else {
                 return true;
             };
@@ -255,9 +255,9 @@ mod mac {
         };
         let original = frame(text).expect("TextEdit's window");
 
-        run.start_next();
+        run.start_app();
         let started = run.until(|r| r.state() != Value::Null);
-        run.check("HudKata Next starts", started, json!(null));
+        run.check("HudKata starts", started, json!(null));
         activate("TextEdit");
 
         // R3.6: Option, Option isn't the prefix; Cmd, Cmd is.
@@ -584,13 +584,13 @@ mod mac {
         run.check("HUD 2 pinned by its tab", pinned, run.hud("2"));
 
         // R1.4, R2.8: kept across a restart: taken back, out of sight; pinned, shown.
-        let stopped = run.stop_next();
+        let stopped = run.stop_app();
         run.check(
             "quitting brings the windows back",
             stopped && !windows::app_hidden(text),
             json!({ "stopped": stopped }),
         );
-        run.start_next();
+        run.start_app();
         let taken = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(false));
         run.check(
             "restarted, HUD 1 takes its window back, out of sight",
@@ -852,7 +852,7 @@ mod mac {
             }
         }
         run.check(
-            "HudKata Next never panicked",
+            "HudKata never panicked",
             !errors.contains("panicked"),
             json!(errors),
         );

@@ -148,7 +148,7 @@ development.
 - **A grant for an old signature stays listed, checked,** and the new build is asked again: turning
   it off and on keeps the old signature. `tccutil reset Accessibility <bundle id>` and
   `tccutil reset ScreenCapture <bundle id>` (or the list's **−**) clear it, and the app asks afresh.
-- **Development builds** (the `dev` and `next` drafts, DEVELOP.md) are signed with a self-signed
+- **Development builds** (the `dev` draft, and HudKata-POC's `poc`, DEVELOP.md) are signed with a self-signed
   certificate, "HudKata Dev (CI)" (SHA-256 `145B30D7…44200BE1`, valid to Dec 12 2031), held in the
   repository's secrets (`HUDPOC_SIGNING_P12`, `HUDPOC_SIGNING_PASSWORD`). It was made on a
   development machine and every copy there destroyed, so it is for development only: a release is

@@ -1,6 +1,6 @@
-//! HudKata Next on macOS: an accessory app (no Dock icon, as `LSUIElement` makes the bundle), its
-//! item in the menu bar, its HUDs through the core's manager on the macOS driver, and the guard
-//! against the proof of concept ([`crate::guard`]).
+//! HudKata on macOS: an accessory app (no Dock icon, as `LSUIElement` makes the bundle), its item in
+//! the menu bar, its HUDs through the core's manager on the macOS driver, and the guard against
+//! HudKata-POC ([`crate::guard`]).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -22,7 +22,7 @@ use objc2_foundation::{NSBundle, NSString, NSURL};
 
 use crate::guard::{self, NAME, Notice, PROOF_OF_CONCEPT};
 
-/// How often HudKata Next looks for the proof of concept, in seconds.
+/// How often HudKata looks for HudKata-POC, in seconds.
 const WATCH: f64 = 0.5;
 
 static STEPPING_ASIDE: AtomicBool = AtomicBool::new(false);
@@ -55,6 +55,13 @@ pub fn main(args: &[String]) -> i32 {
     if !permitted(mtm) {
         return 3;
     }
+    if std::env::var_os("HUDKATA_STORE").is_none() {
+        match crate::carry::carry_over(&support()) {
+            Ok(Some(said)) => println!("{said}"),
+            Ok(None) => {}
+            Err(e) => eprintln!("HudKata Next's HUDs couldn't be carried over: {e}"),
+        }
+    }
     let manager = Rc::new(RefCell::new(Manager::new(MacDriver::new(mtm, store()))));
     let report = std::env::var_os("HUDKATA_REPORT").map(PathBuf::from);
     {
@@ -83,15 +90,20 @@ pub fn main(args: &[String]) -> i32 {
     0
 }
 
-/// Where its HUDs are kept (R1.4): its own folder, apart from the proof of concept's (DEVELOP.md).
+/// Application Support, in the user's Library.
+fn support() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library/Application Support")
+}
+
+/// Where its HUDs are kept (R1.4): `HudKata/`, apart from HudKata-POC's (DEVELOP.md).
 fn store() -> PathBuf {
     if let Some(p) = std::env::var_os("HUDKATA_STORE") {
         return PathBuf::from(p);
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join("Library/Application Support/HudKata Next/huds.json")
+    support().join(crate::carry::OURS).join("huds.json")
 }
 
 fn proof_of_concept_runs() -> bool {
@@ -139,13 +151,13 @@ fn permitted(mtm: MainThreadMarker) -> bool {
     }
     NSApplication::sharedApplication(mtm).activate();
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str("HudKata Next needs two permissions"));
+    alert.setMessageText(&NSString::from_str("HudKata needs two permissions"));
     alert.setInformativeText(&NSString::from_str(
-        "In System Settings › Privacy & Security, turn on HudKata Next under Accessibility and under \
-         Screen & System Audio Recording, then open HudKata Next again.\n\n\
+        "In System Settings › Privacy & Security, turn on HudKata under Accessibility and under \
+         Screen & System Audio Recording, then open HudKata again.\n\n\
          macOS asks again from time to time whether to keep allowing Screen Recording: allow it, or \
          HUDs show and hide at once, with no slide.\n\n\
-         If HudKata Next is listed and turned on but still asks, an older build's permissions are in \
+         If HudKata is listed and turned on but still asks, an older build's permissions are in \
          the way: remove it from both lists (the − button), then open it again.",
     ));
     alert.addButtonWithTitle(&NSString::from_str("Open Accessibility"));
