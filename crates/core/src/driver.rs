@@ -421,6 +421,11 @@ pub trait Driver {
     fn save(&mut self, text: &str);
     /// Reads it.
     fn load(&self) -> Option<String>;
+    /// Writes the file of the windows out of sight (R2.7), beside the settings file, whole and to the
+    /// disk before it returns: a window goes out of sight only once it is written down.
+    fn save_out_of_sight(&mut self, text: &str);
+    /// Reads it.
+    fn load_out_of_sight(&self) -> Option<String>;
     /// Opens the Settings window (R7.2): a program of its own, which writes the settings and tells
     /// HudKata to read them again. One at a time: while the one it opened runs, its window is brought
     /// to the front instead.

@@ -238,6 +238,9 @@ mod mac {
             passed: true,
             seen: Vec::new(),
         };
+        // A run before this one's windows out of sight gone: none is brought back as it starts.
+        let list = dir.join("out-of-sight.json");
+        let _ = std::fs::remove_file(&list);
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         quit_app("TextEdit");
@@ -823,6 +826,55 @@ mod mac {
         // R7.3, R10.4: Cmd+Q in HUD mode quits, every window back first.
         let out = run.press_id(5, false) && run.until(|_| windows::app_hidden(text));
         run.check("HUD 5 slides out", out, run.hud("5"));
+
+        // R2.7: killed (SIGKILL) with HUD 5 out of sight, TextEdit stays hidden, written down; started
+        // again, it is brought back into view first, then HUD 5 takes it back out of sight (R2.8).
+        let written = || {
+            std::fs::read_to_string(&list)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.as_array().cloned())
+                .is_some_and(|a| a.iter().any(|e| e["pid"] == text && e["appHidden"] == true))
+        };
+        let killed = run.app.take().is_some_and(|mut child| {
+            let _ = Command::new("kill")
+                .args(["-KILL", &child.id().to_string()])
+                .status();
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            while Instant::now() < end {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return true;
+                }
+                sleep(100);
+            }
+            let _ = child.kill();
+            false
+        });
+        sleep(600);
+        run.check(
+            "killed (SIGKILL) with HUD 5 out of sight, TextEdit stays hidden, written down",
+            killed && windows::app_hidden(text) && written(),
+            json!({ "killed": killed, "list": std::fs::read_to_string(&list).ok() }),
+        );
+        run.start_app();
+        let taken = run.until(|r| r.hud("5")["bound"] == true && r.shown("5") == Some(false));
+        let events: Vec<String> = run.state()["events"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| e.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let back = events.iter().position(|e| e.contains("back into view"));
+        let hud = events
+            .iter()
+            .position(|e| e.starts_with("HUD 5 as HudKata starts"));
+        run.check(
+            "started again, TextEdit is brought back first, then HUD 5 takes it out of sight",
+            taken && back.is_some() && back < hud && windows::app_hidden(text) && written(),
+            json!({ "taken": taken, "events": events }),
+        );
         synth::prefix();
         synth::key(code::Q, CGEventFlags::MaskCommand);
         let ended = {

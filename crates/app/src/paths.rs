@@ -1,9 +1,9 @@
 //! Where HudKata keeps its things (R1.4), on each platform, each file with one writer: its HUDs
 //! (`huds.json`, the running HudKata's); its settings (`settings.json`, the Settings window's, which
 //! HudKata only reads); the changes to HUDs asked for in the Settings window (`requests/`, a file for
-//! each save, which HudKata takes); and, while it runs, its process id (`hudkata.pid`), by which the
-//! Settings window tells it to read them. `HUDKATA_STORE` puts the HUDs' file elsewhere (the
-//! end-to-end tests), the rest beside it.
+//! each save, which HudKata takes); the windows it has out of sight (`out-of-sight.json`, R2.7); and,
+//! while it runs, its process id (`hudkata.pid`), by which the Settings window tells it to read them.
+//! `HUDKATA_STORE` puts the HUDs' file elsewhere (the end-to-end tests), the rest beside it.
 
 use std::path::PathBuf;
 
@@ -44,6 +44,11 @@ fn beside(name: &str) -> PathBuf {
 /// The settings' file.
 pub fn settings() -> PathBuf {
     beside("settings.json")
+}
+
+/// The windows HudKata has out of sight, each with how to bring it back (R2.7).
+pub fn out_of_sight() -> PathBuf {
+    beside("out-of-sight.json")
 }
 
 /// The running HudKata's process id's file.

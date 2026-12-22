@@ -84,7 +84,8 @@ Next, installed beside the proof of concept; the proof of concept is now **HudKa
 **Built:** all the proof of concept does, as the requirements have it since the owner settled where
 the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in, parking and hiding,
 staying docked, the frame and its tab, the id picker, the focus, each HUD on its own display, the
-HUDs kept across a restart, the menus, quitting at logout and shutdown, and one at a time beside
+HUDs kept across a restart, the windows out of sight written down and brought back after a crash
+(R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), the menus, quitting at logout and shutdown, and one at a time beside
 HudKata-POC; and since, HUD mode waiting when clicked open, and hover and labels on its rings. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and

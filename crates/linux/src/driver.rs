@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
@@ -44,6 +44,24 @@ enum Due {
     Label(HudId, u64),
     /// The next frame of the picker's pulse (R10.6).
     Pulse,
+}
+
+/// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
+/// so a crash or a power loss leaves the old file or the new one, never part of one (R1.4, R2.7).
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("json.new");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // The rename itself to the disk too, where the system lets a folder be synced.
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 /// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
@@ -199,6 +217,8 @@ pub struct LinuxDriver {
     keys: Keys,
     start: Instant,
     store: PathBuf,
+    /// The windows out of sight, written down (R2.7).
+    out_of_sight: PathBuf,
     /// Watched windows, by their top-level (frame) window.
     watched: HashMap<XWindow, WindowRef>,
     pictures: HashMap<u64, Held>,
@@ -230,8 +250,9 @@ pub struct LinuxDriver {
 }
 
 impl LinuxDriver {
-    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`.
-    pub fn new(store: PathBuf) -> Result<Self, crate::x::Error> {
+    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`, the windows it has out of sight
+    /// written down in `out_of_sight` (R2.7).
+    pub fn new(store: PathBuf, out_of_sight: PathBuf) -> Result<Self, crate::x::Error> {
         let x = X::connect()?;
         let keys = Keys::listen(&x)?;
         // A key held repeats as presses alone, then one release, not as press and release pairs that
@@ -270,6 +291,7 @@ impl LinuxDriver {
             keys,
             start: Instant::now(),
             store,
+            out_of_sight,
             watched: HashMap::new(),
             pictures: HashMap::new(),
             next_picture: 0,
@@ -1436,16 +1458,16 @@ impl Driver for LinuxDriver {
     }
 
     fn save(&mut self, text: &str) {
-        if let Some(dir) = self.store.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = self.store.with_extension("json.new");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.store);
-        }
+        let _ = write_whole(&self.store, text);
     }
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
+    }
+    fn save_out_of_sight(&mut self, text: &str) {
+        let _ = write_whole(&self.out_of_sight, text);
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        std::fs::read_to_string(&self.out_of_sight).ok()
     }
     fn open_settings(&mut self) {
         // The one it opened, still running: its window to the front, as a pager would ask.

@@ -94,6 +94,11 @@ pub struct Fake {
     pub saved: Option<String>,
     /// How many times it was written.
     pub saves: usize,
+    /// The file of the windows out of sight (R2.7).
+    pub away_file: Option<String>,
+    /// Each time it was written, what it said, in order: each write is also a call, "out of sight
+    /// written N", N its place here.
+    pub away_writes: Vec<String>,
     /// Quit.
     pub quit: bool,
     /// The mouse is down.
@@ -497,6 +502,14 @@ impl Driver for Fake {
     }
     fn load(&self) -> Option<String> {
         self.saved.clone()
+    }
+    fn save_out_of_sight(&mut self, text: &str) {
+        self.call(format!("out of sight written {}", self.away_writes.len()));
+        self.away_writes.push(text.into());
+        self.away_file = Some(text.into());
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        self.away_file.clone()
     }
     fn open_settings(&mut self) {
         self.call("settings".into());
