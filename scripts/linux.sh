@@ -1,22 +1,43 @@
 #!/bin/sh
-# linux.sh [COMMAND...]: HudKata's Linux tests, on any machine with Docker, as CI's linux job runs
-# them (A4.1, #54). It builds tests/linux/Dockerfile's image (Ubuntu 22.04, KWin on X11, KWrite,
-# Rust), tagged by what it's made from so a change rebuilds it, and runs in it, with this checkout at
-# /work, in an X11 session (scripts/linux-session.sh):
+# linux.sh [COMMAND...]: HudKata's Linux tests, on any machine with Docker, as CI's linux and
+# linux-mint jobs run them (A4.1, #54, #59). It builds the test machine's image, tagged by what it's
+# made from so a change rebuilds it, and runs in it, with this checkout at /work, in an X11 session
+# (scripts/linux-session.sh):
 #
 #     the workspace's unit tests, then the X11 calls (crates/linux/tests/x11_calls.rs) and HudKata's
 #     HUDs end to end (crates/app/tests/linux_huds.rs), their results in linux-results/
 #
-# or COMMAND, if given (`scripts/linux.sh bash` for a shell in the session). The build goes to
-# target/ubuntu-22.04, apart from the host's; the crates and the toolchain are kept between runs in
-# the Docker volumes hudkata-linux-cargo and hudkata-linux-rustup (`docker volume rm` them to start
-# afresh).
+# or COMMAND, if given (`scripts/linux.sh bash` for a shell in the session). The machine is
+# HUDKATA_DISTRO's:
+#
+#     ubuntu22.04 (the default): tests/linux/Dockerfile, Ubuntu 22.04 with KDE Plasma 5.24's KWin
+#     mint27: tests/linux/mint27.Dockerfile, Linux Mint 27 with KDE Plasma 6.6's KWin
+#
+# The build goes to target/ubuntu-22.04 or target/mint27, apart from the host's; the crates and the
+# toolchain are kept between runs in the Docker volumes hudkata-linux-cargo and hudkata-linux-rustup
+# (Mint's: hudkata-mint27-cargo and hudkata-mint27-rustup; `docker volume rm` them to start afresh).
 set -eu
 cd "$(dirname "$0")/.."
-TAG=hudkata-linux:$(cat tests/linux/Dockerfile scripts/linux-packages.txt | sha256sum | cut -c1-12)
+case ${HUDKATA_DISTRO:-ubuntu22.04} in
+ubuntu22.04)
+    DOCKERFILE=tests/linux/Dockerfile PACKAGES=scripts/linux-packages.txt
+    TAG=hudkata-linux:$(cat "$DOCKERFILE" "$PACKAGES" | sha256sum | cut -c1-12)
+    BUILD_ARGS="" VOLUMES=hudkata-linux TARGET=ubuntu-22.04
+    ;;
+mint27)
+    # Its tester takes this user's uid, so the build's files in the checkout are this user's
+    DOCKERFILE=tests/linux/mint27.Dockerfile PACKAGES=scripts/linux-packages-mint27.txt
+    TAG=hudkata-linux-mint27:$( (cat "$DOCKERFILE" "$PACKAGES"; id -u) | sha256sum | cut -c1-12)
+    BUILD_ARGS="--build-arg UID=$(id -u)" VOLUMES=hudkata-mint27 TARGET=mint27
+    ;;
+*)
+    echo "linux.sh: HUDKATA_DISTRO is ubuntu22.04 or mint27, not $HUDKATA_DISTRO" >&2
+    exit 2
+    ;;
+esac
 if ! docker image inspect "$TAG" >/dev/null 2>&1; then
     echo "linux.sh: building $TAG" >&2
-    docker build -q -t "$TAG" -f tests/linux/Dockerfile . >/dev/null
+    docker build -q $BUILD_ARGS -t "$TAG" -f "$DOCKERFILE" . >/dev/null
 fi
 if [ $# -eq 0 ]; then
     set -- sh -c 'cargo test --workspace --quiet &&
@@ -27,8 +48,8 @@ tty=""
 [ -t 0 ] && tty="-it"
 exec docker run --rm $tty --init \
     -v "$PWD:/work" \
-    -v hudkata-linux-cargo:/home/tester/.cargo/registry \
-    -v hudkata-linux-rustup:/home/tester/.rustup \
-    -e CARGO_TARGET_DIR=/work/target/ubuntu-22.04 \
+    -v $VOLUMES-cargo:/home/tester/.cargo/registry \
+    -v $VOLUMES-rustup:/home/tester/.rustup \
+    -e CARGO_TARGET_DIR=/work/target/$TARGET \
     -e HUDKATA_LINUX_LOGS=/work/linux-results/logs \
     "$TAG" scripts/linux-session.sh "$@"

@@ -7,15 +7,17 @@
 # whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent, so each
 # is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
-# run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`, on
-# a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
+# run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`,
+# on a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
 # (packaging/release-dev.sh). `linux`: the X11 calls of A4.1 on Ubuntu 22.04, with KWin on a virtual
-# display (scripts/linux-session.sh). `ci` is the one check the branch requires, and passes only when every
-# job before it did. `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
-# pull request whose tree (the pull request merged into its base) a passing run of its head or of the
-# head's parents already tested, as when master is merged into a stacked pull request after the squash
-# below it, the other jobs are skipped and `ci` passes; each passing pull request run keeps its tree as
-# the artifact `tested-tree`, and a push to master always runs in full.
+# display (scripts/linux-session.sh). `linux-mint`: the same on Linux Mint 27 with KDE Plasma 6.6's
+# KWin on X11, in a container (scripts/linux.sh, HUDKATA_DISTRO=mint27). `ci` is the one check the
+# branch requires, and passes only when every job before it did. `tested`, first, is the pr-stack
+# skill's CI shortcut (agents/skills/pr-stack): on a pull request whose tree (the pull request
+# merged into its base) a passing run of its head or of the head's parents already tested, as when
+# master is merged into a stacked pull request after the squash below it, the other jobs are skipped
+# and `ci` passes; each passing pull request run keeps its tree as the artifact `tested-tree`, and a
+# push to master always runs in full.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
 name: ci
@@ -312,9 +314,42 @@ jobs:
           path: linux-results
           if-no-files-found: ignore
 
+  # The same tests on Linux Mint 27, the second Linux set-up (#59): KDE Plasma 6.6's KWin on X11,
+  # installed on Mint (tests/linux/mint27.Dockerfile, with scripts/linux-packages-mint27.txt's
+  # packages), in a container on the runner, as scripts/linux.sh runs it anywhere
+  # (HUDKATA_DISTRO=mint27); what they measured kept as the run's `linux-mint-results`.
+  linux-mint:
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HUDKATA_DISTRO: mint27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/mint27
+          key: cargo-linux-mint27-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tests/linux/mint27.Dockerfile', 'scripts/linux-packages-mint27.txt') }}
+      - name: The test machine, and its X11 session
+        run: scripts/linux.sh sh -c 'cat /etc/linuxmint/info /etc/os-release 2>/dev/null; dpkg-query -W kwin-x11 kwrite xvfb'
+      - name: The X11 calls of A4.1
+        run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
+      - name: HudKata's HUDs, end to end
+        run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-mint-results
+          path: linux-results
+          if-no-files-found: ignore
+
   ci:
     if: always()
-    needs: [tested, unit, macos, linux]
+    needs: [tested, unit, macos, linux, linux-mint]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

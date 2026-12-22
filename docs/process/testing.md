@@ -154,6 +154,12 @@ its `ci` job is the one check the master branch requires.
   SIGTERM, as at logout.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
+- **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
+  Plasma 6.6's KWin on X11, in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
+  (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run
+  by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
+  measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
+  through its desktop file, as KDE Frameworks 6's apps set none on their window (A4.1).
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`. On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.
