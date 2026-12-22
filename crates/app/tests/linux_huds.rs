@@ -107,6 +107,17 @@ mod linux {
         }
     }
 
+    /// The mouse moved to `at`.
+    fn point(x: &X, at: (f64, f64)) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let _ = x
+            .conn
+            .warp_pointer(x11rb::NONE, x.root, 0, 0, 0, 0, at.0 as i16, at.1 as i16);
+        let _ = x.conn.flush();
+        sleep(100);
+    }
+
     fn frame(x: &X, w: Window) -> Option<hudkata_core::geometry::Rect> {
         x.frame(w)
     }
@@ -236,7 +247,7 @@ mod linux {
             json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
         );
 
-        // R10.1: a click on the HUD window opens HUD mode; Esc closes it (its HUD shown: slides out).
+        // R10.1: a click on the HUD window opens HUD mode; the prefix again closes it.
         let spot = run.state()["hudWindow"].as_array().and_then(|a| {
             Some((
                 a.first()?.as_f64()?,
@@ -253,6 +264,24 @@ mod linux {
                 opened,
                 run.state()["modeOpen"].clone(),
             );
+            // R10.3: the mouse on HUD 1's sector: hovered, its label its menu line.
+            let (rm, am) = hudkata_core::rings::layout(1)[0].middle();
+            let corner = (hx + hw, hy + hh);
+            let on = (corner.0 + rm * am.cos(), corner.1 - rm * am.sin());
+            point(&x, (on.0 - 3.0, on.1 + 3.0));
+            point(&x, on);
+            let labeled = run.until(|r| {
+                r.state()["hovered"] == "1"
+                    && r.state()["hint"]
+                        .as_str()
+                        .is_some_and(|h| h.starts_with("1  ") && h.contains("KWrite"))
+            });
+            run.check(
+                "the mouse on HUD 1's sector: its label is its menu line",
+                labeled,
+                json!({ "hovered": run.state()["hovered"], "hint": run.state()["hint"] }),
+            );
+            point(&x, (hx - 600.0, hy - 400.0));
             prefix(&x);
             let closed = run.until(|r| r.state()["modeOpen"] == false);
             run.check(

@@ -70,8 +70,16 @@ pub fn frame(
 }
 
 /// The id picker (R10.6), `2 × RADIUS` square: its navy disc, each id's piece in its color, the HUD's
-/// own id with a 2-pixel border 60% toward white, the other HUDs' ids dimmed.
-pub fn picker(fonts: &mut Fonts, current: HudId, used: &[HudId]) -> Option<Canvas> {
+/// own id with a 2-pixel border 60% toward white, pulsing (`pulse`, 0 to 1: from 25% darker than its
+/// color to 60% lighter, its border from 60% to 90% lighter), the other HUDs' ids dimmed, and the
+/// `hovered` id, if it can be picked, 35% brighter.
+pub fn picker(
+    fonts: &mut Fonts,
+    current: HudId,
+    used: &[HudId],
+    hovered: Option<HudId>,
+    pulse: f64,
+) -> Option<Canvas> {
     let r = picker::RADIUS;
     let side = (r + 2.0) * 2.0;
     let mut c = Canvas::new(side as u32, side as u32)?;
@@ -89,9 +97,18 @@ pub fn picker(fonts: &mut Fonts, current: HudId, used: &[HudId]) -> Option<Canva
         let Some(path) = path else { continue };
         let color = hud_color(p.id);
         let taken = used.contains(&p.id);
-        c.fill(&path, if taken { draw::muted(color) } else { color });
+        let fill = if p.id == current {
+            pulsed(color, pulse)
+        } else if taken {
+            draw::muted(color)
+        } else if hovered == Some(p.id) {
+            color.lighter(crate::hudwindow::HOVER)
+        } else {
+            color
+        };
+        c.fill(&path, fill);
         if p.id == current {
-            c.stroke(&path, color.lighter(0.6), 2.0);
+            c.stroke(&path, color.lighter(0.6 + 0.3 * pulse), 2.0);
         }
         let ink = if taken {
             Rgba(150, 155, 181, 255)
@@ -108,6 +125,15 @@ pub fn picker(fonts: &mut Fonts, current: HudId, used: &[HudId]) -> Option<Canva
         );
     }
     Some(c)
+}
+
+/// The HUD's own id's color at `t` of its pulse (0 to 1): from 25% darker than `color` to 60% toward
+/// white.
+pub fn pulsed(color: Rgba, t: f64) -> Rgba {
+    let dark = |v: u8| v as f64 * 0.75;
+    let light = |v: u8| v as f64 + (255.0 - v as f64) * 0.6;
+    let mix = |v: u8| (dark(v) + (light(v) - dark(v)) * t.clamp(0.0, 1.0)).round() as u8;
+    Rgba(mix(color.0), mix(color.1), mix(color.2), 255)
 }
 
 /// A sector's label (R10.3): a navy pill holding `text` in the HUD's color, with a 1-pixel border in
@@ -181,7 +207,7 @@ mod tests {
     #[test]
     fn the_picker_dims_taken_ids_and_borders_its_own() {
         let mut fonts = Fonts::new();
-        let c = picker(&mut fonts, id('1'), &[id('2')]).unwrap();
+        let c = picker(&mut fonts, id('1'), &[id('2')], None, 0.5).unwrap();
         let side = (picker::RADIUS + 2.0) * 2.0;
         let (cx, cy) = (side / 2.0, side / 2.0);
         let piece = |i: char| {

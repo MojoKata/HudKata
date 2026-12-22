@@ -40,7 +40,17 @@ use crate::x::X;
 enum Due {
     Core(Timer),
     HideNotice,
+    /// A sector's label, if the mouse still rests on it (R10.3): its id and the hover it was set for.
+    Label(HudId, u64),
+    /// The next frame of the picker's pulse (R10.6).
+    Pulse,
 }
+
+/// How long the mouse rests on a sector before its label shows (R10.3).
+const LABEL_DELAY: Duration = Duration::from_millis(500);
+/// The picker's pulse: a frame this often, a cycle this long (0.6 s each way, R10.6).
+const PULSE_FRAME: Duration = Duration::from_millis(50);
+const PULSE_CYCLE: f64 = 1.2;
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
@@ -108,9 +118,16 @@ pub struct LinuxDriver {
     overlay: Option<Overlay>,
     hud_window: Option<HudWindow>,
     mode: Vec<hudwindow::SectorView>,
+    hints: HashMap<HudId, String>,
     mode_open: bool,
     hovered: Option<Option<HudId>>,
+    hover_gen: u64,
+    pointer: (f64, f64),
+    label: Option<Panel>,
     picker: Option<(Panel, (f64, f64))>,
+    picker_view: Option<PickerView>,
+    picker_hovered: Option<HudId>,
+    picker_since: Instant,
     frames: HashMap<HudId, Panel>,
     notice: Option<Panel>,
     grab: Option<Grab>,
@@ -145,9 +162,16 @@ impl LinuxDriver {
             overlay: None,
             hud_window: None,
             mode: Vec::new(),
+            hints: HashMap::new(),
             mode_open: false,
             hovered: None,
+            hover_gen: 0,
+            pointer: (0.0, 0.0),
+            label: None,
             picker: None,
+            picker_view: None,
+            picker_hovered: None,
+            picker_since: Instant::now(),
             frames: HashMap::new(),
             notice: None,
             grab: None,
@@ -175,6 +199,18 @@ impl LinuxDriver {
                 Due::HideNotice => {
                     if let Some(n) = self.notice.take() {
                         let _ = n.hide(&self.x);
+                        let _ = self.x.conn.destroy_window(n.window);
+                    }
+                }
+                Due::Label(id, set_for) => {
+                    if set_for == self.hover_gen && self.hovered == Some(Some(id)) {
+                        self.show_label(id);
+                    }
+                }
+                Due::Pulse => {
+                    if self.picker.is_some() {
+                        self.draw_picker();
+                        after(PULSE_FRAME, Due::Pulse);
                     }
                 }
             }
@@ -331,11 +367,12 @@ impl LinuxDriver {
                 }
             }
             XEvent::MotionNotify(m) if Some(m.event) == hud && self.mode_open => {
+                self.pointer = (m.root_x as f64, m.root_y as f64);
                 let at = hudwindow::sector_at(&self.mode, m.event_x as f64, m.event_y as f64);
                 if self.hovered == Some(at) {
                     return vec![];
                 }
-                self.hovered = Some(at);
+                self.hover(at);
                 vec![Event::ModePointer(at)]
             }
             XEvent::ButtonRelease(b) if Some(b.event) == picker && b.detail == 1 => {
@@ -345,7 +382,16 @@ impl LinuxDriver {
                     .map(|id| vec![Event::PickerClick(id)])
                     .unwrap_or_default()
             }
-            XEvent::MotionNotify(m) if Some(m.event) == picker => vec![Event::PickerNear],
+            XEvent::MotionNotify(m) if Some(m.event) == picker => {
+                let side = (RADIUS + 2.0) * 2.0;
+                let (cx, cy) = (m.event_x as f64 - side / 2.0, side / 2.0 - m.event_y as f64);
+                let at = picker::hit(&picker::layout(), cx, cy);
+                if at != self.picker_hovered {
+                    self.picker_hovered = at;
+                    self.draw_picker();
+                }
+                vec![Event::PickerNear]
+            }
             XEvent::ButtonPress(b) => {
                 let Some(id) = self.frame_of(b.event) else {
                     return vec![];
@@ -444,6 +490,65 @@ impl LinuxDriver {
             }
             XEvent::RandrScreenChangeNotify(_) => vec![Event::DisplaysChanged],
             _ => vec![],
+        }
+    }
+
+    /// The mouse onto sector `at`, or off the sectors: HUD mode redrawn with it brightened, and its
+    /// label shown, at once if one showed already, else once the mouse rests (R10.3).
+    fn hover(&mut self, at: Option<HudId>) {
+        self.hovered = Some(at);
+        self.hover_gen += 1;
+        if let Some(h) = self.hud_window.as_mut() {
+            let _ = h.open(&self.x, &self.mode, at);
+        }
+        let showing = self.label.is_some();
+        self.hide_label();
+        match at {
+            Some(id) if showing => self.show_label(id),
+            Some(id) => after(LABEL_DELAY, Due::Label(id, self.hover_gen)),
+            None => {}
+        }
+    }
+
+    fn show_label(&mut self, id: HudId) {
+        let Some(text) = self.hints.get(&id).cloned() else {
+            return;
+        };
+        let Some(canvas) = views::label(&mut self.fonts, &text, id) else {
+            return;
+        };
+        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
+        // Above and left of the mouse, toward the display's middle, on the screen.
+        let area = self.area();
+        let x = (self.pointer.0 - w - 6.0).clamp(area.x + 4.0, area.x + area.w - w - 4.0);
+        let y = (self.pointer.1 - h - 14.0).clamp(area.y + 4.0, area.y + area.h - h - 4.0);
+        if let Ok(p) = Panel::new(&self.x, Rect::new(x, y, w, h), false) {
+            let _ = p.show(&self.x, &canvas);
+            self.label = Some(p);
+        }
+    }
+
+    fn hide_label(&mut self) {
+        if let Some(p) = self.label.take() {
+            let _ = p.hide(&self.x);
+            let _ = self.x.conn.destroy_window(p.window);
+            let _ = self.x.conn.flush();
+        }
+    }
+
+    /// The picker drawn as it is now: the id under the mouse, the pulse's phase (R10.6).
+    fn draw_picker(&mut self) {
+        let (Some((panel, _)), Some(view)) = (self.picker.as_ref(), self.picker_view.as_ref())
+        else {
+            return;
+        };
+        let t = self.picker_since.elapsed().as_secs_f64() / PULSE_CYCLE;
+        let pulse = (1.0 - (t * std::f64::consts::TAU).cos()) / 2.0;
+        let hovered = self.picker_hovered.filter(|h| !view.used.contains(h));
+        if let Some(canvas) =
+            views::picker(&mut self.fonts, view.current, &view.used, hovered, pulse)
+        {
+            let _ = panel.show(&self.x, &canvas);
         }
     }
 
@@ -890,6 +995,7 @@ impl Driver for LinuxDriver {
         }
     }
     fn open_mode(&mut self, sectors: Vec<SectorView>) {
+        self.hints = sectors.iter().map(|s| (s.id, s.hint.clone())).collect();
         let views: Vec<hudwindow::SectorView> = sectors
             .iter()
             .map(|s| hudwindow::SectorView {
@@ -907,13 +1013,15 @@ impl Driver for LinuxDriver {
         let Some(h) = self.hud_window.as_mut() else {
             return;
         };
-        let _ = h.open(&self.x, &self.mode);
+        let _ = h.open(&self.x, &self.mode, None);
         let w = h.window();
         self.mode_input(w);
         self.grab_keyboard(w);
     }
     fn close_mode(&mut self) {
         self.mode_open = false;
+        self.hovered = None;
+        self.hide_label();
         self.ungrab_keyboard();
         if let Some(h) = self.hud_window.as_mut() {
             let _ = h.idle(&self.x);
@@ -932,7 +1040,8 @@ impl Driver for LinuxDriver {
     }
     fn open_picker(&mut self, view: PickerView) {
         self.close_picker();
-        let Some(canvas) = views::picker(&mut self.fonts, view.current, &view.used) else {
+        let Some(canvas) = views::picker(&mut self.fonts, view.current, &view.used, None, 0.0)
+        else {
             return;
         };
         let side = canvas.pixmap.width() as f64;
@@ -946,9 +1055,14 @@ impl Driver for LinuxDriver {
             let _ = p.show(&self.x, &canvas);
             self.grab_keyboard(p.window);
             self.picker = Some((p, view.center));
+            self.picker_view = Some(view);
+            self.picker_hovered = None;
+            self.picker_since = Instant::now();
+            after(PULSE_FRAME, Due::Pulse);
         }
     }
     fn close_picker(&mut self) {
+        self.picker_view = None;
         if let Some((p, _)) = self.picker.take() {
             let _ = p.hide(&self.x);
             let _ = self.x.conn.destroy_window(p.window);

@@ -459,7 +459,7 @@ mod linux {
                     .zip(rings::layout(2))
                     .map(|((id, icon), sector)| SectorView { id, sector, icon })
                     .collect();
-                let _ = hw.open(&x, &views);
+                let _ = hw.open(&x, &views, None);
                 std::thread::sleep(Duration::from_millis(200));
                 let shown = save(&x, hw.window(), &dir, "hud-mode");
                 let d = hudwindow::DROPS;
@@ -511,7 +511,7 @@ mod linux {
                     let _ = panel.hide(&x);
                 }
                 // The id picker, on KWrite's HUD (R10.6), and a sector's label (R10.3).
-                if let Some(canvas) = views::picker(&mut fonts, one, &[two])
+                if let Some(canvas) = views::picker(&mut fonts, one, &[two], None, 1.0)
                     && let Ok(panel) = Panel::new(
                         &x,
                         Rect::new(

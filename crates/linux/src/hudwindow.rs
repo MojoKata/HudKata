@@ -78,9 +78,12 @@ fn icon_pixmap(icon: &Icon) -> Option<Pixmap> {
     Pixmap::from_vec(data, IntSize::from_wh(icon.w, icon.h)?)
 }
 
+/// How much a sector under the mouse brightens, toward white (R10.3).
+pub const HOVER: f64 = 0.35;
+
 /// HUD mode: the quarter-disc and the rings, in a `DROPS`-square canvas whose bottom-right corner is
-/// the display's.
-pub fn mode(fonts: &mut Fonts, sectors: &[SectorView]) -> Option<Canvas> {
+/// the display's; the `hovered` sector brightened.
+pub fn mode(fonts: &mut Fonts, sectors: &[SectorView], hovered: Option<HudId>) -> Option<Canvas> {
     let side = DROPS;
     let mut c = Canvas::new(side as u32, side as u32)?;
     let (cx, cy) = (side, side);
@@ -89,7 +92,15 @@ pub fn mode(fonts: &mut Fonts, sectors: &[SectorView]) -> Option<Canvas> {
         let Some(path) = draw::sector(cx, cy, s.r0, s.r1, s.a0, s.a1) else {
             continue;
         };
-        c.fill(&path, hud_color(v.id));
+        let color = hud_color(v.id);
+        c.fill(
+            &path,
+            if hovered == Some(v.id) {
+                color.lighter(HOVER)
+            } else {
+                color
+            },
+        );
         c.stroke(&path, Rgba(0, 0, 0, 255), 1.0);
         if let (Some(icon), ((ix, iy), size)) = (&v.icon, s.icon())
             && let Some(p) = icon_pixmap(icon)
@@ -180,9 +191,15 @@ impl HudWindow {
         self.panel.show(x, &c)
     }
 
-    /// HUD mode: the quarter-disc and `sectors`, from the spot's bottom-right corner.
-    pub fn open(&mut self, x: &X, sectors: &[SectorView]) -> Result<(), Error> {
-        let c = mode(&mut self.fonts, sectors).ok_or("no canvas")?;
+    /// HUD mode: the quarter-disc and `sectors`, from the spot's bottom-right corner, the `hovered`
+    /// one brightened.
+    pub fn open(
+        &mut self,
+        x: &X,
+        sectors: &[SectorView],
+        hovered: Option<HudId>,
+    ) -> Result<(), Error> {
+        let c = mode(&mut self.fonts, sectors, hovered).ok_or("no canvas")?;
         let s = self.spot;
         let frame = Rect::new(s.x + s.w - DROPS, s.y + s.h - DROPS, DROPS, DROPS);
         self.panel.place(x, frame)?;
@@ -223,7 +240,7 @@ mod tests {
                 icon: None,
             })
             .collect();
-        let c = mode(&mut fonts, &views).unwrap();
+        let c = mode(&mut fonts, &views, None).unwrap();
         for v in &views {
             // On the sector's middle, away from its id and the black lines.
             let (rm, am) = v.sector.middle();
@@ -241,6 +258,22 @@ mod tests {
     }
 
     #[test]
+    fn the_hovered_sector_brightens() {
+        let mut fonts = Fonts::new();
+        let s = rings::layout(1)[0];
+        let views = [SectorView {
+            id: id('1'),
+            sector: s,
+            icon: None,
+        }];
+        let c = mode(&mut fonts, &views, Some(id('1'))).unwrap();
+        let (_, am) = s.middle();
+        let r = s.r0 + 5.0;
+        let px = c.at((DROPS + r * am.cos()) as u32, (DROPS - r * am.sin()) as u32);
+        assert_eq!(px, Some(hud_color(id('1')).lighter(HOVER)));
+    }
+
+    #[test]
     fn an_ids_label_is_drawn_in_navy() {
         let mut fonts = Fonts::new();
         let s = rings::layout(1)[0];
@@ -251,6 +284,7 @@ mod tests {
                 sector: s,
                 icon: None,
             }],
+            None,
         )
         .unwrap();
         let (lx, ly) = s.label();
