@@ -136,10 +136,18 @@ mod linux {
     /// Settings… in the HUD window's menu (a right click at `at`): its first row.
     fn choose_settings(x: &X, at: (f64, f64)) -> bool {
         click_with(x, at, 3);
-        sleep(400);
-        let Some((mx, my, _, _)) = menu_near(x, at) else {
+        // As soon as it's up: the first menu's text is laid out for the first time, which a slow
+        // runner takes a while over.
+        let end = Instant::now() + CEILING;
+        let mut menu = menu_near(x, at);
+        while menu.is_none() && Instant::now() < end {
+            sleep(100);
+            menu = menu_near(x, at);
+        }
+        let Some((mx, my, _, _)) = menu else {
             return false;
         };
+        sleep(200);
         click(x, (mx + 40.0, my + 4.0 + 13.0));
         true
     }
@@ -691,9 +699,17 @@ mod linux {
         if let Some((hx, hy, hw, hh)) = spot {
             let at = (hx + hw / 2.0, hy + hh / 2.0);
             click_with(&x, at, 3);
-            sleep(400);
             // The menu opens at the mouse, kept inside the work area: above the panel.
-            let menu = menu_near(&x, at);
+            let menu = {
+                let end = Instant::now() + CEILING;
+                let mut menu = menu_near(&x, at);
+                while menu.is_none() && Instant::now() < end {
+                    sleep(100);
+                    menu = menu_near(&x, at);
+                }
+                menu
+            };
+            sleep(200);
             let inside = menu.zip(area).is_some_and(|((mx, my, mw, mh), a)| {
                 my + mh <= a.y + a.h && mx + mw <= a.x + a.w && my >= a.y
             });
