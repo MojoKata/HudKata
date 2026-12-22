@@ -118,9 +118,9 @@ its `ci` job is the one check the master branch requires.
   master always runs in full.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage, the scripts' own tests and the
-  requirements' report above. On a pull request it runs on macOS 14 as well as 15 (see `ci`).
-- **`macos`,** the end-to-end tests on an Apple silicon runner (on a pull request, on macOS 15 and on
-  macOS 14, see `ci`; on master, on 15, its `.dmg` the `dev` draft's), whose image grants Accessibility and
+  requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
+- **`macos`,** the end-to-end tests on macOS 26, on an Apple silicon runner and an Intel one (see
+  `ci`), each packaging its own `.dmg` (`-arm64`, `-x86_64`) for the `dev` draft, whose images grant Accessibility and
   Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
   They check what came of what they did (the window moved, the still's size, HudKata refusing
   to start beside HudKata-POC and stepping aside when it starts); what they measured
@@ -159,10 +159,11 @@ its `ci` job is the one check the master branch requires.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
-  (`scripts/ci_gate.py`, which reads the run's jobs). A Mac job passes when it passed on either
-  macOS version and failed on neither: GitHub's Mac runners are often short, and a version given
-  no runner (cancelled) doesn't count against it (the owner, Dec 22). If master's Mac job gets no
-  runner, its run is started again by hand (`workflow_dispatch`). On a pull
+  (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
+  On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
+  are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
+  Dec 22). If master's Mac job gets no runner, its run is started again by hand
+  (`workflow_dispatch`). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.
 
