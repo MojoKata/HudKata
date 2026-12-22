@@ -173,7 +173,8 @@ mod linux {
     }
 
     /// A panel along the bottom of the screen, `h` tall, its strut keeping windows off it, as a
-    /// desktop's panel does: KWin leaves it out of the work area.
+    /// desktop's panel does: KWin leaves it out of the work area. It stops short of the bottom right
+    /// corner, where the HUD window is: mapped after it, it would be stacked over it.
     fn bottom_panel(x: &X, h: u32) -> Option<Window> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{
@@ -197,7 +198,7 @@ mod linux {
                 x.root,
                 0,
                 (sh - h) as i16,
-                sw as u16,
+                (sw - 200) as u16,
                 h as u16,
                 0,
                 WindowClass::INPUT_OUTPUT,
@@ -227,7 +228,7 @@ mod linux {
                 w,
                 partial,
                 AtomEnum::CARDINAL,
-                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 1],
+                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 201],
             )
             .ok()?;
         x.conn.map_window(w).ok()?;
