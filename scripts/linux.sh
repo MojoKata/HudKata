@@ -19,7 +19,7 @@ if ! docker image inspect "$TAG" >/dev/null 2>&1; then
     docker build -q -t "$TAG" -f tests/linux/Dockerfile . >/dev/null
 fi
 if [ $# -eq 0 ]; then
-    set -- sh -c 'cargo test --workspace --quiet && cargo test --package hudkata-linux --test x11_calls -- linux-results'
+    set -- sh -c 'cargo test --workspace --quiet && cargo test --package hudkata-linux --test x11_calls -- /work/linux-results'
 fi
 tty=""
 [ -t 0 ] && tty="-it"

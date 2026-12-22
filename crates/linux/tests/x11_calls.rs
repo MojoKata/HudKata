@@ -5,7 +5,8 @@
 //! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture; its slide
 //! out of the top edge and back in HudKata's overlay; and staying docked when moved. Each
 //! check prints `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
-//! `x11-calls.json`. Exits with 1 if a check failed.
+//! `x11-calls.json`. Give it a full path: `cargo test` runs it from `crates/linux`. Exits with 1 if a
+//! check failed.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
