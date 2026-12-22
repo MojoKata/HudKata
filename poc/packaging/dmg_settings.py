@@ -4,7 +4,7 @@
 import os
 
 stage = defines["stage"]
-files = [os.path.join(stage, n) for n in ("HudKata.app", "Fix Mac won't open.txt", "LICENSE.txt")]
+files = [os.path.join(stage, n) for n in ("HudKata-POC.app", "Fix Mac won't open.txt", "LICENSE.txt")]
 symlinks = {"Applications": "/Applications"}
 icon = defines["icns"]
 background = defines["background"]
@@ -22,7 +22,7 @@ icon_size = 112
 text_size = 13
 # the item centers dmg_art.py's background is drawn around
 icon_locations = {
-    "HudKata.app": (160, 160),
+    "HudKata-POC.app": (160, 160),
     "Applications": (480, 160),
     "Fix Mac won't open.txt": (250, 322),
     "LICENSE.txt": (390, 322),

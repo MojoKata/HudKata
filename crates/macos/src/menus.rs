@@ -139,8 +139,7 @@ pub fn pop_up(mtm: MainThreadMarker, entries: Vec<MenuEntry>) {
     }
 }
 
-/// The menu bar item (R7.1): a window's top half filled, and "Next", so it isn't taken for the proof
-/// of concept's mark; with `entries`.
+/// The menu bar item (R7.1): a window's top half filled; with `entries`.
 pub fn status(mtm: MainThreadMarker, entries: Vec<MenuEntry>) {
     let target = with(mtm, |m| m.status_target.clone());
     let menu = build(mtm, &target, entries);
@@ -151,17 +150,16 @@ pub fn status(mtm: MainThreadMarker, entries: Vec<MenuEntry>) {
             if let Some(button) = item.button(mtm) {
                 let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
                     &NSString::from_str("rectangle.tophalf.inset.filled"),
-                    Some(&NSString::from_str("HudKata Next")),
+                    Some(&NSString::from_str("HudKata")),
                 );
                 if let Some(image) = image {
                     image.setTemplate(true);
                     button.setImage(Some(&image));
                 }
-                button.setTitle(&NSString::from_str(" Next"));
                 // A name for screen readers (R9.2).
                 // SAFETY: an accessibility label is a string.
                 let _: () = unsafe {
-                    msg_send![&*button, setAccessibilityLabel: &*NSString::from_str("HudKata Next")]
+                    msg_send![&*button, setAccessibilityLabel: &*NSString::from_str("HudKata")]
                 };
             }
             item

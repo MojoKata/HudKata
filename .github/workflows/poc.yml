@@ -2,16 +2,13 @@
 # runner, whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent,
 # so the app is started straight from a step, never with `open`. What the spikes measured, their
 # pictures, and a screenshot and recording of the run are the run's artifact. It also packages
-# HudKata.app in a .dmg; on a push to master, `dev` makes that the draft pre-release `dev`, for the
-# final look on a Mac (poc/packaging/release-dev.sh), the only job that writes to the repository.
+# HudKata-POC.app in a .dmg; on master, `poc` makes that the draft pre-release `poc`
+# (poc/packaging/release-poc.sh), the only job that writes to the repository.
 name: poc
 
+# HudKata-POC is kept, but not built (Dec 21): this workflow runs only when started by hand, as when
+# the owner asks to bring it back.
 on:
-  push:
-    branches: [master]
-    paths: ["poc/**", ".github/workflows/poc.yml"]
-  pull_request:
-    paths: ["poc/**", ".github/workflows/poc.yml"]
   workflow_dispatch:
 
 permissions:
@@ -90,13 +87,13 @@ jobs:
           name: poc-results
           path: results
 
-  dev:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.repository.fork
+  poc:
+    if: github.ref == 'refs/heads/master' && !github.event.repository.fork
     needs: [macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
-      group: poc-dev
+      group: poc-release
       cancel-in-progress: false
     permissions:
       contents: write
@@ -108,7 +105,7 @@ jobs:
         with:
           name: hudpoc-dmg
           path: dist
-      - name: The dev draft
+      - name: The poc draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh poc/packaging/release-dev.sh "$GITHUB_SHA" dist
+        run: sh poc/packaging/release-poc.sh "$GITHUB_SHA" dist

@@ -81,7 +81,7 @@ func runMain() async {
         }
         // The HUDs, kept across a restart in the settings folder (R1.4, R2.8).
         let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HudKata/huds.json")
+            .appendingPathComponent("HudKata-POC/huds.json")
         let manager = HudManager(display: Display.main, store: store)
         signal(SIGINT, SIG_IGN)
         let quit = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)

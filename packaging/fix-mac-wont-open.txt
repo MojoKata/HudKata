@@ -1,22 +1,22 @@
-If macOS won't open HudKata Next
+If macOS won't open HudKata
 
-HudKata Next isn't notarized by Apple yet, so macOS blocks its first start.
+HudKata isn't notarized by Apple yet, so macOS blocks its first start.
 
-To allow it, drag HudKata Next to Applications, then run this once in Terminal:
+To allow it, drag HudKata to Applications, then run this once in Terminal:
 
-    xattr -dr com.apple.quarantine "/Applications/HudKata Next.app"
+    xattr -dr com.apple.quarantine "/Applications/HudKata.app"
 
-Or open HudKata Next, then System Settings > Privacy & Security > Open Anyway.
+Or open HudKata, then System Settings > Privacy & Security > Open Anyway.
 
 Each new build needs this once again.
 
-HudKata Next runs only while HudKata, the proof of concept, doesn't: quit HudKata from its
-menu bar item first. When HudKata starts, HudKata Next quits.
+HudKata runs only while HudKata-POC, the proof of concept, doesn't: if it runs, quit it from its
+menu bar item first. When HudKata-POC starts, HudKata quits.
 
-Once it slides windows, HudKata Next asks for two permissions: turn it on under Accessibility
-and under Screen & System Audio Recording (System Settings > Privacy & Security), then open it
-again. If it is listed and turned on in both, but still asks, permissions from an older build
-are in the way. Clear them, then open HudKata Next and turn it on again:
+HudKata asks for two permissions: turn it on under Accessibility and under Screen & System Audio
+Recording (System Settings > Privacy & Security), then open it again. If it is listed and turned on
+in both, but still asks, permissions from an older build are in the way. Clear them, then open
+HudKata and turn it on again:
 
-    tccutil reset Accessibility com.mojokata.hudkata.next
-    tccutil reset ScreenCapture com.mojokata.hudkata.next
+    tccutil reset Accessibility com.mojokata.hudkata
+    tccutil reset ScreenCapture com.mojokata.hudkata

@@ -33,7 +33,7 @@ final class StatusMenu: NSObject {
             menu.addItem(entry)
         }
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit HudKata", action: #selector(quitChosen), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit HudKata-POC", action: #selector(quitChosen), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
         item.menu = menu
@@ -53,13 +53,13 @@ enum Permissions {
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "HudKata needs two permissions"
+        alert.messageText = "HudKata-POC needs two permissions"
         alert.informativeText = """
-            In System Settings › Privacy & Security, turn on HudKata under Accessibility and under \
-            Screen & System Audio Recording, then open HudKata again.
+            In System Settings › Privacy & Security, turn on HudKata-POC under Accessibility and under \
+            Screen & System Audio Recording, then open HudKata-POC again.
 
-            If HudKata is listed and turned on but still asks, an older build's permissions are \
-            in the way: remove HudKata from both lists (the − button), then open it again.
+            If HudKata-POC is listed and turned on but still asks, an older build's permissions are \
+            in the way: remove HudKata-POC from both lists (the − button), then open it again.
             """
         alert.addButton(withTitle: "Open Accessibility")
         alert.addButton(withTitle: "Open Screen Recording")

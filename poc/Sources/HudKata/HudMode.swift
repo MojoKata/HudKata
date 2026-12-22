@@ -1457,10 +1457,10 @@ final class HudManager {
     /// The HUD window's own menu, on a right click (R10.1): Quit HudKata.
     private var hudMenuActions: [MenuAction] = []
     func hudWindowMenu() -> NSMenu {
-        let menu = NSMenu(title: "HudKata")
+        let menu = NSMenu(title: "HudKata-POC")
         let action = MenuAction { [weak self] in self?.quit() }
         hudMenuActions = [action]
-        let item = NSMenuItem(title: "Quit HudKata", action: #selector(MenuAction.go), keyEquivalent: "q")
+        let item = NSMenuItem(title: "Quit HudKata-POC", action: #selector(MenuAction.go), keyEquivalent: "q")
         item.keyEquivalentModifierMask = .command
         item.target = action
         menu.addItem(item)

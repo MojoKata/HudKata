@@ -1,21 +1,20 @@
-//! One at a time (DEVELOP.md, "HudKata Next"): HudKata Next and the proof of concept take the same
-//! keys, so only one of them runs. Started while the proof of concept runs, HudKata Next says to quit
-//! it and exits, doing nothing to it. When the proof of concept starts while HudKata Next runs,
-//! HudKata Next steps aside: it brings its windows back (it has none out of sight yet), keeps its
-//! HUDs, says why, and quits.
+//! One at a time (DEVELOP.md, "HudKata-POC"): HudKata and HudKata-POC, the proof of concept kept but
+//! not built, take the same keys, so only one of them runs. Started while HudKata-POC runs, HudKata
+//! says to quit it and exits, doing nothing to it. When HudKata-POC starts while HudKata runs, HudKata
+//! steps aside: it brings its windows back, keeps its HUDs, says why, and quits.
 
 /// The app's name, as the menu bar and its alerts give it.
-pub const NAME: &str = "HudKata Next";
+pub const NAME: &str = "HudKata";
 
 /// The proof of concept's bundle id.
-pub const PROOF_OF_CONCEPT: &str = "com.mojokata.hudkata";
+pub const PROOF_OF_CONCEPT: &str = "com.mojokata.hudkata.poc";
 
-/// What HudKata Next says when the proof of concept is in its way.
+/// What HudKata says when HudKata-POC is in its way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// Not starting, as the proof of concept runs.
+    /// Not starting, as HudKata-POC runs.
     Refuse,
-    /// Quitting, as the proof of concept started.
+    /// Quitting, as HudKata-POC started.
     StepAside,
 }
 
@@ -23,8 +22,8 @@ impl Notice {
     /// The alert's title.
     pub fn title(self) -> &'static str {
         match self {
-            Notice::Refuse => "HudKata is running",
-            Notice::StepAside => "HudKata started, so HudKata Next quits",
+            Notice::Refuse => "HudKata-POC is running",
+            Notice::StepAside => "HudKata-POC started, so HudKata quits",
         }
     }
 
@@ -32,12 +31,12 @@ impl Notice {
     pub fn text(self) -> &'static str {
         match self {
             Notice::Refuse => {
-                "HudKata Next and HudKata take the same keys, so only one runs at a time. Quit \
-                 HudKata from its menu bar item (Quit HudKata), then open HudKata Next again."
+                "HudKata and HudKata-POC take the same keys, so only one runs at a time. Quit \
+                 HudKata-POC from its menu bar item (Quit HudKata-POC), then open HudKata again."
             }
             Notice::StepAside => {
-                "HudKata Next and HudKata take the same keys, so only one runs at a time. HudKata \
-                 Next has brought its windows back and kept its HUDs; open it again once HudKata \
+                "HudKata and HudKata-POC take the same keys, so only one runs at a time. HudKata \
+                 has brought its windows back and kept its HUDs; open it again once HudKata-POC \
                  has quit."
             }
         }
@@ -56,16 +55,13 @@ mod tests {
     #[test]
     fn only_the_proof_of_concept_is_in_the_way() {
         assert!(in_the_way(["com.apple.Safari", PROOF_OF_CONCEPT]));
-        assert!(!in_the_way([
-            "com.apple.Safari",
-            "com.mojokata.hudkata.next"
-        ]));
+        assert!(!in_the_way(["com.apple.Safari", "com.mojokata.hudkata"]));
         assert!(!in_the_way([]));
     }
 
     #[test]
     fn refusing_says_how_to_quit_the_proof_of_concept() {
-        assert!(Notice::Refuse.text().contains("Quit HudKata"));
+        assert!(Notice::Refuse.text().contains("Quit HudKata-POC"));
         assert!(Notice::Refuse.title().contains("running"));
     }
 

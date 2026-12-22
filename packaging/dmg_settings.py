@@ -4,7 +4,7 @@
 import os
 
 stage = defines["stage"]
-app = defines["app"]  # the bundle's name: "HudKata Next.app"
+app = defines["app"]  # the bundle's name: "HudKata.app"
 files = [os.path.join(stage, n) for n in (app, "Fix Mac won't open.txt", "LICENSE.txt")]
 symlinks = {"Applications": "/Applications"}
 icon = defines["icns"]

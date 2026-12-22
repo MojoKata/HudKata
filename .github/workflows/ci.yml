@@ -5,11 +5,11 @@
 # request's changed lines no test reaches) and the built requirement items no test names
 # (scripts/requirements.py, a report). `macos`: the end-to-end tests on an Apple silicon runner,
 # whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent, so each
-# is started straight from a step; the three calls of A1.1 (crates/macos/tests) and HudKata Next's
-# one at a time (crates/app/tests), what they measured kept as the run's `macos-results`; then
-# HudKata Next's .dmg (packaging/package.sh), kept as `hudkata-next-dmg`. `next`, on a push to
-# master that changes the Rust app: that .dmg as the draft pre-release `next`
-# (packaging/release-next.sh). `ci` is the one check the branch requires, and passes only when every
+# is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
+# time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
+# run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`, on
+# a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
+# (packaging/release-dev.sh). `ci` is the one check the branch requires, and passes only when every
 # job before it did.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
@@ -140,8 +140,8 @@ jobs:
           name: macos-results
           path: results
           if-no-files-found: ignore
-      # HudKata Next's .dmg (packaging/package.sh), on every run, so a change that breaks it fails
-      # before it merges; the `next` job makes it the `next` draft on a push to master
+      # HudKata's .dmg (packaging/package.sh), on every run, so a change that breaks it fails before it
+      # merges; the `dev` job makes it the `dev` draft on a push to master
       - name: The release build
         run: cargo build --release --package hudkata-app
       - name: Packaging tools
@@ -167,7 +167,7 @@ jobs:
       - name: Keep the app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hudkata-next-dmg
+          name: hudkata-dmg
           path: dist
       - name: Keep the window's screenshot
         if: always()
@@ -177,16 +177,16 @@ jobs:
           path: results/dmg-window.png
           if-no-files-found: ignore
 
-  # HudKata Next as the draft pre-release `next` (packaging/release-next.sh), on a push to master that
+  # HudKata as the draft pre-release `dev` (packaging/release-dev.sh), on a push to master that
   # changes the Rust app or its packaging, once the jobs above passed: the only job that writes to the
   # repository
-  next:
+  dev:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.repository.fork
     needs: [unit, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
-      group: ci-next
+      group: ci-dev
       cancel-in-progress: false
     permissions:
       contents: write
@@ -205,18 +205,18 @@ jobs:
               [ -n "$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- $paths)" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
-            echo "app=false" >> "$GITHUB_OUTPUT"; echo "the Rust app didn't change: the next draft stays"
+            echo "app=false" >> "$GITHUB_OUTPUT"; echo "the Rust app didn't change: the dev draft stays"
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.changed.outputs.app == 'true'
         with:
-          name: hudkata-next-dmg
+          name: hudkata-dmg
           path: dist
-      - name: The next draft
+      - name: The dev draft
         if: steps.changed.outputs.app == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh packaging/release-next.sh "$GITHUB_SHA" dist
+        run: sh packaging/release-dev.sh "$GITHUB_SHA" dist
 
   ci:
     if: always()

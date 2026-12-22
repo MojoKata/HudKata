@@ -2,8 +2,8 @@
 # package.sh COMMIT OUT: the app from the release build (cargo build --release --package hudkata-app),
 # signed, in OUT/<FILE>-<short commit>-arm64.dmg, and its .sha256 beside it. Run from the
 # repository's top folder, on a Mac, with PACK_PYTHON a Python that has Pillow and dmgbuild (the
-# workflow's pinned ones). The app is HudKata Next (DEVELOP.md, "HudKata Next"), until the pull
-# request that removes poc/ makes it HudKata: NAME and FILE below, and Info.plist's id and name.
+# workflow's pinned ones). The app is HudKata (DEVELOP.md): NAME and FILE below, and Info.plist's
+# id and name.
 #
 # The .dmg opens to its own window (docs/mockups/dmg-window): the app, an arrow with "Drag" and
 # Applications; under them "Fix Mac won't open.txt" and the license. dmg_art.py draws the icon and
@@ -20,7 +20,7 @@
 set -eu
 [ $# = 2 ] || { sed -n '2,/^set -eu/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 2; }
 COMMIT=$1 OUT=$2
-NAME="HudKata Next" FILE=HudKata-Next
+NAME="HudKata" FILE=HudKata
 SHORT=$(printf '%.7s' "$COMMIT")
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/hudkata.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT INT TERM

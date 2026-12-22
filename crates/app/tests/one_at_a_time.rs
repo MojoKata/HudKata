@@ -1,8 +1,8 @@
-//! One at a time, end to end (DEVELOP.md, "HudKata Next"), on a Mac (the ci workflow's macos job):
-//! HudKata Next won't start while the proof of concept runs, and steps aside when it starts. The
+//! One at a time, end to end (DEVELOP.md, "HudKata-POC"), on a Mac (the ci workflow's macos job):
+//! HudKata won't start while HudKata-POC, the proof of concept, runs, and steps aside when it starts. The
 //! proof of concept is played by a stand-in: an app with its bundle id, whose program, compiled
 //! here with the system's `cc`, waits to be stopped. (A copy of `/bin/sleep` won't do: launchd
-//! refuses to start one of the system's own programs signed again.) HudKata Next runs with `HUDKATA_HEADLESS`, so what it says goes to
+//! refuses to start one of the system's own programs signed again.) HudKata runs with `HUDKATA_HEADLESS`, so what it says goes to
 //! standard error, which the test reads. Exits with 1 if a check failed.
 
 #[cfg(not(target_os = "macos"))]
@@ -20,7 +20,7 @@ mod mac {
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
-    const NEXT: &str = env!("CARGO_BIN_EXE_hudkata");
+    const APP: &str = env!("CARGO_BIN_EXE_hudkata");
     const STAND_IN: &str = "standin";
     /// The ceiling on any wait: only a failure reaches it (docs/process/testing.md, "The rules").
     const CEILING: Duration = Duration::from_secs(30);
@@ -30,8 +30,8 @@ mod mac {
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>standin</string>
-    <key>CFBundleIdentifier</key><string>com.mojokata.hudkata</string>
-    <key>CFBundleName</key><string>HudKata stand-in</string>
+    <key>CFBundleIdentifier</key><string>com.mojokata.hudkata.poc</string>
+    <key>CFBundleName</key><string>HudKata-POC stand-in</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSUIElement</key><true/>
 </dict>
@@ -44,7 +44,7 @@ mod mac {
 
     /// The stand-in for the proof of concept, made in `dir`.
     fn stand_in(dir: &Path) -> PathBuf {
-        let app = dir.join("HudKata stand-in.app");
+        let app = dir.join("HudKata-POC stand-in.app");
         let bin = app.join("Contents/MacOS");
         std::fs::create_dir_all(&bin).expect("the stand-in's folders");
         std::fs::write(app.join("Contents/Info.plist"), PLIST).expect("its Info.plist");
@@ -96,7 +96,7 @@ mod mac {
     /// running applications do.
     fn listed() -> bool {
         Command::new("lsappinfo")
-            .args(["find", "bundleid=com.mojokata.hudkata"])
+            .args(["find", "bundleid=com.mojokata.hudkata.poc"])
             .output()
             .is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
     }
@@ -120,25 +120,25 @@ mod mac {
         }
     }
 
-    fn start_next() -> Child {
-        Command::new(NEXT)
+    fn start_app() -> Child {
+        Command::new(APP)
             .env("HUDKATA_HEADLESS", "1")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("HudKata Next starts")
+            .expect("HudKata starts")
     }
 
-    /// Waits for HudKata Next to end: its exit code and what it said, or None at the ceiling (it is
+    /// Waits for HudKata to end: its exit code and what it said, or None at the ceiling (it is
     /// stopped then).
-    fn ended(mut next: Child) -> Option<(i32, String)> {
-        let status = wait_for(|| next.try_wait().ok().flatten());
+    fn ended(mut app_run: Child) -> Option<(i32, String)> {
+        let status = wait_for(|| app_run.try_wait().ok().flatten());
         let Some(status) = status else {
-            let _ = next.kill();
+            let _ = app_run.kill();
             return None;
         };
         let mut said = String::new();
-        let _ = next.stderr.take()?.read_to_string(&mut said);
+        let _ = app_run.stderr.take()?.read_to_string(&mut said);
         Some((status.code().unwrap_or(-1), said))
     }
 
@@ -174,27 +174,27 @@ mod mac {
             started.is_some(),
             "no stand-in process",
         );
-        let refused = ended(start_next());
+        let refused = ended(start_app());
         let (code, said) = refused.clone().unwrap_or((-1, String::new()));
         checks.check(
-            "HudKata Next refuses to start beside it",
+            "HudKata refuses to start beside it",
             code == 2,
             &format!("exit {code}: {said:?}"),
         );
         checks.check(
             "and says how to quit it",
-            said.contains("Quit HudKata"),
+            said.contains("Quit HudKata-POC"),
             &format!("{said:?}"),
         );
         stop_stand_in();
 
         // Running when the proof of concept starts: it steps aside, saying why, and quits.
-        let mut next = start_next();
+        let mut app_run = start_app();
         // A wait that shows nothing happens: it doesn't end on its own.
         std::thread::sleep(Duration::from_secs(2));
-        let running = next.try_wait().ok().flatten().is_none();
+        let running = app_run.try_wait().ok().flatten().is_none();
         checks.check(
-            "HudKata Next runs while the proof of concept doesn't",
+            "HudKata runs while HudKata-POC doesn't",
             running,
             "it ended",
         );
@@ -205,17 +205,18 @@ mod mac {
             "no stand-in process",
         );
         if !running {
-            let _ = next.kill();
+            let _ = app_run.kill();
         } else {
-            let (code, said) = ended(next).unwrap_or((-1, "still running at the ceiling".into()));
+            let (code, said) =
+                ended(app_run).unwrap_or((-1, "still running at the ceiling".into()));
             checks.check(
-                "HudKata Next steps aside and quits",
+                "HudKata steps aside and quits",
                 code == 0,
                 &format!("exit {code}: {said:?}"),
             );
             checks.check(
                 "and says why",
-                said.contains("HudKata started"),
+                said.contains("HudKata-POC started"),
                 &format!("{said:?}"),
             );
         }
