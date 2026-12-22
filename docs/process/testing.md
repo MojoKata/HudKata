@@ -71,7 +71,8 @@ a module puts it in an area, or starts one.
 
 Every pull request's description ends with its **Test coverage impact**, which
 `scripts/coverage_impact.py --pr N` prints once its `ci` run has passed: each area's lines and
-regions before (master's last green run) and after (the pull request's), and the gain. The rows are
+regions before (master's last green run) and after (the pull request's; when the CI shortcut
+passed it, the run that tested the same tree), and the gain. The rows are
 each area the pull request's files are in, however little it moved; any other area that moved half
 a point or more; and the total, always. Each figure after carries its band's mark: ⭐ from 95%, 🟢
 from 80%, 🟡 from 60%, 🔴 under it. With `--all` it lists every area, for a full report.
@@ -109,6 +110,12 @@ Not yet: coverage is the measure. It is taken up when the owner raises it, start
 The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and push to master, and
 its `ci` job is the one check the master branch requires.
 
+- **`tested`,** first: the pr-stack skill's CI shortcut (`agents/skills/pr-stack`). On a pull
+  request whose tree (the pull request merged into master) a passing run of its head commit, or of
+  the head's parents, already tested, it answers `true` (`agents/skills/pr-stack/same_tree.py`),
+  and the jobs below are skipped: master merged into a stacked pull request after the squash below
+  it, or an empty commit, changes nothing they would test. Any doubt answers `false`, and a push to
+  master always runs in full.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
 - **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
@@ -137,6 +144,8 @@ its `ci` job is the one check the master branch requires.
   Quit HudKata in the HUD window's menu brings the window back, and so does SIGTERM, as at logout.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
-- **`ci`** passes only when every job before it did.
+- **`ci`** passes only when every job before it did, or when `tested` answered `true`. On a pull
+  request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
+  failed run keeps none, so the run after it runs in full.
 
 The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.
