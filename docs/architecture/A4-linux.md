@@ -97,9 +97,13 @@ slide.
   sliding out gives the focus back to it (R3.3), which puts it back on top, still in full screen,
   its state never touched. Nothing is asked of KWin that a pager doesn't ask, and no state is set on
   the HUD's window: keeping it above (`_NET_WM_STATE_ABOVE`) is a layer under the active full
-  screen's, so it wouldn't do, and putting it in full screen too would change the window. The X11 calls check it (KWrite in full screen; HudKata's window over it; another window
-  given the focus over it, and the focus back), and `linux_huds` slides a HUD over KWrite in full
-  screen and out.
+  screen's, so it wouldn't do, and putting it in full screen too would change the window. The X11
+  calls check it on both (KWrite in full screen; HudKata's window over it, on the screen as the
+  compositor drew it; another window given the focus over it, and the focus back), and
+  `linux_huds` slides a HUD over KWrite in full screen and out. A KWrite put in full screen writes
+  its size down, and the next one opened the display's size, which KWin 5.24 then kept from being
+  parked past the display, so the tests' KWrites in full screen keep their settings apart
+  (`XDG_CONFIG_HOME`).
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on a virtual display,
   here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a real desktop shows
