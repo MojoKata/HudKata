@@ -1325,6 +1325,20 @@ fn a_click_on_a_card_chooses_it() {
     m.handle(Event::RolodexClick(Some(id('3'))));
     assert!(m.rolodex().is_none());
     assert!(hud(&m, '3').window.is_none(), "still gone: nothing to bind");
+    assert_eq!(
+        m.driver().notices,
+        vec!["HUD 3: its window has gone".to_string()]
+    );
+    // Its window opened again: a click on its card binds it again and slides it in, as its id would.
+    let again = m
+        .driver_mut()
+        .add_window(MAIL, "Inbox", Rect::new(300.0, 200.0, 500.0, 400.0));
+    press(&mut m, Key::Tab);
+    m.handle(Event::RolodexClick(Some(id('3'))));
+    assert!(m.rolodex().is_none());
+    let h = hud(&m, '3');
+    assert_eq!(h.window, Some(again), "bound again");
+    assert!(h.shown && !m.driver().out_of_sight(again));
 }
 
 /// R10.7, R10.5: Esc, or a click outside the cards, closes it, the focus back to the window HUD mode
