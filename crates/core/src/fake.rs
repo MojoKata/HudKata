@@ -408,7 +408,8 @@ impl Driver for Fake {
     fn press_target(&self, _at: (f64, f64), _app: Pid, _w: WindowRef) -> PressTarget {
         self.press.unwrap_or(PressTarget::Other)
     }
-    fn wait_on_screen(&mut self, _w: WindowRef, _on: bool, _seconds: f64) -> f64 {
+    fn wait_on_screen(&mut self, w: WindowRef, on: bool, _seconds: f64) -> f64 {
+        self.call(format!("wait {} on screen {on}", w.0));
         0.0
     }
     fn wait_moved(

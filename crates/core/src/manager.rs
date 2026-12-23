@@ -1640,6 +1640,13 @@ impl<D: Driver> Manager<D> {
                     continue;
                 }
             }
+            // The app says it's shown before its window is on the screen again: waited for, so
+            // the HUD that takes it back (R2.8) has its picture.
+            if e.app_hidden
+                && let Some(w) = w
+            {
+                self.driver.wait_on_screen(w, true, 0.5);
+            }
             self.note(format!(
                 "{title}, left out of sight: back into view as HudKata starts"
             ));

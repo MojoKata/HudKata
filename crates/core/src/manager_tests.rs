@@ -1485,3 +1485,19 @@ fn a_window_not_written_down_isnt_put_out_of_sight_as_hudkata_starts_or_by_a_pan
     assert!(!m.driver().app_hidden(TEXT));
     assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
 }
+
+/// R2.7, R2.8: an app shown again as HudKata starts is waited for, its window on the screen, before
+/// the HUD that takes it back has its picture taken and the app hidden again.
+#[test]
+fn after_a_crash_a_window_shown_again_is_waited_for_on_the_screen() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let m = crash(&mut m);
+    let calls = &m.driver().calls;
+    let at = |c: &str| calls.iter().position(|x| x == c);
+    let shown = at(&format!("show {TEXT}"));
+    let on = at(&format!("wait {} on screen true", note.0));
+    let hidden = at(&format!("hide {TEXT}"));
+    assert!(shown.is_some() && shown < on && on < hidden, "{calls:?}");
+}
