@@ -3089,9 +3089,9 @@ fn a_hud_slides_in_over_an_app_in_full_screen_where_the_platform_allows() {
     assert!(m.report().contains("\"overFullScreen\":false"));
 }
 
-/// R6.4: where the platform doesn't allow it (macOS, while A2.6 is open), a HUD's id with an app in
-/// full screen on its display shows a short notice instead: no slide, the HUD out of sight, the app
-/// keeping the focus. Out of full screen, the id slides it in.
+/// R6.4, R6.4.1: where the platform doesn't allow it (macOS, while A2.6 is open), a HUD's id with an
+/// app in full screen on its display shows a short notice instead: no slide, the HUD out of sight,
+/// the app keeping the focus. Out of full screen, the id slides it in.
 #[test]
 fn over_an_app_in_full_screen_a_huds_id_shows_a_notice_where_it_cant_slide() {
     let (mut m, note, _) = setup();
@@ -3146,7 +3146,7 @@ fn an_app_in_full_screen_elsewhere_leaves_the_slide_alone() {
     assert!(m.driver().notices.is_empty());
 }
 
-/// R2.4, R6.4: a closed window's HUD, its window found again while an app in full screen fills its
+/// R2.4, R6.4.1: a closed window's HUD, its window found again while an app in full screen fills its
 /// display where no HUD can slide over one, is bound to it where it stands, with the notice, and
 /// doesn't slide.
 #[test]

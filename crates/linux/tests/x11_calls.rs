@@ -174,13 +174,42 @@ mod linux {
         x.stacking().iter().position(|c| *c == w)
     }
 
-    /// R6.4: KWrite in full screen, and what KWin does with it, as HudKata relies on (A4.1): it
-    /// fills the display; HudKata's own windows (override-redirect) show over it, the window raised
-    /// first or not, as KWin paints them over every window it manages; another window given the
-    /// focus goes over it, KWin taking it out of its layer for the active window in full screen,
-    /// and it stays in full screen; given the focus back, it's over that window again; out of full
-    /// screen, it's back at its frame.
-    fn full_screen(run: &mut Run, x: &X, w: Window, o: Option<Window>) {
+    /// R6.4: a KWrite of its own in full screen, and what KWin does with it, as HudKata relies on
+    /// (A4.1): it fills the display; HudKata's own windows (override-redirect) show over it, the
+    /// window raised first or not, as KWin paints them over every window it manages; another window
+    /// given the focus goes over it, KWin taking it out of its layer for the active window in full
+    /// screen, and it stays in full screen; given the focus back, it's over that window again; out
+    /// of full screen, it's back at its frame. Its settings are its own (`XDG_CONFIG_HOME`): KWrite
+    /// writes down its size as it changes, and the KWrites after it would open filling the display.
+    fn full_screen(run: &mut Run, x: &X, dir: &std::path::Path, o: Option<Window>) {
+        let note = dir.join("full-screen.txt");
+        let _ = std::fs::write(&note, "A HudKata test window, in full screen.\n");
+        let config = dir.join("full-screen-config");
+        let _ = std::fs::remove_dir_all(&config);
+        let started = Command::new("kwrite")
+            .arg(&note)
+            .env("XDG_CONFIG_HOME", &config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut app) = started else {
+            return run.check("a KWrite to put in full screen", false, json!(null));
+        };
+        let w = window_of(x, app.id());
+        let shown = w.and_then(|w| until(|| x.frame(w).filter(|f| f.w > 100.0)));
+        run.check(
+            "a KWrite to put in full screen",
+            shown.is_some(),
+            json!(null),
+        );
+        if let Some(w) = w.filter(|_| shown.is_some()) {
+            in_full_screen(run, x, w, o);
+        }
+        let _ = app.kill();
+        let _ = app.wait();
+    }
+
+    fn in_full_screen(run: &mut Run, x: &X, w: Window, o: Option<Window>) {
         use hudkata_linux::draw::{self, Canvas, Rgba};
         let (sw, sh) = (x.size.0 as f64, x.size.1 as f64);
         let display = Rect::new(0.0, 0.0, sw, sh);
@@ -757,7 +786,7 @@ mod linux {
             }
         }
 
-        full_screen(&mut run, &x, w, o);
+        full_screen(&mut run, &x, &dir, o);
 
         let _ = kwrite.kill();
         let _ = other.kill();

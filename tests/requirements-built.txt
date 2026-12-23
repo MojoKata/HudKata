@@ -29,6 +29,8 @@ R5.2    out of sight
 R5.3    the handover
 R6.1    which display
 R6.3    Spaces
+R6.4    full-screen apps: over one on Linux (X11); on macOS the notice, while A2.6 is open
+R6.4.1  the notice (crates/core/src/manager.rs)
 R6.5    a display that goes away
 R7.1    the menu bar item's menu (Settings… with Settings, step 4)
 R7.2    Settings: its two tabs and the fields built so far (crates/app/src/settings_ui.rs)

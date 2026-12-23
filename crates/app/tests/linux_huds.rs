@@ -1630,8 +1630,13 @@ mod linux {
         let note = dir.join("full-screen.txt");
         std::fs::write(&note, "A HudKata test window, in full screen.\n").expect("its note");
         let before = x.clients();
+        // Its settings its own: KWrite writes down its size as it changes, and the KWrites after it
+        // would open filling the display.
+        let config = dir.join("full-screen-config");
+        let _ = std::fs::remove_dir_all(&config);
         let mut app = Command::new("kwrite")
             .arg(&note)
+            .env("XDG_CONFIG_HOME", &config)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -1720,7 +1725,8 @@ mod linux {
         tap(x, ONE);
         let gone = run.until(|r| r.hud("1")["shown"] == false)
             && run.until(|_| {
-                x.active() == Some(fs) && managed(x, fs) == Some(x.stacking().len() - 1)
+                x.active() == Some(fs)
+                    && managed(x, fs) == Some(x.stacking().len().saturating_sub(1))
             });
         run.check(
             "again, HUD 1 slides out, the app in full screen given the focus back, over everything, as it was",

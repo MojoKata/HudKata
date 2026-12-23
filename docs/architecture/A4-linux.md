@@ -81,6 +81,25 @@ slide.
   over it, only as large as the stack can reach, which takes the keyboard with a grab, as the id
   picker does. Both are raised with HudKata's other windows over a desktop's panel mapped while it
   shows, highest of them.
+- **Full screen** (R6.4, `full_screen` in `crates/linux/src/driver.rs`, Dec 23): a display has an app
+  in full screen when KWin has one of its windows so (`_NET_WM_STATE_FULLSCREEN`) on the desktop the
+  user is on (its frame mapped), not minimized, its frame filling the display; the front-most of
+  them, by `_NET_CLIENT_LIST_STACKING`. A HUD slides in over it, on X11 nothing more than any slide:
+  KWin 5.24 and 6.6 (`kwin-x11`) alike keep an active window in full screen in a layer of its own,
+  over the panels and every window kept above (`_NET_WM_STATE_ABOVE` included), but only while it,
+  or a window transient for it, or one on another display, was the last activated
+  (`isActiveFullScreen`); and they stack every window they manage under the override-redirect
+  windows, which their compositor paints over all it manages. So HudKata's own windows (the
+  overlay's picture, the HUD window and HUD mode's rings, the frames, the rolodex, the notices) show
+  over it as over any window; the HUD's window, put under the picture and given the focus as every
+  slide in gives it (`_NET_ACTIVE_WINDOW`, as a pager), takes the app out of that layer, so KWin
+  stacks the HUD's window over it, and the panels come back over the app while it isn't active;
+  sliding out gives the focus back to it (R3.3), which puts it back on top, still in full screen,
+  its state never touched. Nothing is asked of KWin that a pager doesn't ask, and no state is set on
+  the HUD's window: keeping it above (`_NET_WM_STATE_ABOVE`) is a layer under the active full
+  screen's, so it wouldn't do, and putting it in full screen too would change the window. The X11 calls check it (KWrite in full screen; HudKata's window over it; another window
+  given the focus over it, and the focus back), and `linux_huds` slides a HUD over KWrite in full
+  screen and out.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on a virtual display,
   here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a real desktop shows

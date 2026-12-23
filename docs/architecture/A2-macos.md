@@ -131,7 +131,9 @@ runners' 60 Hz display.
 A2.6. **Spaces and full screen.** There is no public way to move another app's window to the Space
 the user is on, and the private one no longer works for apps other than the Dock. So a HUD's window
 stays on its own Space (R6.3.1). What a HUD does when the user is in a full-screen app (R6.4) is for
-the final look on a Mac to find: the overlay can show there, but the real window might not.
+the final look on a Mac to find: the overlay can show there, but the real window might not. Until it
+answers ([#39](https://github.com/MojoKata/HudKata/issues/39), #48's 24.3), HudKata takes it as not
+allowed, and a HUD's id there shows R6.4.1's notice.
 
 - **Whether a window is on the user's Space:** it is in the window server's on-screen list
   (`CGWindowListCopyWindowInfo`), by its number, or else by its app and frame. A press slides a shown
@@ -145,6 +147,14 @@ the final look on a Mac to find: the overlay can show there, but the real window
   would hide them. The picture for its next slide in is of the window alone, without its shadow.
 - **Closing HUD mode** gives the focus back only to a window on the user's Space, as activating its app
   would go to another.
+- **An app in full screen** (R6.4, `full_screen` in `crates/macos/src/driver.rs`): a display shows
+  one when the window server's front-most app window on it (level 0, not HudKata's) fills it, menu
+  bar and all, and Accessibility says that window is in full screen (`AXFullScreen`), on a Space of
+  its own. A window an app makes fill the display some other way (a full screen of its own, on the
+  desktop's Space) isn't one: a HUD slides over it as over any window. With one on its display, a
+  HUD's id shows the notice rather than taking the user to the HUD's Space, and the HUD stays out of
+  sight; sliding in over it waits for the final look's answer, and whether, once it allows, the
+  HUD's window is moved to that Space or shown there as the overlay is.
 
 A2.7. **Signing.** macOS ties a grant of Accessibility or Screen Recording to the app's signature.
 An ad-hoc signature changes with each build, so each update would lose the grants; HudKata is signed
