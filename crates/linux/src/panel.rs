@@ -115,13 +115,25 @@ impl Panel {
 
     /// Shows `canvas` in it, above every other window.
     pub fn show(&self, x: &X, canvas: &Canvas) -> Result<(), Error> {
+        self.raise(x)?;
+        let (w, h) = (canvas.pixmap.width() as u16, canvas.pixmap.height() as u16);
+        self.put(x, (w, h), &canvas.bgra())
+    }
+
+    /// Puts it on the screen, above every other window, showing what it showed last.
+    pub fn raise(&self, x: &X) -> Result<(), Error> {
         x.conn.map_window(self.window)?;
         x.conn.configure_window(
             self.window,
             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
         )?;
-        let (w, h) = (canvas.pixmap.width() as u16, canvas.pixmap.height() as u16);
-        let data = canvas.bgra();
+        Ok(())
+    }
+
+    /// Draws `data`, `size` pixels as [`Canvas::bgra`] has them, in it as it is: a frame of an
+    /// animation, its window already shown.
+    pub fn put(&self, x: &X, size: (u16, u16), data: &[u8]) -> Result<(), Error> {
+        let (w, h) = size;
         // In bands, each well under the X server's largest request.
         let band = (60_000 / (w as usize * 4)).max(1) as u16;
         let mut y = 0;

@@ -163,12 +163,26 @@ pub fn draw(
     at: f64,
 ) -> Option<Canvas> {
     let mut c = Canvas::new(area.w as u32, area.h as u32)?;
+    draw_into(&mut c, fonts, stage, area, cards, at);
+    Some(c)
+}
+
+/// The same, into `c`, cleared first: the one canvas a rolodex keeps, drawn again each frame.
+pub fn draw_into(
+    c: &mut Canvas,
+    fonts: &mut Fonts,
+    stage: &Stage,
+    area: Rect,
+    cards: &[Card],
+    at: f64,
+) {
+    c.pixmap.fill(tiny_skia::Color::TRANSPARENT);
     let count = cards.len();
     let mut front: Option<(Placed, f64)> = None;
     for p in placed(count, at) {
         let card = &cards[p.card];
         let fade = alpha(count, p.slot);
-        card_strips(&mut c, stage, area, card, p.slot, fade);
+        card_strips(c, stage, area, card, p.slot, fade);
         if p.slot.abs() < 0.5 {
             front = Some((p, 1.0 - 2.0 * p.slot.abs()));
         }
@@ -177,9 +191,8 @@ pub fn draw(
         let card = &cards[p.card];
         let t = stage.label(&stage.pose(p.slot), card.rect);
         let t = Rect::new(t.x - area.x, t.y - area.y, t.w, t.h);
-        id_tab(&mut c, fonts, card.id, t, fade);
+        id_tab(c, fonts, card.id, t, fade);
     }
-    Some(c)
 }
 
 fn card_strips(c: &mut Canvas, stage: &Stage, area: Rect, card: &Card, slot: f64, fade: f64) {
@@ -242,7 +255,8 @@ fn card_strips(c: &mut Canvas, stage: &Stage, area: Rect, card: &Card, slot: f64
     }
 }
 
-/// The rolodex showing: its two panels, where it is, its cards, and its roll.
+/// The rolodex showing: its two panels, where it is, its cards, and its roll; and the one canvas and
+/// the one buffer of the X server's pixels that each frame is drawn in, kept from frame to frame.
 pub struct RolodexUi {
     backdrop: Panel,
     panel: Panel,
@@ -250,6 +264,8 @@ pub struct RolodexUi {
     cards: Vec<Card>,
     roll: Roll,
     start: Instant,
+    canvas: Canvas,
+    bgra: Vec<u8>,
 }
 
 impl RolodexUi {
@@ -290,6 +306,7 @@ impl RolodexUi {
             AtomEnum::STRING,
             NAME.as_bytes(),
         )?;
+        let canvas = Canvas::new(area.w as u32, area.h as u32).ok_or("no canvas")?;
         let mut ui = Self {
             backdrop,
             panel,
@@ -297,7 +314,10 @@ impl RolodexUi {
             cards,
             roll: Roll::still(selected as f64),
             start: Instant::now(),
+            canvas,
+            bgra: Vec::new(),
         };
+        ui.panel.raise(x)?;
         ui.show(x, fonts)?;
         x.conn.flush()?;
         Ok(ui)
@@ -308,11 +328,21 @@ impl RolodexUi {
         (self.panel.window, self.backdrop.window)
     }
 
-    /// Draws it as it is now.
+    /// Draws it as it is now, in its canvas and buffer.
     pub fn show(&mut self, x: &X, fonts: &mut Fonts) -> Result<(), Error> {
         let at = self.roll.at(self.start.elapsed());
-        let c = draw(fonts, &self.stage, self.panel.frame, &self.cards, at).ok_or("no canvas")?;
-        self.panel.show(x, &c)
+        draw_into(
+            &mut self.canvas,
+            fonts,
+            &self.stage,
+            self.panel.frame,
+            &self.cards,
+            at,
+        );
+        self.canvas.bgra_into(&mut self.bgra);
+        let p = &self.canvas.pixmap;
+        self.panel
+            .put(x, (p.width() as u16, p.height() as u16), &self.bgra)
     }
 
     /// Rolls on `by` cards, from where it is.
@@ -425,6 +455,37 @@ mod tests {
         // Rolled on, the second card is in front.
         let c = draw(&mut fonts, &s, area, &cards, 1.0).unwrap();
         assert_eq!(at(&c, area, mid(&front)), green);
+    }
+
+    /// R10.7: a rolodex's one canvas, drawn again for the next frame, shows only that frame.
+    #[test]
+    fn a_canvas_drawn_again_shows_only_the_new_frame() {
+        let (s, area) = stage();
+        let cards: Vec<Card> = [('1', Rgba(200, 30, 30, 255)), ('2', Rgba(30, 200, 30, 255))]
+            .iter()
+            .map(|(ch, color)| {
+                let (look, rect) = solid(&s, (800.0, 500.0), *color);
+                Card {
+                    id: id(*ch),
+                    look,
+                    rect,
+                }
+            })
+            .collect();
+        let mut fonts = Fonts::new();
+        let mut c = draw(&mut fonts, &s, area, &cards, 0.0).unwrap();
+        let mut bgra = Vec::new();
+        c.bgra_into(&mut bgra);
+        let room = bgra.as_ptr();
+        draw_into(&mut c, &mut fonts, &s, area, &cards, 0.6);
+        let fresh = draw(&mut fonts, &s, area, &cards, 0.6).unwrap();
+        assert!(
+            c.pixmap.data() == fresh.pixmap.data(),
+            "nothing of the last frame"
+        );
+        c.bgra_into(&mut bgra);
+        assert!(bgra == fresh.bgra());
+        assert_eq!(bgra.as_ptr(), room, "the buffer's room kept");
     }
 
     /// R10.7: mid-roll, the card leaving the front fades.
