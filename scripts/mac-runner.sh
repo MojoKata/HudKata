@@ -1,0 +1,520 @@
+#!/bin/sh
+# mac-runner.sh [--status | --stop | --remove [--force]]: CI's Apple silicon Mac jobs (`unit` and
+# `macos` on macos-26) on a Mac of your own, in a macOS 26 virtual machine, when GitHub's own Apple
+# silicon runners are short (DEVELOP.md, "A Mac of your own as CI's Mac runner"). Run it in Terminal
+# on an Apple silicon Mac on macOS 26, logged in (Tart needs the login session and its keychain),
+# with gh logged in as an admin of the repository. It needs nothing else: macOS's own curl, shasum,
+# ssh and jq.
+#
+#     mac-runner.sh            set it up, or start it again: each step below checks what's there first
+#     mac-runner.sh --status   the VM, its runner as GitHub sees it, and the switch
+#     mac-runner.sh --stop     the switch off (the jobs back on GitHub's Macs), then the VM stopped
+#     mac-runner.sh --remove   the same, then the runner deregistered and the VM, its key and the
+#                              script's Tart deleted
+#
+# --stop and --remove refuse while the runner is running a job, unless --force.
+#
+# Setting it up:
+#   1. Tart (Cirrus Labs, now OpenAI; Apple's Virtualization framework), the version below: the one
+#      on PATH if it is that version, else its release, checked by its SHA-256, in ~/.hudkata-mac-runner.
+#   2. The VM, $HUDKATA_VM, cloned from Cirrus Labs' macOS 26 (Tahoe) base image, pinned by its digest
+#      (about 27 GB to download, once): auto-login as admin, passwordless sudo, Homebrew and its tools,
+#      and SIP off, as their image templates make it (github.com/cirruslabs/macos-image-templates).
+#      While it's stopped, its size is set from the variables below; its disk only ever grows.
+#   3. A LaunchAgent of yours, com.mojokata.hudkata.mac-runner, runs it headless (`tart run
+#      --no-graphics`) from now on, at your login and again if it stops by itself; its log is
+#      ~/.hudkata-mac-runner/vm.log.
+#   4. Its IP (`tart ip`), then SSH as the image's documented user, admin (password admin): once with
+#      the password, to put a key of the script's own in, then with that key.
+#   5. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
+#      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
+#      release checked by its SHA-256, registered for $REPO with a token from gh, labelled
+#      hudkata-mac, started by a LaunchAgent in admin's GUI session at login; a job-started hook
+#      (the guard, below); and the grants the end-to-end tests need, written to the system's and
+#      admin's TCC databases as Cirrus Labs' and GitHub's images write theirs (SIP being off):
+#      Accessibility, Screen Recording and posting events for /bin/bash, the runner's own programs and
+#      osascript, and Apple Events from them to System Events, Finder and TextEdit.
+#   6. The VM restarted, so admin logs in and the runner starts in that session; once GitHub shows it
+#      online, the repository's variable HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the
+#      Apple silicon Mac jobs to it (.github/workflows/ci.yml).
+#
+# The guard: the runner runs a job only from ci.yml's `unit` and `macos` jobs of $REPO, on a push, a
+# run by hand, or a pull request by the repository's owner, a member or a collaborator; any other
+# fails at its start. It lives in the VM, so a pull request can't change it.
+#
+# A failed download stops it, naming the host that refused it.
+set -eu
+
+# --- what it pins and makes ---------------------------------------------------------------------
+REPO=MojoKata/HudKata
+TART_VERSION=2.43.0
+TART_URL=https://github.com/openai/tart/releases/download/$TART_VERSION/tart.tar.gz
+TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411
+# ghcr.io/cirruslabs/macos-tahoe-base:latest as it was on Dec 22, 2026 (built Dec 5)
+IMAGE=ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a
+RUNNER_VERSION=2.339.1
+RUNNER_SHA256=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
+RUSTUP_VERSION=1.29.4
+RUSTUP_SHA256=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
+# The VM's size: CPUs, memory in MB, disk in GB, display in points
+CPUS=${HUDKATA_VM_CPUS:-4}
+MEMORY=${HUDKATA_VM_MEMORY:-8192}
+DISK=${HUDKATA_VM_DISK:-100}
+DISPLAY_SIZE=${HUDKATA_VM_DISPLAY:-1920x1080}
+# 1: keep the Mac from sleeping when idle while the VM runs (caffeinate -i); its display still sleeps
+AWAKE=${HUDKATA_VM_AWAKE:-0}
+VM=${HUDKATA_VM:-hudkata-mac}
+RUNNER_NAME=hudkata-mac
+LABEL=hudkata-mac
+SWITCH=HUDKATA_MAC_RUNNER
+STATE=$HOME/.hudkata-mac-runner
+AGENT=com.mojokata.hudkata.mac-runner
+AGENT_PLIST=$HOME/Library/LaunchAgents/$AGENT.plist
+# ------------------------------------------------------------------------------------------------
+
+say() { echo "mac-runner.sh: $*" >&2; }
+die() { say "$*"; exit 1; }
+usage() { sed -n '2,/^set -eu/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 2; }
+
+ACTION=setup FORCE=
+for arg in "$@"; do
+    case $arg in
+        --status) ACTION=status ;;
+        --stop) ACTION=stop ;;
+        --remove) ACTION=remove ;;
+        --force) FORCE=1 ;;
+        *) usage ;;
+    esac
+done
+
+# fetch URL FILE SHA256: URL to FILE, failing on its HTTP status, naming the host that refused it,
+# and checked by its SHA-256. (The VM's provisioning, below, has its own copy.)
+fetch() {
+    if ! got=$(curl -fsSL --retry 3 --connect-timeout 20 -w '%{url_effective}' -o "$2" "$1"); then
+        host=$(printf '%s\n' "${got:-$1}" | sed -n 's|^[a-z]*://\([^/:]*\).*|\1|p')
+        die "the download of $1 failed at $host (curl, above)"
+    fi
+    sum=$(shasum -a 256 "$2" | cut -d' ' -f1)
+    [ "$sum" = "$3" ] || die "$1: SHA-256 $sum, not the pinned $3"
+}
+
+on_this_mac() {
+    [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || die "this runs on an Apple silicon Mac"
+    v=$(sw_vers -productVersion)
+    [ "${v%%.*}" -ge 26 ] || die "macOS $v: a macOS 26 VM needs macOS 26 or later on the Mac"
+    command -v gh >/dev/null || die "gh isn't installed (https://cli.github.com)"
+    [ "$(gh api "repos/$REPO" --jq .permissions.admin)" = true ] ||
+        die "gh isn't logged in as an admin of $REPO (gh auth login)"
+    launchctl print "gui/$(id -u)" >/dev/null 2>&1 ||
+        die "no login session: run it in Terminal on the Mac, logged in, not over SSH"
+}
+
+# Tart, the pinned version: the one on PATH, or the script's own copy
+tart_path() {
+    if command -v tart >/dev/null && [ "$(tart --version 2>/dev/null)" = "$TART_VERSION" ]; then
+        command -v tart
+    else
+        echo "$STATE/tart-$TART_VERSION/tart.app/Contents/MacOS/tart"
+    fi
+}
+TART=$(tart_path)
+
+install_tart() {
+    [ -x "$TART" ] && return
+    say "Tart $TART_VERSION, into $STATE/tart-$TART_VERSION"
+    mkdir -p "$STATE/tart-$TART_VERSION"
+    fetch "$TART_URL" "$STATE/tart.tar.gz" "$TART_SHA256"
+    tar -xzf "$STATE/tart.tar.gz" -C "$STATE/tart-$TART_VERSION"
+    rm -f "$STATE/tart.tar.gz"
+    [ "$("$TART" --version)" = "$TART_VERSION" ] || die "$TART isn't Tart $TART_VERSION"
+}
+
+vm_exists() { [ -x "$TART" ] && "$TART" get "$VM" >/dev/null 2>&1; }
+vm_running() { vm_exists && [ "$("$TART" get "$VM" --format json | jq -r .Running)" = true ]; }
+agent_loaded() { launchctl print "gui/$(id -u)/$AGENT" >/dev/null 2>&1; }
+
+# The runner as GitHub sees it: "ID STATUS BUSY", or nothing
+runner() {
+    gh api --paginate "repos/$REPO/actions/runners" \
+        --jq ".runners[] | select(.name == \"$RUNNER_NAME\") | \"\(.id) \(.status) \(.busy)\""
+}
+
+# The switch's value, or nothing
+switch() { if v=$(gh api "repos/$REPO/actions/variables/$SWITCH" --jq .value 2>/dev/null); then echo "$v"; fi; }
+
+switch_off() {
+    if [ -n "$(switch)" ]; then
+        gh api -X DELETE "repos/$REPO/actions/variables/$SWITCH"
+        say "$SWITCH deleted: the Apple silicon Mac jobs run on GitHub's macos-26 again"
+    fi
+}
+
+not_busy() {
+    r=$(runner)
+    case $r in
+        *" true")
+            [ -n "$FORCE" ] || die "the runner is running a job (its run fails if it stops): again once it's done, or with --force" ;;
+    esac
+}
+
+agent_idle() { ! launchctl print "gui/$(id -u)/$AGENT" 2>/dev/null | grep -q '^[[:space:]]*pid = '; }
+
+# until the VM, and the agent's shell around it, have stopped
+wait_stopped() {
+    deadline=$(($(date +%s) + 150))
+    while vm_running || ! agent_idle; do
+        [ "$(date +%s)" -lt "$deadline" ] || die "the VM hasn't stopped after 150 seconds"
+        sleep 3
+    done
+}
+
+vm_stop() {
+    if agent_loaded; then
+        # the agent's shell stops tart gracefully when launchd stops it (below)
+        launchctl bootout "gui/$(id -u)/$AGENT" || true
+    fi
+    if vm_running; then "$TART" stop "$VM" || true; fi
+    wait_stopped
+}
+
+# The LaunchAgent that keeps the VM running: tart run, stopped gracefully (SIGINT, as `tart stop`
+# does) when launchd stops it (SIGTERM), and started again if it exits with a failure. `set -m`: a
+# shell without job control starts a command in the background with SIGINT ignored.
+write_agent() {
+    awake=
+    [ "$AWAKE" = 1 ] && awake='caffeinate -i -w $$ &amp; '
+    mkdir -p "$STATE" "$(dirname "$AGENT_PLIST")"
+    new=$STATE/agent.plist
+    cat > "$new" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$AGENT</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>set -m; ${awake}"\$0" run --no-graphics "\$1" &amp; pid=\$!; trap 'kill -INT \$pid; wait \$pid; exit' TERM; wait \$pid</string>
+        <string>$TART</string>
+        <string>$VM</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>ExitTimeOut</key><integer>90</integer>
+    <key>ProcessType</key><string>Interactive</string>
+    <key>StandardOutPath</key><string>$STATE/vm.log</string>
+    <key>StandardErrorPath</key><string>$STATE/vm.log</string>
+</dict>
+</plist>
+EOF
+    if ! cmp -s "$new" "$AGENT_PLIST" 2>/dev/null; then
+        if agent_loaded; then launchctl bootout "gui/$(id -u)/$AGENT"; wait_stopped; fi
+        mv "$new" "$AGENT_PLIST"
+    else
+        rm -f "$new"
+    fi
+}
+
+vm_start() {
+    write_agent
+    if ! agent_loaded; then
+        launchctl bootstrap "gui/$(id -u)" "$AGENT_PLIST"
+    elif ! vm_running; then
+        launchctl kickstart "gui/$(id -u)/$AGENT"
+    fi
+    IP=$("$TART" ip "$VM" --wait 300) || die "the VM has no IP after 5 minutes ($STATE/vm.log)"
+}
+
+KEY=$STATE/id_ed25519
+vm_ssh() {
+    ssh -F /dev/null -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
+        -o ServerAliveInterval=30 -o UserKnownHostsFile="$STATE/known_hosts" \
+        -o StrictHostKeyChecking=accept-new "admin@$IP" "$@"
+}
+
+# SSH as admin: the script's own key, put in once with the image's password
+vm_reach() {
+    [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C "mac-runner.sh" -f "$KEY"
+    deadline=$(($(date +%s) + 300))
+    until nc -z -G 5 "$IP" 22 2>/dev/null; do
+        [ "$(date +%s)" -lt "$deadline" ] || die "no SSH at admin@$IP after 5 minutes"
+        sleep 5
+    done
+    vm_ssh true 2>/dev/null && return
+    askpass=$STATE/askpass
+    printf '#!/bin/sh\necho admin\n' > "$askpass"
+    chmod 700 "$askpass"
+    SSH_ASKPASS=$askpass SSH_ASKPASS_REQUIRE=force DISPLAY=none \
+        ssh -F /dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password \
+        -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 \
+        -o UserKnownHostsFile="$STATE/known_hosts" -o StrictHostKeyChecking=accept-new "admin@$IP" \
+        'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' \
+        < "$KEY.pub"
+    rm -f "$askpass"
+    vm_ssh true || die "admin@$IP doesn't take the script's key"
+}
+
+# What runs in the VM, as admin, after the values the host gives it (a function, not a $(...):
+# macOS's /bin/sh, bash 3.2, misreads quotes in a here-document inside one)
+guest_script() {
+    cat <<'GUEST_EOF'
+set -eu
+say() { echo "mac-runner.sh, in the VM: $*" >&2; }
+die() { say "$*"; exit 1; }
+fetch() {
+    if ! got=$(curl -fsSL --retry 3 --connect-timeout 20 -w '%{url_effective}' -o "$2" "$1"); then
+        host=$(printf '%s\n' "${got:-$1}" | sed -n 's|^[a-z]*://\([^/:]*\).*|\1|p')
+        die "the download of $1 failed at $host (curl, above)"
+    fi
+    sum=$(shasum -a 256 "$2" | cut -d' ' -f1)
+    [ "$sum" = "$3" ] || die "$1: SHA-256 $sum, not the pinned $3"
+}
+PATH=$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+# macOS 26, SIP off (exit 3: the host says how), admin logging in by itself
+v=$(sw_vers -productVersion)
+[ "${v%%.*}" = 26 ] || die "macOS $v, not 26"
+csrutil status | grep -q disabled || exit 3
+if [ "$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null)" != admin ]; then
+    # as Cirrus Labs' vanilla template does it: the password admin, obscured, in kcpassword
+    echo '00000000: 1ced 3f4a bcbc ba2c caca 4e82' | sudo xxd -r - /etc/kcpassword
+    sudo defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser admin
+    say "admin logs in by itself from the next start"
+fi
+
+# The disk grown to what the VM has (Cirrus Labs' Packer plugin does the same over SSH)
+store=$(diskutil info / | sed -n 's/^ *APFS Physical Store: *//p')
+if [ -n "$store" ]; then
+    yes | sudo diskutil repairDisk "${store%s*}" >/dev/null 2>&1 || true
+    sudo diskutil apfs resizeContainer "$store" 0 >/dev/null 2>&1 ||
+        say "the disk didn't grow: Tart's FAQ, 'Disk resizing', says how by hand (tart run --recovery)"
+fi
+say "free on /: $(df -g / | awk 'NR == 2 { print $4 }') GB"
+
+# What the jobs use beyond the image's own: jq, a Python with venv (3.10 or later, for the
+# packaging's Pillow), the command line tools' compiler, git
+for t in jq git python3; do command -v "$t" >/dev/null || die "no $t in the image"; done
+python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' ||
+    die "$(command -v python3) is $(python3 --version 2>&1): the packaging needs 3.10 or later"
+xcrun --find clang >/dev/null 2>&1 || die "no command line tools (xcode-select --install)"
+
+# rustup, with no toolchain: each job installs the one rust-toolchain.toml names
+if ! command -v rustup >/dev/null; then
+    fetch "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/aarch64-apple-darwin/rustup-init" \
+        "$TMP/rustup-init" "$RUSTUP_SHA256"
+    chmod +x "$TMP/rustup-init"
+    "$TMP/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal >/dev/null
+fi
+
+# GitHub's runner, registered for the repository
+ROOT=$HOME/hudkata-runner
+if [ ! -x "$ROOT/config.sh" ]; then
+    fetch "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-osx-arm64-$RUNNER_VERSION.tar.gz" \
+        "$TMP/runner.tar.gz" "$RUNNER_SHA256"
+    mkdir -p "$ROOT"
+    tar -xzf "$TMP/runner.tar.gz" -C "$ROOT"
+fi
+cd "$ROOT"
+if [ -f .runner ] && [ "$REGISTERED" != yes ]; then
+    rm -f .runner .credentials .credentials_rsaparams
+fi
+if [ ! -f .runner ]; then
+    ./config.sh --unattended --url "https://github.com/$REPO" --token "$TOKEN" --name "$RUNNER_NAME" \
+        --labels "$LABEL" --work _work --replace >/dev/null
+    say "the runner $RUNNER_NAME is registered for $REPO"
+fi
+echo "$PATH" > .path
+
+# The guard: the job-started hook (docs.github.com, "Running scripts before or after a job")
+sed "s|@REPO@|$REPO|g" > hudkata-guard.sh <<'HOOK_EOF'
+#!/bin/sh
+# Written by HudKata's scripts/mac-runner.sh: this runner runs only ci.yml's unit and macos jobs of
+# @REPO@, on a push, a run by hand, or a pull request by the repository's owner, a member or a
+# collaborator. A nonzero exit fails the job before it starts.
+set -eu
+no() { echo "hudkata-guard: $*: this runner takes only @REPO@'s ci.yml unit and macos jobs, from its owner, members and collaborators" >&2; exit 1; }
+[ "${GITHUB_REPOSITORY:-}" = "@REPO@" ] || no "repository ${GITHUB_REPOSITORY:-?}"
+case ${GITHUB_WORKFLOW_REF:-} in "@REPO@/.github/workflows/ci.yml@"*) ;; *) no "workflow ${GITHUB_WORKFLOW_REF:-?}" ;; esac
+case ${GITHUB_JOB:-} in unit | macos) ;; *) no "job ${GITHUB_JOB:-?}" ;; esac
+case ${GITHUB_EVENT_NAME:-} in
+    push | workflow_dispatch) ;;
+    pull_request)
+        who=$(jq -r '.pull_request.author_association // "none"' "$GITHUB_EVENT_PATH")
+        case $who in OWNER | MEMBER | COLLABORATOR) ;; *) no "a pull request by $who" ;; esac ;;
+    *) no "event ${GITHUB_EVENT_NAME:-?}" ;;
+esac
+HOOK_EOF
+chmod 755 hudkata-guard.sh
+touch .env
+grep -v '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' .env > "$TMP/env" || true
+echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=$ROOT/hudkata-guard.sh" >> "$TMP/env"
+cp "$TMP/env" .env
+
+# Started in admin's GUI session at login: a LaunchAgent (the runner's own svc.sh writes one too, but
+# with a new security session; this one stays in the login's)
+cp bin/runsvc.sh runsvc.sh
+chmod u+x runsvc.sh
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/hudkata-runner"
+cat > "$HOME/Library/LaunchAgents/com.mojokata.hudkata.runner.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.mojokata.hudkata.runner</string>
+    <key>ProgramArguments</key><array><string>$ROOT/runsvc.sh</string></array>
+    <key>WorkingDirectory</key><string>$ROOT</string>
+    <key>EnvironmentVariables</key><dict><key>ACTIONS_RUNNER_SVC</key><string>1</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+    <key>ProcessType</key><string>Interactive</string>
+    <key>StandardOutPath</key><string>$HOME/Library/Logs/hudkata-runner/stdout.log</string>
+    <key>StandardErrorPath</key><string>$HOME/Library/Logs/hudkata-runner/stderr.log</string>
+</dict>
+</plist>
+EOF
+
+# The grants, as Cirrus Labs' update-tcc-database.sh and GitHub's configure-tccdb-macos.sh write
+# theirs: to the shell the jobs run, the runner's programs and osascript, by path
+node=$ROOT/externals/$(sed -n 's/^nodever="\(.*\)"/\1/p' bin/runsvc.sh)/bin/node
+clients="/bin/bash $ROOT/runsvc.sh $node $ROOT/bin/Runner.Listener $ROOT/bin/Runner.Worker /usr/bin/osascript"
+sql=$TMP/grants.sql
+for c in $clients; do
+    for s in Accessibility ScreenCapture PostEvent; do
+        echo "INSERT OR REPLACE INTO access (service, client_type, client, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier) VALUES ('kTCCService$s', 1, '$c', 2, 0, 1, NULL, 'UNUSED');"
+    done
+    for a in com.apple.systemevents com.apple.finder com.apple.TextEdit; do
+        echo "INSERT OR REPLACE INTO access (service, client_type, client, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier) VALUES ('kTCCServiceAppleEvents', 1, '$c', 2, 0, 1, 0, '$a');"
+    done
+done > "$sql"
+for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+    # shellcheck disable=SC2024 # the SQL is admin's own file; only sqlite3 needs root
+    sudo sqlite3 "$db" < "$sql" || die "the grants couldn't be written to $db"
+done
+# macOS 15 and later also ask again, now and then, before a screen capture outside ScreenCaptureKit's
+# picker; GitHub's image puts that off for its agent, by the responsible program's path
+approvals="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+mkdir -p "$(dirname "$approvals")" 2>/dev/null || true
+for c in $clients; do
+    defaults write "$approvals" "$c" -date "3024-01-01 00:00:00 +0000" 2>/dev/null ||
+        { say "couldn't put off macOS's screen capture reminder for $c"; break; }
+done
+say "Accessibility, Screen Recording and Apple Events granted"
+GUEST_EOF
+}
+
+provision() {
+    reg=no
+    [ -n "$(runner)" ] && reg=yes
+    token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
+    rc=0
+    {
+        printf "REPO='%s' RUNNER_NAME='%s' LABEL='%s' REGISTERED='%s' TOKEN='%s'\n" \
+            "$REPO" "$RUNNER_NAME" "$LABEL" "$reg" "$token"
+        printf "RUNNER_VERSION='%s' RUNNER_SHA256='%s' RUSTUP_VERSION='%s' RUSTUP_SHA256='%s'\n" \
+            "$RUNNER_VERSION" "$RUNNER_SHA256" "$RUSTUP_VERSION" "$RUSTUP_SHA256"
+        guest_script
+    } | vm_ssh /bin/sh -s || rc=$?
+    case $rc in
+        0) ;;
+        3) cat >&2 <<EOF
+mac-runner.sh: SIP is on in the VM, so the grants can't be written. Turn it off once, by hand:
+    launchctl bootout gui/$(id -u)/$AGENT; $TART stop $VM
+    $TART run --recovery $VM
+  In its window: Options, Continue; Utilities > Terminal; type   csrutil disable   then y, and the
+  password admin; then   halt. Then run mac-runner.sh again.
+EOF
+            exit 1 ;;
+        *) die "the VM's provisioning failed (above)" ;;
+    esac
+}
+
+setup() {
+    on_this_mac
+    not_busy # its VM restarts below
+    install_tart
+    if ! vm_exists; then
+        say "the VM $VM, from $IMAGE (about 27 GB to download, once)"
+        rm -f "$STATE/known_hosts"
+        # set, even empty, it keeps tart from pruning other images from its cache for room
+        TART_NO_AUTO_PRUNE='' "$TART" clone "$IMAGE" "$VM" ||
+            die "tart clone failed (above): the image comes from ghcr.io"
+    fi
+    if ! vm_running; then
+        if agent_loaded; then launchctl bootout "gui/$(id -u)/$AGENT"; wait_stopped; fi
+        "$TART" set "$VM" --cpu "$CPUS" --memory "$MEMORY" --display "$DISPLAY_SIZE"
+        now=$("$TART" get "$VM" --format json | jq -r '.Disk | tostring | split(".")[0]')
+        if [ "$DISK" -gt "$now" ]; then "$TART" set "$VM" --disk-size "$DISK"; fi
+    fi
+    vm_start
+    say "the VM is at $IP"
+    vm_reach
+    provision
+    say "restarting the VM, so admin logs in and the runner starts in that session"
+    "$TART" stop "$VM"
+    wait_stopped
+    vm_start
+    deadline=$(($(date +%s) + 600))
+    until runner | grep -q ' online '; do
+        [ "$(date +%s)" -lt "$deadline" ] ||
+            die "the runner isn't online after 10 minutes (in the VM: ~/Library/Logs/hudkata-runner)"
+        sleep 20
+    done
+    gh variable set "$SWITCH" -R "$REPO" --body self-hosted
+    say "the runner $RUNNER_NAME is online, and $SWITCH is self-hosted: $REPO's Apple silicon Mac jobs run here"
+}
+
+status() {
+    if vm_exists; then
+        "$TART" get "$VM"
+        if vm_running; then echo "IP: $("$TART" ip "$VM" 2>/dev/null || echo none yet)"; fi
+    else
+        echo "no VM $VM"
+    fi
+    if agent_loaded; then echo "LaunchAgent $AGENT: loaded"; else echo "LaunchAgent $AGENT: not loaded"; fi
+    r=$(runner)
+    if [ -n "$r" ]; then
+        # shellcheck disable=SC2086 # its three words
+        set -- $r
+        echo "runner $RUNNER_NAME on GitHub: $2, $([ "$3" = true ] && echo running a job || echo idle)"
+    else
+        echo "runner $RUNNER_NAME: not registered for $REPO"
+    fi
+    v=$(switch)
+    echo "$SWITCH: ${v:-not set} ($([ "$v" = self-hosted ] && echo "this runner" || echo "GitHub's macos-26"))"
+}
+
+stop() {
+    not_busy
+    switch_off
+    vm_stop
+    say "the VM is stopped; mac-runner.sh starts it again"
+}
+
+remove() {
+    not_busy
+    switch_off
+    r=$(runner)
+    if [ -n "$r" ]; then
+        gh api -X DELETE "repos/$REPO/actions/runners/${r%% *}"
+        say "the runner $RUNNER_NAME is deregistered"
+    fi
+    vm_stop
+    rm -f "$AGENT_PLIST"
+    if vm_exists; then "$TART" delete "$VM"; say "the VM $VM is deleted"; fi
+    # the downloaded image, in Tart's cache
+    if [ -x "$TART" ]; then "$TART" delete "$IMAGE" 2>/dev/null || true; fi
+    rm -rf "$STATE"
+    say "removed; a Tart of your own, if any, stays"
+}
+
+case $ACTION in
+    setup) setup ;;
+    status) status ;;
+    stop) stop ;;
+    remove) remove ;;
+esac

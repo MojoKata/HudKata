@@ -4,8 +4,8 @@
 # the table of the areas that scripts/coverage_impact.py reads, and a note on each stretch of a pull
 # request's changed lines no test reaches) and the built requirement items no test names
 # (scripts/requirements.py, a report). `macos`: the end-to-end tests on an Apple silicon runner,
-# whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent, so each
-# is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
+# whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent (the
+# owner's VM: as scripts/mac-runner.sh writes them, below), so each is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
 # run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`, on
 # a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
@@ -21,6 +21,14 @@
 # head's parents already tested, as when master is merged into a stacked pull request after the squash
 # below it, the other jobs are skipped and `ci` passes; each passing pull request run keeps its tree as
 # the artifact `tested-tree`, and a push to master always runs in full.
+# The Apple silicon Mac's runs of `unit` and `macos` (`macos-26`) go to the owner's own Mac, a macOS
+# 26 VM there (scripts/mac-runner.sh, DEVELOP.md's "A Mac of your own as CI's Mac runner"), when the
+# repository's variable HUDKATA_MAC_RUNNER is `self-hosted`, which that script sets once its runner
+# is online and `--stop` deletes; unset, or set to anything else, they run on GitHub's `macos-26`.
+# `tested` chooses (its `mac` output), from MojoKata/HudKata only, and on a pull request only for one
+# by the owner, a member or a collaborator (a fork's pull request still waits for an admin's approval
+# before it runs, the repository's setting); the runner's own job-started hook refuses any other job.
+# Their job names stay `unit (macos-26)` and `macos (macos-26)`, which scripts/ci_gate.py groups.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
 name: ci
@@ -56,6 +64,12 @@ jobs:
     outputs:
       tree: ${{ steps.tested.outputs.tree }}
       tested: ${{ steps.tested.outputs.tested }}
+      # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26
+      mac: >-
+        ${{ vars.HUDKATA_MAC_RUNNER == 'self-hosted' && github.repository == 'MojoKata/HudKata'
+        && (github.event_name != 'pull_request'
+        || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))
+        && '["self-hosted","hudkata-mac"]' || '"macos-26"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +94,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, macos-26-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(needs.tested.outputs.mac) || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +109,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-unit-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-unit-${{ matrix.os }}-${{ runner.environment }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Format
         run: cargo fmt --all --check
       - name: Lints
@@ -137,7 +151,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-26-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(needs.tested.outputs.mac) || matrix.os }}
     env:
       # each Mac's artifacts under names of their own: the app's by its architecture
       AS: ${{ matrix.os == 'macos-26-intel' && '-x86_64' || '-arm64' }}
@@ -154,7 +168,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-e2e-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-e2e-${{ matrix.os }}-${{ runner.environment }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build the end-to-end tests
         if: matrix.os != 'macos-26-intel' # GitHub's Intel image doesn't grant Accessibility (Dec 22)
         id: build

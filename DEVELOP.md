@@ -131,6 +131,57 @@ scripts/linux.sh bash                  # a shell in its X11 session
 HudKata itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI
 does, `packaging/package.sh` (its header says what it needs).
 
+## A Mac of your own as CI's Mac runner
+
+GitHub's Apple silicon runners (`macos-26`) are often not given, so the end-to-end tests rarely
+run. An Apple silicon Mac of your own can take those jobs: `scripts/mac-runner.sh` makes a macOS 26
+virtual machine on it with [Tart](https://tart.run) (Apple's Virtualization framework), from Cirrus
+Labs' Tahoe base image, and GitHub's runner in it, registered for this repository with the label
+`hudkata-mac`. The VM has its own display, keyboard and permissions, so the tests' keys, clicks and
+screen recordings stay in it, and the Mac's own session is untouched but for the load. It takes the
+Apple silicon runs of `unit` and `macos` (`unit (macos-26)`, `macos (macos-26)`, the names
+`scripts/ci_gate.py` groups); the Intel runs and every other job stay on GitHub.
+
+In Terminal on that Mac (macOS 26, logged in), with `gh` logged in as an admin of the repository:
+
+```sh
+scripts/mac-runner.sh            # set it up, or start it again (its header says each step)
+scripts/mac-runner.sh --status   # the VM, the runner as GitHub sees it, and the switch
+scripts/mac-runner.sh --stop     # the jobs back on GitHub's Macs, then the VM stopped
+scripts/mac-runner.sh --remove   # the same, then the runner deregistered and the VM deleted
+```
+
+Tart, the image (by its digest), GitHub's runner and rustup are pinned in the script and each
+download checked by its SHA-256. The VM grants Accessibility, Screen Recording and Apple Events as
+GitHub's image does, writing them to its TCC databases, which Cirrus Labs' image allows by having
+SIP off (if it ever doesn't, the script stops and says what to click, once, in the VM).
+
+**The switch** is the repository's variable `HUDKATA_MAC_RUNNER`: `self-hosted` sends the jobs to
+the runner, and anything else, or none, to GitHub's `macos-26` (`.github/workflows/ci.yml`; GitHub
+has no fallback of its own). The script sets it once the runner is online and `--stop` or `--remove`
+deletes it; by hand, `gh variable set HUDKATA_MAC_RUNNER -R MojoKata/HudKata --body self-hosted`, or
+`gh variable delete`. Jobs already waiting for the runner when it goes away wait for it to come back
+(GitHub drops them after a day): cancel them, and on a pull request the gate lets the other Mac's
+pass stand.
+
+**What it costs the Mac:** 4 CPUs and 8 GB of memory while the VM runs (`HUDKATA_VM_CPUS`,
+`HUDKATA_VM_MEMORY` in MB), busy only during a job; a 100 GB disk (`HUDKATA_VM_DISK`), filled as
+the VM writes, on top of the image Tart keeps in `~/.tart` (about 27 GB to download, more on disk).
+A LaunchAgent of yours, `com.mojokata.hudkata.mac-runner`, keeps the VM running from your login on;
+the Mac still sleeps when idle, and the jobs wait for it (`HUDKATA_VM_AWAKE=1` keeps it awake while
+the VM runs). The variables apply when the script runs with the VM stopped; the disk only grows.
+
+**The guards:** the workflow sends a job to the runner only in MojoKata/HudKata, and on a pull
+request only for one by the owner, a member or a collaborator; the repository has a fork's pull
+request from anyone else wait for an admin's approval before any of it runs (`scripts/repo-admin.sh`).
+As a pull request runs its own copy of the workflow, the runner checks for itself: its job-started
+hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or `macos` of this repository, on a
+push, a run by hand, or such a pull request. A job runs as the VM's admin, with nothing of yours in
+it: no secrets but its runner's own registration, and only the network Tart gives it.
+
+**Turning it off:** `scripts/mac-runner.sh --stop` (back on with `scripts/mac-runner.sh`), or
+`--remove` to take it all away; Tart itself stays if it was yours.
+
 ## The macOS proof of concept
 
 One app, as small as it can be, that binds the front window to one hotkey and slides it from the
