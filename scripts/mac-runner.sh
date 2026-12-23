@@ -37,17 +37,17 @@
 #   5. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
 #      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
 #      release checked by its SHA-256, registered for $REPO (with a token from gh, minted only when
-#      it isn't registered yet), labelled
-#      hudkata-mac, started by a LaunchAgent in admin's GUI session at login; a job-started hook
+#      it isn't registered yet), labelled hudkata-mac, started by a LaunchAgent in admin's GUI
+#      session at login; a job-started hook
 #      (the guard, below); and the grants the end-to-end tests need, written to the system's and
 #      admin's TCC databases as Cirrus Labs' and GitHub's images write theirs (SIP being off):
 #      Accessibility, Screen Recording and posting events for /bin/bash, the runner's own programs and
 #      osascript, and Apple Events from them to System Events, Finder and TextEdit.
 #   6. The VM restarted, so admin logs in and the runner starts in that session, when something that
 #      session reads as it starts changed in step 5 or the runner isn't online (a rerun that changes
-#      nothing leaves it running); once GitHub shows it
-#      online, the repository's variable HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the
-#      Apple silicon Mac jobs to it (.github/workflows/ci.yml).
+#      nothing leaves it running); once GitHub shows it online, the repository's variable
+#      HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the Apple silicon Mac jobs to it
+#      (.github/workflows/ci.yml).
 #   7. The watchdog, a LaunchAgent of yours, com.mojokata.hudkata.mac-runner.watchdog: every minute
 #      (and on waking), a copy of this script in ~/.hudkata-mac-runner deletes HUDKATA_MAC_RUNNER
 #      while the VM isn't running or GitHub doesn't show the runner online, so the jobs go to
@@ -655,9 +655,9 @@ EOF
 
 setup() {
     on_this_mac
-    hold # the VM may restart below
     install_tart
-    claim
+    claim # before the jobs are held: a VM not this script's leaves them as they are
+    hold # the VM may restart below
     if ! vm_exists; then
         say "the VM $VM, from $IMAGE (about 27 GB to download, once)"
         mkdir -p "$STATE"
