@@ -1412,8 +1412,9 @@ mod linux {
 
     /// R10.7: the rolodex, with a second HUD (another KWrite, at the bottom, slid out): the prefix and
     /// TAB show every HUD a card, HUD 1 selected, drawn (kept as `rolodex.png`); ↓, Shift+TAB and TAB
-    /// roll it; Enter slides in the HUD selected; Esc, and a click outside the cards, close it; a click
-    /// on a card chooses it. Then HUD 2 is given back, and HUD 1 is in view again, as before.
+    /// roll it; Enter slides in the HUD selected; Esc, and a click outside the cards, close it; with
+    /// HUD 2's window focused, TAB opens on HUD 2's card; a click on a card chooses it. Then HUD 2 is
+    /// given back, and HUD 1 is in view again, as before.
     fn rolodex(run: &mut Run, x: &X, dir: &Path, w: Window) {
         use hudkata_core::rolodex::Stage;
         let note = dir.join("second.txt");
@@ -1531,14 +1532,22 @@ mod linux {
             json!({ "hud": run.hud("2"), "rolodex": rolodex_state(run) }),
         );
 
-        // A click on HUD 2's card, behind HUD 1's: its top left shows past it.
+        // With HUD 2's window focused, TAB opens on HUD 2's card (R10.7); ↓ brings HUD 1's to the
+        // front, and a click on HUD 2's card, behind it, where its top left shows past it.
         sleep(400);
         activate(x, w2);
         prefix(x);
         let _ = run.mode(true);
         tap(x, TAB);
+        let focused = run.until(|r| rolodex_state(r)["selected"] == "2");
+        run.check(
+            "with HUD 2's window focused, TAB opens the rolodex on HUD 2's card",
+            focused,
+            rolodex_state(run),
+        );
+        tap(x, DOWN);
         let _ = run.until(|r| rolodex_state(r)["selected"] == "1");
-        sleep(300);
+        sleep(400);
         let stage = Stage::on(hudkata_core::geometry::Rect::new(
             0.0,
             0.0,

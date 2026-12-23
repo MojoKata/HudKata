@@ -181,6 +181,8 @@ mod linux {
         run.measure("its title", json!(x.title(w)));
         let first = until(|| x.frame(w).filter(|f| f.w > 100.0));
         run.check("its frame", first.is_some(), rect(first));
+        // What KWin's decoration adds round it, its title bar on top (left, right, top, bottom).
+        run.measure("its decoration", json!(x.extents(w)));
 
         // Moving it: where KWin lets a window go.
         let to = moved(&x, w, (200, 150));
