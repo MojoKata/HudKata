@@ -21,11 +21,12 @@ effect at once, and closes it; **Discard** beside it, or the window's close butt
 nothing written. **Start at login** is the system's own (an autostart entry on Linux, a login item
 on macOS), read when the window opens, so the box can't say other than what will happen.
 
-Built so far (Dec 22, Reduce motion Dec 23; `docs/mockups/settings`, and the mockups on #54 and #53): two tabs, **Settings**
+Built (Dec 22, Reduce motion, the way it slides and the prefix's side Dec 23; `docs/mockups/settings`, and the mockups on #54 and #53): two tabs, **Settings**
 and **HUDs**, chosen at the top, with **Discard** and **Save** covering both, so the changes on both
 are kept or dropped together.
 
-- **Settings:** the prefix, its modifier's double tap, Scroll Lock, Pause or None, with R3.6's two
+- **Settings:** the prefix, its modifier's double tap, Scroll Lock, Pause or None, and for a
+  double tap its **Side**, **Either** (the default), **Left** or **Right** (R3.6), with R3.6's two
   notes on macOS beside it (Ctrl's double tap is also Dictation's; while secure input is on, read as
   the window opens, the taps can't be seen and a click on the HUD window still opens HUD mode);
   **Start at login**; **Reduce motion** (R9.1), on to reduce motion whatever the system says, off
@@ -35,8 +36,10 @@ are kept or dropped together.
   HUD's id has the picker's own-id border and pulse, a HUD with changes not yet saved is lit, as on
   hover, and hover lights a piece. It opens on the HUD whose window had the focus when Settings was
   opened, else the lowest id. Beside it, the chosen HUD's app, its window's title, edge, display
-  (with more than one), pin, duration (R4.3: a slider, 0 to 1000 ms in steps of 50), **Slide out
-  when the focus leaves** (R4.7), title pattern (R2.3), and **Start the app when it isn't running**
+  (with more than one), pin, duration (R4.3: a slider, 0 to 1000 ms in steps of 50), **Slides by**,
+  the way it slides on this platform (R5.5): on Linux **A live picture** (the best, the default)
+  or **A still picture**, on macOS **A still picture** alone, shown with no choice, as it is the
+  one way there; **Slide out when the focus leaves** (R4.7), title pattern (R2.3), and **Start the app when it isn't running**
   (R2.4), kept with the HUD.
 - **Launchers** (R2.4): a dim id, chosen, sets up a launcher there, its fields those above, with
   Start the app on. Its **App**'s **Choose…** lists the user's apps: on macOS the system's open
@@ -44,8 +47,7 @@ are kept or dropped together.
   folders, but those run in a terminal (`Terminal=true`), with a field to find one by name. Once its app is chosen its id is no longer dim, and
   Save makes it. A HUD with no window can be given another app the same way.
 
-The rest come with their features: the way it slides (R5.5) and the prefix's side. A HUD's id is
-changed in the id picker (R10.6).
+A HUD's id is changed in the id picker (R10.6).
 
 R7.3. **Quitting** brings every HUD that is out of sight back into view, at its shown frame, before
 HudKata ends. So does logging out, or shutting down, when the system lets HudKata see it coming.

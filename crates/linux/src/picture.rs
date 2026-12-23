@@ -70,21 +70,24 @@ pub fn picture(x: &X, w: Window) -> Result<Picture, Error> {
     let pixmap = x.conn.generate_id()?;
     x.conn.composite_name_window_pixmap(top, pixmap)?;
     // Read, or not, the pixmap named goes.
-    let read = (|| -> Result<Picture, Error> {
-        let g = x.conn.get_geometry(pixmap)?.reply()?;
-        let image = x
-            .conn
-            .get_image(ImageFormat::Z_PIXMAP, pixmap, 0, 0, g.width, g.height, !0)?
-            .reply()?;
-        Ok(Picture {
-            size: (g.width, g.height),
-            pixels: image.data,
-            opaque: g.depth != 32,
-        })
-    })();
+    let read = read(x, pixmap);
     x.conn.free_pixmap(pixmap)?;
     x.conn.flush()?;
     read
+}
+
+/// What `pixmap` holds, read back from the X server: a held picture's, for the tests.
+pub fn read(x: &X, pixmap: u32) -> Result<Picture, Error> {
+    let g = x.conn.get_geometry(pixmap)?.reply()?;
+    let image = x
+        .conn
+        .get_image(ImageFormat::Z_PIXMAP, pixmap, 0, 0, g.width, g.height, !0)?
+        .reply()?;
+    Ok(Picture {
+        size: (g.width, g.height),
+        pixels: image.data,
+        opaque: g.depth != 32,
+    })
 }
 
 /// The widest a smoothing filter gets, in the source's pixels: a window made smaller than this many

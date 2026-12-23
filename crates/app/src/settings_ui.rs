@@ -1,14 +1,14 @@
 //! The Settings window (R7.2): `hudkata settings [--hud ID]`, a program of its own, so its toolkit
 //! (`egui`) runs its own event loop beside HudKata's. Two tabs:
 //!
-//! - **Settings:** the prefix (or none), with R3.6's notes on macOS (Ctrl's double tap is also
-//!   Dictation's; secure input on hides the taps), starting at login, Reduce motion (R9.1), and on
+//! - **Settings:** the prefix (or none), and a modifier's side, with R3.6's notes on macOS (Ctrl's
+//!   double tap is also Dictation's; secure input on hides the taps), starting at login, Reduce motion (R9.1), and on
 //!   macOS the permissions
 //!   HudKata uses (R8.1), each with whether it has it and a button to its place in System Settings.
 //! - **HUDs:** the id picker, drawn as the real one is (`hudkata_core::picker`), to choose a HUD, and
 //!   that HUD's fields: its app, its window's title, edge, display (when there is more than one),
-//!   pin, its slide's duration (R4.3), whether it slides out when the focus leaves (R4.7), its title
-//!   pattern (R2.3), and whether its id starts its app when it isn't running (R2.4). It opens on
+//!   pin, its slide's duration (R4.3), the way it slides (R5.5), whether it slides out when the
+//!   focus leaves (R4.7), its title pattern (R2.3), and whether its id starts its app when it isn't running (R2.4). It opens on
 //!   `--hud`'s HUD, the one whose window had the focus, else the lowest. An id no HUD has, chosen,
 //!   sets up a launcher (R2.4): a HUD with no window yet, its app chosen with "Choose…" (on macOS
 //!   an open panel of the applications; on Linux the apps' desktop entries), which Save makes.
@@ -27,7 +27,9 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, pos2, vec2};
 use hudkata_core::id::HudId;
 use hudkata_core::picker::{self as idpicker, Piece, Shape};
+use hudkata_core::prefix::Side;
 use hudkata_core::settings::{Request, Settings};
+use hudkata_core::slide::Way;
 use hudkata_core::store::{self, SavedHud};
 
 use crate::login::{self, Login};
@@ -86,6 +88,61 @@ fn double_tap(key: &str) -> bool {
 /// a modifier's double tap the prefix, the taps secure input hides; not for a single-tap key or none.
 fn secure_note(secure_input: bool, key: &str) -> bool {
     secure_input && double_tap(key)
+}
+
+/// The ways a HUD slides on this platform, best first (R5.1): what its driver does.
+#[cfg(target_os = "linux")]
+fn ways() -> &'static [Way] {
+    hudkata_linux::driver::WAYS
+}
+
+#[cfg(target_os = "macos")]
+fn ways() -> &'static [Way] {
+    hudkata_macos::WAYS
+}
+
+/// A way as the window shows it, and what it means (R5.1, R5.4).
+fn way_text(way: Way) -> (&'static str, &'static str) {
+    match way {
+        Way::Live => ("A live picture", "The window as it is now."),
+        Way::Still => (
+            "A still picture",
+            "The window as it was when it last slid out; what it drew since shows once it's in.",
+        ),
+    }
+}
+
+/// The way kept as `name` (R5.5), as the window holds it: none for the best of `ways`, which is
+/// what none means, so choosing the best asks for nothing.
+fn chosen_way(name: Option<&str>, ways: &[Way]) -> Option<Way> {
+    name.and_then(Way::from_name)
+        .filter(|w| ways.first() != Some(w))
+}
+
+/// A side as the window shows it (R3.6).
+fn side_text(side: Side) -> &'static str {
+    match side {
+        Side::Either => "Either",
+        Side::Left => "Left",
+        Side::Right => "Right",
+    }
+}
+
+/// How the prefix `key` is tapped, on `side`, as the window says it.
+fn how_to_tap(key: &str, side: Side) -> &'static str {
+    match (key, side) {
+        ("none", _) => "No prefix: HUD mode opens from the HUD window.",
+        (key, Side::Left) if double_tap(key) => {
+            "Tap the left one twice, then a HUD's id, to slide its window in or out."
+        }
+        (key, Side::Right) if double_tap(key) => {
+            "Tap the right one twice, then a HUD's id, to slide its window in or out."
+        }
+        (key, _) if double_tap(key) => {
+            "Tap it twice, then a HUD's id, to slide its window in or out."
+        }
+        _ => "Tap it once, then a HUD's id, to slide its window in or out.",
+    }
 }
 
 fn default_prefix() -> &'static str {
@@ -220,6 +277,8 @@ struct Row {
     display: String,
     pinned: bool,
     duration_ms: u32,
+    /// The way it slides (R5.5): none, the best this platform has.
+    way: Option<Way>,
     slide_out: bool,
     pattern: String,
     /// Whether the pattern's field was edited: only then is the pattern asked for.
@@ -244,6 +303,7 @@ impl Row {
             display: h.display.clone().unwrap_or_else(|| main.to_string()),
             pinned: h.pinned,
             duration_ms: h.duration_ms.min(1000),
+            way: chosen_way(h.way.as_deref(), ways()),
             slide_out: h.slide_out_when_focus_leaves,
             pattern: h.pattern_or_title(),
             pattern_edited: false,
@@ -326,6 +386,12 @@ impl Row {
             out.push(Request::Duration {
                 id: id.clone(),
                 ms: self.duration_ms,
+            });
+        }
+        if self.way != chosen_way(self.kept.way.as_deref(), ways()) {
+            out.push(Request::Way {
+                id: id.clone(),
+                way: self.way.map(|w| w.name().into()),
             });
         }
         if self.slide_out != self.kept.slide_out_when_focus_leaves {
@@ -624,14 +690,29 @@ impl Window {
                 }
             }
         });
-        let how = match current.as_str() {
-            "none" => "No prefix: HUD mode opens from the HUD window.",
-            key if double_tap(key) => {
-                "Tap it twice, then a HUD's id, to slide its window in or out."
-            }
-            _ => "Tap it once, then a HUD's id, to slide its window in or out.",
-        };
-        ui.label(RichText::new(how).weak());
+        // R3.6: a modifier's side, left, right or either, for its double tap alone.
+        let side = self.settings.side();
+        if double_tap(&current) {
+            ui.horizontal(|ui| {
+                ui.label("Side");
+                for s in Side::ALL {
+                    let b = ui.radio(side == s, side_text(s));
+                    self.places.push((
+                        match s {
+                            Side::Either => "side.either",
+                            Side::Left => "side.left",
+                            Side::Right => "side.right",
+                        },
+                        b.rect,
+                    ));
+                    if b.clicked() {
+                        self.settings.prefix_side =
+                            (s != Side::Either).then(|| s.name().to_string());
+                    }
+                }
+            });
+        }
+        ui.label(RichText::new(how_to_tap(&current, side)).weak());
         // R3.6: a double tap of Ctrl is macOS's Dictation shortcut on a keyboard without a Globe key.
         if cfg!(target_os = "macos") && current == "ctrl" {
             ui.label(
@@ -923,6 +1004,38 @@ impl Window {
 
                 ui.label("Pinned");
                 ui.checkbox(&mut r.pinned, "");
+                ui.end_row();
+
+                // R5.5: the way it slides on this platform, and those further down R5.1's list.
+                ui.label("Slides by");
+                ui.vertical(|ui| {
+                    let ways = ways();
+                    let now = Way::pick(r.way, ways);
+                    if ways.len() > 1 {
+                        for &w in ways {
+                            let b = ui.radio(now == Some(w), way_text(w).0);
+                            places.push((
+                                match w {
+                                    Way::Live => "way.live",
+                                    Way::Still => "way.still",
+                                },
+                                b.rect,
+                            ));
+                            if b.clicked() {
+                                r.way = (ways.first() != Some(&w)).then_some(w);
+                            }
+                        }
+                    } else if let Some(w) = now {
+                        ui.label(way_text(w).0);
+                    }
+                    if let Some(w) = now {
+                        let mut said = way_text(w).1.to_string();
+                        if ways.len() == 1 {
+                            said.push_str(" The one way on this platform.");
+                        }
+                        ui.label(RichText::new(said).weak());
+                    }
+                });
                 ui.end_row();
 
                 // R4.3: 0 to 1000 ms, in steps of 50.
@@ -1281,6 +1394,66 @@ mod tests {
                 name: Some("Kate".into())
             }]
         );
+    }
+
+    /// R5.5: the way a HUD slides asks for nothing until another is chosen; the best the platform
+    /// has, chosen, is none, as kept; one it hasn't, kept, shows as the one it slides by.
+    #[test]
+    fn the_way_is_a_request_once_another_is_chosen() {
+        let r = Row::new(kept("1"), "main").unwrap();
+        assert_eq!(r.way, None, "the best");
+        assert_eq!(chosen_way(Some("live"), &[Way::Live, Way::Still]), None);
+        assert_eq!(
+            chosen_way(Some("still"), &[Way::Live, Way::Still]),
+            Some(Way::Still)
+        );
+        assert_eq!(
+            chosen_way(Some("still"), &[Way::Still]),
+            None,
+            "macOS's one"
+        );
+        assert_eq!(chosen_way(Some("sideways"), &[Way::Live]), None);
+        let mut r = Row::new(kept("1"), "main").unwrap();
+        r.way = Some(Way::Still);
+        let asked = r.requests("main");
+        if ways().len() > 1 {
+            assert_eq!(
+                asked,
+                vec![Request::Way {
+                    id: "1".into(),
+                    way: Some("still".into())
+                }]
+            );
+        }
+        let mut still = kept("1");
+        still.way = Some("still".into());
+        let mut r = Row::new(still, "main").unwrap();
+        assert!(r.requests("main").is_empty(), "as kept");
+        if ways().len() > 1 {
+            r.way = None;
+            assert_eq!(
+                r.requests("main"),
+                vec![Request::Way {
+                    id: "1".into(),
+                    way: None
+                }],
+                "back to the best"
+            );
+        }
+        assert_eq!(way_text(Way::Live).0, "A live picture");
+        assert_eq!(way_text(Way::Still).0, "A still picture");
+    }
+
+    /// R3.6: the prefix's tap said with its side; a single-tap key, or none, has none.
+    #[test]
+    fn how_to_tap_says_the_side() {
+        assert!(how_to_tap("ctrl", Side::Either).starts_with("Tap it twice"));
+        assert!(how_to_tap("cmd", Side::Left).starts_with("Tap the left one twice"));
+        assert!(how_to_tap("option", Side::Right).starts_with("Tap the right one twice"));
+        assert!(how_to_tap("pause", Side::Right).starts_with("Tap it once"));
+        assert!(how_to_tap("none", Side::Left).starts_with("No prefix"));
+        let names: Vec<_> = Side::ALL.into_iter().map(side_text).collect();
+        assert_eq!(names, ["Either", "Left", "Right"]);
     }
 
     /// R2.3: an emptied pattern goes back to being learned if it was set by hand; a learned one

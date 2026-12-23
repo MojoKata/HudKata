@@ -21,7 +21,7 @@ use hudkata_core::picker::{self, RADIUS};
 use hudkata_core::places::Display;
 use hudkata_core::rings::QUARTER;
 use hudkata_core::rolodex::Frames;
-use hudkata_core::slide::{Direction, Edge, Slide, SlideDuration};
+use hudkata_core::slide::{Direction, Edge, Slide, SlideDuration, Way};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
 use x11rb::protocol::randr::ConnectionExt as _;
@@ -122,6 +122,13 @@ pub fn displays(x: &X) -> Vec<Display> {
 fn screen(x: &X) -> Rect {
     Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64)
 }
+
+/// The ways a HUD slides on X11 (R5.1, A4.1), best first: the window's own pixmap through the
+/// Composite extension, which follows what it draws while it is parked, mapped, past every display,
+/// so the picture is the window as it is when each slide starts; or a still, that pixmap copied as
+/// the HUD slides out, the window as it was then (R5.4). Moving the window itself isn't one: on X11
+/// the slide is a picture, as on the Mac (the owner, Dec 21).
+pub const WAYS: &[Way] = &[Way::Live, Way::Still];
 
 /// The longest a move or a resize is waited for: KWin makes it a moment after it's asked, and an app
 /// may refuse a size.
@@ -1632,10 +1639,23 @@ impl Driver for LinuxDriver {
         t0.elapsed().as_secs_f64() * 1000.0
     }
 
-    fn picture(&mut self, w: WindowRef, frame: Rect, _scale: f64) -> Option<(PictureRef, Rect)> {
+    fn ways(&self) -> &'static [Way] {
+        WAYS
+    }
+    fn picture(
+        &mut self,
+        w: WindowRef,
+        frame: Rect,
+        _scale: f64,
+        way: Way,
+    ) -> Option<(PictureRef, Rect)> {
         let c = self.client(w)?;
         let top = self.x.top_level(c)?;
-        let held = overlay::hold(&self.x, top).ok()?;
+        let held = match way {
+            Way::Live => overlay::hold(&self.x, top),
+            Way::Still => overlay::hold_still(&self.x, top),
+        }
+        .ok()?;
         self.next_picture += 1;
         self.pictures.insert(self.next_picture, held);
         Some((
@@ -1645,7 +1665,7 @@ impl Driver for LinuxDriver {
     }
     fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef> {
         let frame = self.window(w)?.frame;
-        self.picture(w, frame, scale).map(|(p, _)| p)
+        self.picture(w, frame, scale, Way::Live).map(|(p, _)| p)
     }
     fn drop_picture(&mut self, p: PictureRef) {
         if let Some(h) = self.pictures.remove(&p.0) {
