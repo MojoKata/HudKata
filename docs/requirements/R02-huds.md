@@ -47,7 +47,10 @@ R2.4. **A window that has gone, and launchers.** When a HUD's id (R10.4) finds n
 - else, if its app runs, HudKata asks it for a window, as a click on its Dock icon does (on macOS
   the reopen event; on Linux its minimized window shown, else its desktop entry's `Exec` run
   again, but not for a copy HudKata started that hasn't shown a window yet, which that would start
-  twice: its window is waited for), and binds the one that comes, sliding it in once it shows;
+  twice: its window is waited for), and binds the one that comes, sliding it in once it shows.
+  Asking never brings up another HUD's window: on Linux a HUD's minimized window isn't the one
+  shown, and on macOS a HUD's window out of sight by its app hidden (R5.2) is parked first, as
+  asking shows the app;
 - else, if **Start the app when it isn't running** is on for this HUD (R7.2), HudKata starts the
   app (on macOS by its bundle id; on Linux its desktop entry's `Exec`, without its field codes) and
   binds its first window that matches, sliding it in once it shows; an app that starts but has

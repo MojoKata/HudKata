@@ -1644,6 +1644,76 @@ fn on_linux_asking_shows_its_minimized_window_else_runs_its_entry() {
     );
 }
 
+/// R2.4, R5.2: an app asked for a window for one HUD never shows another HUD's: on macOS, a HUD
+/// whose app hid its window is parked first, so the app shown, as the reopen event shows it, leaves
+/// that window out of sight; and it slides in from there as any parked HUD.
+#[test]
+fn asking_for_a_window_leaves_another_huds_hidden_window_out_of_sight() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::AppHidden);
+    m.handle(Event::Requested(vec![crate::settings::Request::Launcher {
+        id: "2".into(),
+        app: "com.example.TextEdit".into(),
+        name: None,
+    }]));
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('2'));
+    let calls = m.driver().calls.clone();
+    let reopen = calls
+        .iter()
+        .position(|c| c == &format!("reopen {TEXT} com.example.TextEdit"))
+        .expect("asked for a window");
+    let shown = calls
+        .iter()
+        .position(|c| c == &format!("show {TEXT}"))
+        .expect("its app shown");
+    assert!(shown < reopen, "{calls:?}");
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.away == Away::Parked);
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(
+        m.driver().out_of_sight(note),
+        "its window still out of sight"
+    );
+    assert!(m.driver().unlisted.contains(&note));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: parked, its app shown for another HUD")
+    );
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(
+        frame(&m, note),
+        Rect::new(420.0, 25.0, 600.0, 400.0),
+        "docked"
+    );
+}
+
+/// R2.4: on Linux, an app asked for a window never shows a HUD's minimized window: its entry runs
+/// again.
+#[test]
+fn asking_for_a_window_never_shows_a_huds_minimized_one() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    m.driver_mut().win_mut(note).w.minimized = true;
+    m.handle(Event::Requested(vec![crate::settings::Request::Launcher {
+        id: "2".into(),
+        app: "com.example.TextEdit".into(),
+        name: None,
+    }]));
+    press(&mut m, Key::Char('2'));
+    assert!(m.driver().win(note).w.minimized, "HUD 1's left as it is");
+    assert!(
+        m.driver()
+            .calls
+            .contains(&"start com.example.TextEdit".to_string())
+    );
+}
+
 /// R2.4: with Start the app off, or an app that can't be started, the notice at once.
 #[test]
 fn not_started_its_the_notice_at_once() {

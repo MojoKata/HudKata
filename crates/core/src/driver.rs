@@ -332,9 +332,10 @@ pub trait Driver {
     /// Whether it could be.
     fn start_app(&mut self, bundle: &str) -> bool;
     /// Asks `app`, a running copy of `bundle`, for a window, as a click on its Dock icon does
-    /// (R2.4): on macOS the reopen event; on Linux its minimized window shown, else its desktop
-    /// entry's `Exec` run again, but not for a copy HudKata started that shows no window yet.
-    fn reopen(&mut self, app: Pid, bundle: &str);
+    /// (R2.4): on macOS the reopen event; on Linux its minimized window shown, one not in `taken`
+    /// (the HUDs' windows), else its desktop entry's `Exec` run again, but not for a copy HudKata
+    /// started that shows no window yet.
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]);
     /// When `app` started, in seconds since 1970; none, no such process.
     fn started(&self, app: Pid) -> Option<f64>;
 

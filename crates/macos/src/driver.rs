@@ -166,9 +166,11 @@ impl Driver for MacDriver {
     fn start_app(&mut self, bundle: &str) -> bool {
         open_app(bundle)
     }
-    fn reopen(&mut self, _app: Pid, bundle: &str) {
+    fn reopen(&mut self, _app: Pid, bundle: &str, _taken: &[WindowRef]) {
         // Opened again by Launch Services, a running app is sent the reopen event, as a click on
-        // its Dock icon sends it: it shows a window, making one if it has none.
+        // its Dock icon sends it: it shows a window, making one if it has none. Which window is the
+        // app's choice; the core parks first a HUD's window that its app hidden keeps out of sight,
+        // as the app is shown.
         open_app(bundle);
     }
     fn started(&self, app: Pid) -> Option<f64> {

@@ -1058,10 +1058,13 @@ enum Ask {
     Run,
 }
 
-/// What asking an app for a window does (R2.4), given its windows (each, whether it is minimized)
-/// and whether it is a copy HudKata started.
-fn ask(windows: &[(XWindow, bool)], launched: bool) -> Ask {
-    if let Some((w, _)) = windows.iter().find(|(_, hidden)| *hidden) {
+/// What asking an app for a window does (R2.4), given its windows (each, whether it is minimized),
+/// the HUDs' windows, which it never shows, and whether it is a copy HudKata started.
+fn ask(windows: &[(XWindow, bool)], taken: &[XWindow], launched: bool) -> Ask {
+    if let Some((w, _)) = windows
+        .iter()
+        .find(|(w, hidden)| *hidden && !taken.contains(w))
+    {
         return Ask::Show(*w);
     }
     if launched && windows.is_empty() {
@@ -1196,14 +1199,15 @@ impl Driver for LinuxDriver {
         self.launched.retain(|(_, pid)| running(*pid));
         self.start_entry(bundle)
     }
-    fn reopen(&mut self, app: Pid, bundle: &str) {
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]) {
         let windows: Vec<(XWindow, bool)> = self
             .clients_of(app)
             .into_iter()
             .map(|w| (w, self.x.hidden(w)))
             .collect();
+        let taken: Vec<XWindow> = taken.iter().filter_map(|w| self.client(*w)).collect();
         let launched = self.launched.iter().any(|(_, p)| *p as Pid == app);
-        match ask(&windows, launched) {
+        match ask(&windows, &taken, launched) {
             Ask::Show(w) => {
                 let _ = self.x.activate(w);
                 let _ = self.x.conn.flush();
@@ -1729,15 +1733,23 @@ mod tests {
     /// none yet isn't started again; else its entry runs again.
     #[test]
     fn asking_for_a_window_never_starts_a_started_copy_again() {
-        assert_eq!(ask(&[(7, false), (8, true)], false), Ask::Show(8));
-        assert_eq!(ask(&[(8, true)], true), Ask::Show(8));
-        assert_eq!(ask(&[], true), Ask::Wait, "started, no window yet");
+        assert_eq!(ask(&[(7, false), (8, true)], &[], false), Ask::Show(8));
+        assert_eq!(ask(&[(8, true)], &[], true), Ask::Show(8));
+        assert_eq!(ask(&[], &[], true), Ask::Wait, "started, no window yet");
         assert_eq!(
-            ask(&[(7, false)], true),
+            ask(&[(7, false)], &[], true),
             Ask::Run,
             "started, a window shown"
         );
-        assert_eq!(ask(&[], false), Ask::Run);
-        assert_eq!(ask(&[(7, false)], false), Ask::Run);
+        assert_eq!(ask(&[], &[], false), Ask::Run);
+        assert_eq!(ask(&[(7, false)], &[], false), Ask::Run);
+    }
+
+    /// R2.4: asking for a window never shows another HUD's minimized window.
+    #[test]
+    fn asking_for_a_window_never_shows_a_huds() {
+        assert_eq!(ask(&[(7, true)], &[7], false), Ask::Run);
+        assert_eq!(ask(&[(7, true), (8, true)], &[7], false), Ask::Show(8));
+        assert_eq!(ask(&[(7, true)], &[7], true), Ask::Run, "it has a window");
     }
 }

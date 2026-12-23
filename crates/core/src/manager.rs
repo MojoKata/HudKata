@@ -1479,7 +1479,7 @@ impl<D: Driver> Manager<D> {
         let running = self.driver.apps_with(&bundle).first().copied();
         let asked = match running {
             Some(app) => {
-                self.driver.reopen(app, &bundle);
+                self.ask_for_window(i, app, &bundle);
                 self.note(format!("HUD {id}: its app, {bundle}, asked for a window"));
                 true
             }
@@ -1533,7 +1533,7 @@ impl<D: Driver> Manager<D> {
         {
             let since = *l.running_since.get_or_insert(now);
             if now.saturating_sub(since) >= ASK_AFTER {
-                self.driver.reopen(app, &bundle);
+                self.ask_for_window(i, app, &bundle);
                 self.note(format!(
                     "HUD {id}: its app, {bundle}, shows no window; asked for one"
                 ));
@@ -1550,6 +1550,35 @@ impl<D: Driver> Manager<D> {
         }
         self.huds[i].launching = Some(l);
         self.driver.after(LAUNCH_POLL, Timer::Launch(generation));
+    }
+
+    /// Asks `app`, a running copy of `bundle`, for a window for HUD `i` (R2.4), never bringing up
+    /// another HUD's: the HUDs' windows are skipped, and one out of sight by its app hidden is parked
+    /// first, so that the app shown, as asking it shows it, doesn't show that window.
+    fn ask_for_window(&mut self, i: usize, app: Pid, bundle: &str) {
+        for j in 0..self.huds.len() {
+            let h = &self.huds[j];
+            if j != i && h.window.is_some() && h.app == app && !h.shown && h.away == Away::AppHidden
+            {
+                self.park_while_hidden(j);
+            }
+        }
+        let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
+        self.driver.reopen(app, bundle, &taken);
+    }
+
+    /// HUD `j`'s window, out of sight by its app hidden, parked instead, and its app shown: still
+    /// out of sight, as its app is shown for another HUD (R2.4, R5.2).
+    fn park_while_hidden(&mut self, j: usize) {
+        let Some(w) = self.huds[j].window else { return };
+        let spot = self.driver.parking_spot(&self.driver.displays());
+        self.driver.set_position(w, spot.0, spot.1);
+        self.huds[j].parked_at = self.settle_in_corner(w);
+        self.driver.set_listed(w, false);
+        self.huds[j].away = Away::Parked;
+        self.driver.set_app_hidden(self.huds[j].app, false);
+        let id = self.huds[j].id;
+        self.note(format!("HUD {id}: parked, its app shown for another HUD"));
     }
 
     /// The short notice that HUD `i`'s window has gone, by its edge (R2.4).

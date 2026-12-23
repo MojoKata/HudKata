@@ -349,15 +349,15 @@ impl Driver for Fake {
         }
         true
     }
-    fn reopen(&mut self, app: Pid, bundle: &str) {
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]) {
         self.call(format!("reopen {app} {bundle}"));
         if self.plays_linux {
-            // Its minimized window shown; else its entry run again, a start, but not for a copy
-            // started that shows no window yet.
+            // Its minimized window shown, one no HUD holds; else its entry run again, a start, but
+            // not for a copy started that shows no window yet.
             if let Some(w) = self
                 .windows(app)
                 .into_iter()
-                .find(|w| self.win(*w).w.minimized)
+                .find(|w| self.win(*w).w.minimized && !taken.contains(w))
             {
                 return self.win_mut(w).w.minimized = false;
             }
@@ -365,6 +365,9 @@ impl Driver for Fake {
                 return;
             }
             self.call(format!("start {bundle}"));
+        } else {
+            // Activated, as the reopen event makes it, the app is shown.
+            self.set_app_hidden(app, false);
         }
         if let Some((title, frame)) = self.on_reopen.remove(&app) {
             self.add_window(app, &title, frame);
