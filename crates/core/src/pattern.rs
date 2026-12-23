@@ -93,18 +93,18 @@ pub fn learn(pattern: &str, title: &str) -> String {
             kept[i * w + j] = both.max(kept[(i + 1) * w + j]).max(kept[i * w + j + 1]);
         }
     }
-    // The pattern's characters kept, the rest gaps.
-    let mut out: Vec<Piece> = Vec::new();
-    let gap = |out: &mut Vec<Piece>| {
-        if out.last() != Some(&Piece::Any) {
-            out.push(Piece::Any);
+    // The pattern's characters kept, the rest gaps (none).
+    let mut out: Vec<Option<char>> = Vec::new();
+    let gap = |out: &mut Vec<Option<char>>| {
+        if out.last() != Some(&None) {
+            out.push(None);
         }
     };
     let (mut i, mut j) = (0, 0);
     while i < n && j < m {
         match p[i] {
             Piece::Char(c) if same(c, t[j]) && kept[i * w + j] == 1 + kept[(i + 1) * w + j + 1] => {
-                out.push(Piece::Char(c));
+                out.push(Some(c));
                 i += 1;
                 j += 1;
             }
@@ -124,12 +124,12 @@ pub fn learn(pattern: &str, title: &str) -> String {
     tidy(&out)
 }
 
-/// The pattern `out` spells, each short stretch between two gaps made part of them.
-fn tidy(out: &[Piece]) -> String {
+/// The pattern `out` spells, its gaps `*`, each short stretch between two gaps made part of them.
+fn tidy(out: &[Option<char>]) -> String {
     let mut s = String::new();
     let mut k = 0;
     while k < out.len() {
-        if out[k] == Piece::Any {
+        if out[k].is_none() {
             if !s.ends_with('*') {
                 s.push('*');
             }
@@ -138,14 +138,11 @@ fn tidy(out: &[Piece]) -> String {
         }
         let end = out[k..]
             .iter()
-            .position(|p| *p == Piece::Any)
+            .position(Option::is_none)
             .map_or(out.len(), |e| k + e);
         let between = k > 0 && end < out.len();
         if !(between && end - k < SHORTEST) {
-            s.extend(out[k..end].iter().map(|p| match p {
-                Piece::Char(c) => *c,
-                Piece::Any => '*',
-            }));
+            s.extend(out[k..end].iter().flatten());
         }
         k = end;
     }
