@@ -1219,6 +1219,44 @@ fn settings_set_the_prefix_and_requests_move_a_hud() {
     assert!(m.mode_open(), "back to the default prefix");
 }
 
+/// R7.2, R3.6: the settings read again with the same prefix, as the Settings window's Save tells
+/// HudKata to, between the prefix's taps or in one, leave the taps made: the prefix still opens HUD
+/// mode.
+#[test]
+fn settings_read_again_keep_a_prefix_half_tapped() {
+    use crate::settings::Settings;
+    let (mut m, _, _) = setup();
+    let reload = |m: &mut Manager<Fake>| {
+        m.handle(Event::Configure(
+            Settings::default(),
+            crate::prefix::Modifier::Cmd,
+        ))
+    };
+    // Between the taps.
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    m.driver_mut().now += ms(100);
+    reload(&mut m);
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    assert!(m.mode_open(), "read again between the taps");
+    m.handle(Event::HudWindowClick);
+    assert!(!m.mode_open());
+    m.driver_mut().now += ms(1000);
+    // In the second tap, Cmd held.
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    m.driver_mut().now += ms(100);
+    flags(&mut m, Modifiers::CMD);
+    reload(&mut m);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    assert!(m.mode_open(), "read again in a tap");
+}
+
 /// R7.2, R4.9: a pin asked for is what the HUD is to be: asked twice, it stays pinned; a request for
 /// a HUD that's gone does nothing.
 #[test]

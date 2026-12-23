@@ -395,8 +395,12 @@ impl<D: Driver> Manager<D> {
     }
 
     /// Takes `key` as the prefix, or none; the driver takes a single-tap key from the apps, and gives
-    /// back one it had.
+    /// back one it had. The prefix it watches for already, its taps so far are kept: the settings
+    /// read again as one is tapped (the Settings window's Save) mustn't lose it.
     fn take_prefix(&mut self, key: Option<PrefixKey>) {
+        if self.prefix.as_ref().map(Prefix::key_of) == key {
+            return;
+        }
         self.prefix = key.map(Prefix::of);
         self.driver
             .set_solo(self.prefix.as_ref().and_then(Prefix::solo));
