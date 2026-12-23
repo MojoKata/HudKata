@@ -1520,3 +1520,22 @@ fn closing_a_window_parked_with_its_app_hidden_shows_the_app() {
     assert!(!m.driver().app_hidden(TEXT), "shown again");
     assert!(away(&m).is_empty());
 }
+
+/// R2.7, R2.8: a window found parked as HudKata starts, its app hidden, with nothing written down, is
+/// written down to move back only: the app hidden may be the user's doing, not HudKata's to show.
+#[test]
+fn a_window_found_parked_with_its_app_hidden_is_written_down_parked_only() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert!(m.driver().app_hidden(TEXT));
+    m.driver_mut().away_file = None;
+    let m = crash(&mut m);
+    assert_eq!(hud(&m, '1').away, Away::AppHidden);
+    let e = &away(&m)[0];
+    assert!(e.parked && !e.app_hidden, "{e:?}");
+}

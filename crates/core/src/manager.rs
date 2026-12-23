@@ -1461,8 +1461,9 @@ impl<D: Driver> Manager<D> {
             h.parked_at = if parked { now } else { None };
             h.shown = false;
             if !h.pinned {
-                // Parked, it is HudKata's to bring back (an app hidden may be the user's doing).
-                if !parked || self.remember_away(i, true, hidden) {
+                // Parked, it is HudKata's to bring back; its app hidden may be the user's doing, so
+                // isn't written down to show.
+                if !parked || self.remember_away(i, true, false) {
                     return format!("taken back out of sight ({:?})", self.huds[i].away);
                 }
                 self.restore(i);
