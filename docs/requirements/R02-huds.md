@@ -63,7 +63,9 @@ A **launcher** is a HUD with no window yet (the owner, Dec 22): set up in Settin
 no HUD has, by choosing its app, with Start the app when it isn't running on. Its fingerprint is its
 app and its title pattern, and its id goes the way above, as a HUD's whose window has gone does. On
 Linux an app is known by its desktop entry, its id (`org.kde.kwrite.desktop`), and matched to a
-window by its `WM_CLASS`: the entry's `StartupWMClass`, else its id, its program or its name.
+window by its `WM_CLASS`, its instance or its class: the entry's `StartupWMClass`, else its id, its
+program or its name. An entry that names a `StartupWMClass` has only the windows of that class,
+even of a process HudKata started (a browser's process shows its web apps' windows too).
 
 R2.5. **Unbinding.** **⌫** in HUD mode on a HUD's window (R10.4), or **Remove from HUD** in the HUD's
 menu (R10.3):

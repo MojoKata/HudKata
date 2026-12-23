@@ -343,6 +343,10 @@ pub trait Driver {
     fn focused_window(&self, app: Pid) -> Option<WindowRef>;
     /// `app`'s windows that the platform lists on the Space the user is on.
     fn windows(&self, app: Pid) -> Vec<WindowRef>;
+    /// `app`'s windows that are the app `bundle`'s (R2.3, R2.4): on macOS all its windows; on
+    /// Linux, when `bundle` is a desktop entry that names its windows' `WM_CLASS`
+    /// (`StartupWMClass`), only those it names.
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef>;
     /// A window as it is now; none, it has gone.
     fn window(&self, w: WindowRef) -> Option<Window>;
     /// The window server's number for `w` while it is on the screen here; none, it isn't.

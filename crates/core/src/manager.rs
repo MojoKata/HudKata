@@ -1413,7 +1413,7 @@ impl<D: Driver> Manager<D> {
         let mut candidates = Vec::new();
         for app in self.driver.apps_with(bundle) {
             let order = self.driver.front_to_back(app);
-            for w in self.driver.windows(app) {
+            for w in self.driver.windows_of(app, bundle) {
                 if taken.contains(&w) {
                     continue;
                 }

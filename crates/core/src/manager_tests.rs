@@ -1644,6 +1644,29 @@ fn on_linux_asking_shows_its_minimized_window_else_runs_its_entry() {
     );
 }
 
+/// R2.3, R2.4: of a process's windows, a launcher binds only its app's: a browser's process shows
+/// its web apps' windows too, each its own app.
+#[test]
+fn a_launcher_binds_only_its_apps_windows() {
+    let (mut m, _, _) = setup();
+    installed(&mut m, Some("Untitled — KWrite"), None);
+    launcher(&mut m, '2', vec![]);
+    press(&mut m, Key::Char('2'));
+    let other =
+        m.driver_mut()
+            .add_window(KWRITE, "Another app", Rect::new(0.0, 100.0, 300.0, 200.0));
+    m.driver_mut()
+        .window_apps
+        .insert(other, "crx_other.desktop".into());
+    wait(&mut m, 250);
+    let w = the_window_titled(&m, "Untitled — KWrite");
+    assert_eq!(
+        hud(&m, '2').window,
+        Some(w),
+        "not the front-most, another app's"
+    );
+}
+
 /// R2.4, R5.2: an app asked for a window for one HUD never shows another HUD's: on macOS, a HUD
 /// whose app hid its window is parked first, so the app shown, as the reopen event shows it, leaves
 /// that window out of sight; and it slides in from there as any parked HUD.

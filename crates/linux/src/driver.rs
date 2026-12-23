@@ -372,7 +372,8 @@ impl LinuxDriver {
         self.x.stacking()
     }
 
-    fn class(&self, w: XWindow) -> Option<String> {
+    /// `w`'s `WM_CLASS`: its instance and its class.
+    fn wm_class(&self, w: XWindow) -> Option<(String, String)> {
         let r = self
             .x
             .conn
@@ -380,13 +381,20 @@ impl LinuxDriver {
             .ok()?
             .reply()
             .ok()?;
-        // WM_CLASS is the instance, then the class, each ended by a zero.
-        let mut parts = r.value.split(|b| *b == 0).filter(|p| !p.is_empty());
-        let instance = parts.next();
-        parts
-            .next()
-            .or(instance)
-            .map(|p| String::from_utf8_lossy(p).into_owned())
+        crate::apps::wm_class(&r.value)
+    }
+
+    /// `w`'s `WM_CLASS`'s class, its app as a HUD keeps it.
+    fn class(&self, w: XWindow) -> Option<String> {
+        self.wm_class(w).map(|(_, class)| class)
+    }
+
+    /// Whether `w` is the app `bundle` names (R2.3, R2.4): a `WM_CLASS`'s class, or a desktop
+    /// entry's id, matched against its instance and its class.
+    fn is_of(&self, w: XWindow, bundle: &str, entry: Option<&crate::apps::Entry>) -> bool {
+        self.wm_class(w).is_some_and(|(instance, class)| {
+            class == bundle || entry.is_some_and(|e| crate::apps::matches(e, &[&instance, &class]))
+        })
     }
 
     /// The desktop entry `key` names, if it is one's id (`….desktop`), looked up once.
@@ -1171,17 +1179,11 @@ impl Driver for LinuxDriver {
     fn apps_with(&self, bundle: &str) -> Vec<Pid> {
         // A `WM_CLASS`, or a desktop entry's id, whose windows' `WM_CLASS` it names (R2.3, R2.4).
         let entry = self.entry(bundle);
-        let is = |class: &str| {
-            class == bundle
-                || entry
-                    .as_ref()
-                    .is_some_and(|e| crate::apps::matches(e, class))
-        };
         let mut out: Vec<Pid> = self
             .x
             .clients()
             .into_iter()
-            .filter(|w| self.class(*w).is_some_and(|c| is(&c)))
+            .filter(|w| self.is_of(*w, bundle, entry.as_ref()))
             .filter_map(|w| self.x.pid(w).map(|p| p as Pid))
             .collect();
         // With the copies HudKata started that show no window yet, while they run.
@@ -1238,6 +1240,16 @@ impl Driver for LinuxDriver {
     fn windows(&self, app: Pid) -> Vec<WindowRef> {
         self.clients_of(app)
             .into_iter()
+            .map(Self::reference)
+            .collect()
+    }
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef> {
+        // An entry that names its windows' `WM_CLASS` has only those: a process can show another
+        // app's windows too (a browser, its web apps'), or its own of no class.
+        let named = self.entry(bundle).filter(|e| e.wm_class.is_some());
+        self.clients_of(app)
+            .into_iter()
+            .filter(|w| named.is_none() || self.is_of(*w, bundle, named.as_ref()))
             .map(Self::reference)
             .collect()
     }

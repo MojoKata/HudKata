@@ -1,7 +1,8 @@
 //! The user's apps on Linux, as their desktop entries (the freedesktop.org Desktop Entry
 //! specification), for launchers (R2.4): the apps the Settings window lists, an app known by its
-//! entry's id, matched to a window by its `WM_CLASS` (the entry's `StartupWMClass`, else its id, its
-//! program or its name), and started by its `Exec`, without its field codes.
+//! entry's id, matched to a window by its `WM_CLASS`, its instance or its class (the entry's
+//! `StartupWMClass`, else its id, its program or its name), and started by its `Exec`, without its
+//! field codes.
 //!
 //! What is decided from names and text is plain functions here, tested; [`Apps`] reads the files.
 
@@ -150,13 +151,13 @@ pub fn command(exec: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a window of `class` (its `WM_CLASS`'s class, or its instance) is `entry`'s app: its
-/// `StartupWMClass` if it says one; else its id (`org.kde.kwrite` or its last part, `kwrite`), its
-/// program, or its name, any case.
-pub fn matches(entry: &Entry, class: &str) -> bool {
-    let class = class.to_lowercase();
+/// Whether a window whose `WM_CLASS` gives `names` (its instance and its class) is `entry`'s app:
+/// its `StartupWMClass`, matched against either, if it says one; else its id (`org.kde.kwrite` or
+/// its last part, `kwrite`), its program, or its name, any case.
+pub fn matches(entry: &Entry, names: &[&str]) -> bool {
+    let names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
     if let Some(c) = &entry.wm_class {
-        return c.to_lowercase() == class;
+        return names.contains(&c.to_lowercase());
     }
     let stem = entry.id.trim_end_matches(".desktop").to_lowercase();
     let last = stem.rsplit('.').next().unwrap_or(&stem).to_owned();
@@ -172,7 +173,19 @@ pub fn matches(entry: &Entry, class: &str) -> bool {
     ]
     .into_iter()
     .flatten()
-    .any(|n| n == class)
+    .any(|n| names.contains(&n))
+}
+
+/// A window's `WM_CLASS` property, as X holds it: its instance, then its class, each ended by a zero.
+/// None, it gives neither; one alone, it is both.
+pub fn wm_class(value: &[u8]) -> Option<(String, String)> {
+    let mut parts = value
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned());
+    let instance = parts.next()?;
+    let class = parts.next().unwrap_or_else(|| instance.clone());
+    Some((instance, class))
 }
 
 /// An entry's id from its file's path under an `applications` folder.
@@ -265,8 +278,8 @@ impl Apps {
         }
         let all = self.all();
         all.iter()
-            .find(|e| e.listed && matches(e, key))
-            .or_else(|| all.iter().find(|e| matches(e, key)))
+            .find(|e| e.listed && matches(e, &[key]))
+            .or_else(|| all.iter().find(|e| matches(e, &[key])))
             .cloned()
     }
 }
@@ -387,20 +400,42 @@ mod tests {
     }
 
     /// R2.3, R2.4: a window's `WM_CLASS` is its app's when the entry names it, else by its id, its
-    /// program or its name.
+    /// program or its name; its instance or its class.
     #[test]
     fn a_window_is_known_by_its_wm_class() {
         let e = kwrite();
         for class in ["kwrite", "KWrite", "org.kde.kwrite"] {
-            assert!(matches(&e, class), "{class}");
+            assert!(matches(&e, &[class]), "{class}");
         }
-        assert!(!matches(&e, "kate"));
+        assert!(matches(&e, &["kwrite", "Kwrite-app"]), "by its instance");
+        assert!(!matches(&e, &["kate", "Kate"]));
         let named = Entry {
             wm_class: Some("Gnome-terminal".into()),
             ..parse("org.gnome.Terminal.desktop", KWRITE).unwrap()
         };
-        assert!(matches(&named, "gnome-terminal"));
-        assert!(!matches(&named, "kwrite"), "only the class it names");
+        assert!(matches(&named, &["gnome-terminal"]));
+        assert!(!matches(&named, &["kwrite"]), "only the class it names");
+        // StartupWMClass names either half: Chrome's web apps give theirs as the instance.
+        let app = Entry {
+            wm_class: Some("crx_abc".into()),
+            ..kwrite()
+        };
+        assert!(matches(&app, &["crx_abc", "Google-chrome"]), "the instance");
+        assert!(
+            matches(&named, &["gnome-terminal-server", "Gnome-terminal"]),
+            "the class"
+        );
+        assert!(!matches(&app, &["google-chrome", "Google-chrome"]));
+    }
+
+    #[test]
+    fn wm_class_is_its_instance_and_its_class() {
+        assert_eq!(
+            wm_class(b"crx_abc\0Google-chrome\0"),
+            Some(("crx_abc".into(), "Google-chrome".into()))
+        );
+        assert_eq!(wm_class(b"xterm\0"), Some(("xterm".into(), "xterm".into())));
+        assert_eq!(wm_class(b""), None);
     }
 
     #[test]

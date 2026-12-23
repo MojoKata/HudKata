@@ -191,6 +191,10 @@ impl Driver for MacDriver {
     fn windows(&self, app: Pid) -> Vec<WindowRef> {
         windows::windows(app)
     }
+    fn windows_of(&self, app: Pid, _bundle: &str) -> Vec<WindowRef> {
+        // An app's windows are all its bundle's.
+        windows::windows(app)
+    }
     fn window(&self, w: WindowRef) -> Option<Window> {
         windows::window(w)
     }

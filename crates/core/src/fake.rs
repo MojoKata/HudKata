@@ -119,6 +119,8 @@ pub struct Fake {
     pub on_reopen: BTreeMap<Pid, (String, Rect)>,
     /// The apps started, by their processes.
     pub launched: Vec<Pid>,
+    /// The app a window says it is, where that isn't its process's (a browser's web app's window).
+    pub window_apps: BTreeMap<WindowRef, String>,
 }
 
 /// An app that can be started, in the fake.
@@ -387,6 +389,12 @@ impl Driver for Fake {
             .iter()
             .filter(|(_, w)| w.w.app == app && w.here && !w.closed)
             .map(|(r, _)| *r)
+            .collect()
+    }
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef> {
+        self.windows(app)
+            .into_iter()
+            .filter(|w| self.window_apps.get(w).is_none_or(|a| a == bundle))
             .collect()
     }
     fn window(&self, w: WindowRef) -> Option<Window> {
