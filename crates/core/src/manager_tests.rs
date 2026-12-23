@@ -1895,6 +1895,40 @@ fn a_launcher_request_says_what_the_hud_is_to_be() {
     assert_eq!(m.huds().len(), 2);
 }
 
+/// R2.4, R7.2: a launcher refused, as a HUD with its window has its id, the settings asked for with
+/// it are the launcher's, not that HUD's: left out; the next id's are made.
+#[test]
+fn a_refused_launchers_settings_are_left_out() {
+    use crate::settings::Request;
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    let edge = |c: &str| Request::Edge {
+        id: c.into(),
+        edge: "left".into(),
+    };
+    launcher(
+        &mut m,
+        '1',
+        vec![
+            edge("1"),
+            Request::Duration {
+                id: "1".into(),
+                ms: 0,
+            },
+            Request::Launcher {
+                id: "2".into(),
+                app: KWRITE_APP.into(),
+                name: None,
+            },
+            edge("2"),
+        ],
+    );
+    let h = hud(&m, '1');
+    assert_eq!(h.edge, Edge::Top, "HUD 1's own edge");
+    assert_ne!(h.duration.get(), Duration::ZERO);
+    assert_eq!(hud(&m, '2').edge, Edge::Left, "the launcher made after it");
+}
+
 /// R2.4, R4.1, R7.2: a HUD with no window takes its edge and display from Settings, and docks there
 /// once its window comes.
 #[test]

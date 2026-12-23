@@ -2249,9 +2249,17 @@ impl<D: Driver> Manager<D> {
     /// gone, nothing.
     fn requested(&mut self, requests: &[crate::settings::Request]) {
         use crate::settings::Request;
+        // The ids whose launcher was refused: the requests after it were for that launcher, not
+        // for the HUD there.
+        let mut refused: Vec<HudId> = Vec::new();
         for r in requests {
+            if r.id().is_some_and(|id| refused.contains(&id)) {
+                continue;
+            }
             if let (Request::Launcher { app, name, .. }, Some(id)) = (r, r.id()) {
-                self.make_launcher(id, app, name.as_deref());
+                if !self.make_launcher(id, app, name.as_deref()) {
+                    refused.push(id);
+                }
                 continue;
             }
             let Some((id, i)) = r.id().and_then(|id| Some((id, self.index(id)?))) else {
@@ -2314,11 +2322,13 @@ impl<D: Driver> Manager<D> {
 
     /// A launcher at `id` (R2.4): a HUD with no window yet, known by its app `bundle` (and its title
     /// pattern), which starts its app; on the top edge of the main display. A HUD with no window
-    /// already at `id` is given this app instead; one with a window stays as it is.
-    fn make_launcher(&mut self, id: HudId, bundle: &str, name: Option<&str>) {
+    /// already at `id` is given this app instead; one with a window stays as it is. Whether it was
+    /// made, or given the app.
+    fn make_launcher(&mut self, id: HudId, bundle: &str, name: Option<&str>) -> bool {
         match self.index(id) {
             Some(i) if self.huds[i].window.is_some() => {
-                return self.note(format!("HUD {id} has its window: not a launcher"));
+                self.note(format!("HUD {id} has its window: not a launcher"));
+                return false;
             }
             Some(i) => {
                 let h = &mut self.huds[i];
@@ -2365,6 +2375,7 @@ impl<D: Driver> Manager<D> {
         }
         self.save_now();
         self.status_menu();
+        true
     }
 
     fn chose(&mut self, c: Choice) {
