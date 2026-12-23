@@ -185,11 +185,12 @@ logins `dongryphon` and `donclaudio777`, his agent's account, whose fork his pul
 and, as a JSON array, to the repository's variable of the same name, which `ci.yml` reads). The
 workflow sends a job to the runner only in MojoKata/HudKata: on a push to master, a run by hand by a
 listed login, or a pull request by the repository's owner (author association `OWNER`) or by a listed
-login from a listed login's repository; an organization's member or a collaborator is not enough. The
-repository has a fork's pull request from anyone else wait for an admin's approval before any of it
-runs (`scripts/repo-admin.sh`). As a pull request runs its own copy of the workflow, the runner
-checks for itself: its job-started hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or
-`macos` of this repository under the same rule. A job runs as the VM's admin, with nothing of yours
+login from a listed login's repository; an organization's member or a collaborator is not enough.
+An admin's approval before a fork's pull request runs is no barrier to count on: GitHub's default
+asks it only of a first-time contributor (`scripts/repo-admin.sh`, of anyone outside the
+organization). As a pull request runs its own copy of the workflow, the barrier is the runner's own
+check: its job-started hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or `macos` of
+this repository under the same rule. A job runs as the VM's admin, with nothing of yours
 in it: no secrets but its runner's own registration, and only the network Tart gives it. The VM's
 SSH takes the script's own key alone (`~/.hudkata-mac-runner/id_ed25519`), its password and
 keyboard-interactive login turned off once that key is in, so the image's documented `admin`/`admin`

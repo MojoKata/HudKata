@@ -36,7 +36,8 @@
 #      the VM's password and keyboard-interactive SSH login, so the key alone gets in.
 #   5. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
 #      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
-#      release checked by its SHA-256, registered for $REPO with a token from gh, labelled
+#      release checked by its SHA-256, registered for $REPO (with a token from gh, minted only when
+#      it isn't registered yet), labelled
 #      hudkata-mac, started by a LaunchAgent in admin's GUI session at login; a job-started hook
 #      (the guard, below); and the grants the end-to-end tests need, written to the system's and
 #      admin's TCC databases as Cirrus Labs' and GitHub's images write theirs (SIP being off):
@@ -257,8 +258,10 @@ vm_stop() {
 
 # The LaunchAgent that keeps the VM running: tart run, stopped gracefully (SIGINT, as `tart stop`
 # does) when launchd stops it (SIGTERM), and started again whenever it exits (KeepAlive), as by a
-# shutdown in the VM. `set -m`: a shell without job control starts a command in the background with
-# SIGINT ignored.
+# shutdown in the VM. tart stays in the agent's process group (no `set -m`), so if launchd kills the
+# shell (SIGKILL, past ExitTimeOut) it kills tart and caffeinate with it rather than leave them
+# running unseen; tart hears SIGINT though a background command starts with it ignored, as it ignores
+# it itself and takes it from a dispatch source (Tart's Root.swift and Run.swift).
 write_agent() {
     awake=
     [ "$AWAKE" = 1 ] && awake='caffeinate -i -w $$ &amp; '
@@ -274,7 +277,7 @@ write_agent() {
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>set -m; ${awake}"\$0" run --no-graphics "\$1" &amp; pid=\$!; trap 'kill -INT \$pid; wait \$pid; exit' TERM; wait \$pid</string>
+        <string>${awake}"\$0" run --no-graphics "\$1" &amp; pid=\$!; trap 'kill -INT \$pid; wait \$pid; exit' TERM; wait \$pid</string>
         <string>$TART</string>
         <string>$VM</string>
     </array>
@@ -401,6 +404,7 @@ vm_reach() {
 guest_script() {
     cat <<'GUEST_EOF'
 set -eu
+rm -f "$0" # it may hold the registration token; sh has it open
 say() { echo "mac-runner.sh, in the VM: $*" >&2; }
 die() { say "$*"; exit 1; }
 fetch() {
@@ -598,21 +602,35 @@ GUEST_EOF
 }
 
 provision() {
-    reg=no
-    [ -n "$(runner)" ] && reg=yes
-    token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
+    # registered: GitHub has the runner, and the VM's is that one (its .runner's agentId); a
+    # registration token (an hour's, from gh) only when it isn't
+    reg=no token=
+    r=$(runner)
+    if [ -n "$r" ]; then
+        # shellcheck disable=SC2016 # expanded in the VM
+        id=$(vm_ssh 'cat "$HOME/hudkata-runner/.runner" 2>/dev/null || true' < /dev/null |
+            sed -n 's/.*"agentId": *\([0-9][0-9]*\).*/\1/p')
+        [ "$id" = "${r%% *}" ] && reg=yes
+    fi
+    if [ "$reg" = no ]; then
+        token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
+    fi
     rc=0 RESTART=
+    # Run from a file, not from its stdin, which a command in it could read; whole (its last line
+    # there), else not at all. The file can hold the registration token (an hour's): the script
+    # deletes it as it starts, and the shell around it on every way out, a signal or a dropped
+    # connection's SIGHUP included.
+    # shellcheck disable=SC2016 # expanded in the VM
     {
         printf "REPO='%s' RUNNER_NAME='%s' LABEL='%s' TRUSTED='%s' REGISTERED='%s' TOKEN='%s'\n" \
             "$REPO" "$RUNNER_NAME" "$LABEL" "$TRUSTED" "$reg" "$token"
         printf "RUNNER_VERSION='%s' RUNNER_SHA256='%s' RUSTUP_VERSION='%s' RUSTUP_SHA256='%s'\n" \
             "$RUNNER_VERSION" "$RUNNER_SHA256" "$RUSTUP_VERSION" "$RUSTUP_SHA256"
         guest_script
-    } | vm_ssh 'umask 077; cat > ~/.hudkata-provision.sh'
-    # run from a file, not from its stdin, which a command in it could read; the file holds the
-    # registration token (an hour's), so it goes once run
-    # shellcheck disable=SC2016 # expanded in the VM
-    vm_ssh 'sh ~/.hudkata-provision.sh; rc=$?; rm -f ~/.hudkata-provision.sh; exit $rc' < /dev/null || rc=$?
+        echo '# hudkata-provision: the end'
+    } | vm_ssh 'umask 077; f=$HOME/.hudkata-provision.sh; trap "rm -f $f" EXIT; trap "rm -f $f; exit 129" HUP INT TERM PIPE
+            cat > "$f" && tail -n 1 "$f" | grep -qx "# hudkata-provision: the end" && sh "$f" < /dev/null; rc=$?
+            rm -f "$f"; exit $rc' || rc=$?
     case $rc in
         0) ;;
         4) RESTART=1 ;;

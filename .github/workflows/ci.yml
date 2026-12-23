@@ -28,10 +28,11 @@
 # `tested` chooses (its `mac` output), from MojoKata/HudKata only: a push to master, a run by hand by
 # a login the repository's variable HUDKATA_MAC_TRUSTED lists (a JSON array the script sets: the
 # owner and his agent's account), or a pull request by the owner (author association OWNER) or by a
-# listed login from a listed login's repository (the owner's come from his agent's fork); a fork's
-# pull request still waits for an admin's approval before it runs, the repository's setting. The
-# runner's own job-started hook, in the VM, refuses any other job, as a pull request runs its own copy
-# of this file.
+# listed login from a listed login's repository (the owner's come from his agent's fork). An admin's
+# approval before a fork's pull request runs is no barrier to count on: GitHub's default asks it only
+# of a first-time contributor (scripts/repo-admin.sh, of anyone outside the organization). The
+# barrier is the runner's own job-started hook, in the VM, which refuses any other job, as a pull
+# request runs its own copy of this file.
 # Their job names stay `unit (macos-26)` and `macos (macos-26)`, which scripts/ci_gate.py groups.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
