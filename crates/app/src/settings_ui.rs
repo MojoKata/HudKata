@@ -73,6 +73,17 @@ fn prefixes() -> [(&'static str, &'static str); 6] {
     }
 }
 
+/// Whether `key`, a prefix as the settings file names it, is a modifier's double tap (R3.6).
+fn double_tap(key: &str) -> bool {
+    matches!(key, "cmd" | "ctrl" | "option")
+}
+
+/// Whether the secure-input note shows beside the prefix `key` (R3.6, A2.1): with secure input on and
+/// a modifier's double tap the prefix, the taps secure input hides; not for a single-tap key or none.
+fn secure_note(secure_input: bool, key: &str) -> bool {
+    secure_input && double_tap(key)
+}
+
 fn default_prefix() -> &'static str {
     if cfg!(target_os = "macos") {
         "cmd"
@@ -504,10 +515,10 @@ impl Window {
         });
         let how = match current.as_str() {
             "none" => "No prefix: HUD mode opens from the HUD window.",
-            "scrolllock" | "pause" => {
-                "Tap it once, then a HUD's id, to slide its window in or out."
+            key if double_tap(key) => {
+                "Tap it twice, then a HUD's id, to slide its window in or out."
             }
-            _ => "Tap it twice, then a HUD's id, to slide its window in or out.",
+            _ => "Tap it once, then a HUD's id, to slide its window in or out.",
         };
         ui.label(RichText::new(how).weak());
         // R3.6: a double tap of Ctrl is macOS's Dictation shortcut on a keyboard without a Globe key.
@@ -521,7 +532,7 @@ impl Window {
             );
         }
         // R3.6, A2.1: while secure input is on, the taps can't be seen.
-        if self.secure_input && current != "none" {
+        if secure_note(self.secure_input, &current) {
             ui.label(
                 RichText::new(
                     "Secure input is on (a password field has the focus): HudKata can't see the \
@@ -974,6 +985,18 @@ mod tests {
                 pattern: None
             }]
         );
+    }
+
+    /// R3.6, A2.1: the secure-input note shows for a modifier's double tap alone, with secure input on.
+    #[test]
+    fn the_secure_input_note_is_for_a_double_tap() {
+        for key in ["cmd", "ctrl", "option"] {
+            assert!(secure_note(true, key), "{key}");
+            assert!(!secure_note(false, key), "{key}, secure input off");
+        }
+        for key in ["scrolllock", "pause", "none"] {
+            assert!(!secure_note(true, key), "{key}");
+        }
     }
 
     /// R10.6, R7.2: ids no HUD has are dim; the chosen one bordered and pulsing; a changed one lit;
