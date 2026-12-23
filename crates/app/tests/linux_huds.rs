@@ -455,18 +455,32 @@ mod linux {
         })
     }
 
-    /// Waits until HudKata's HUD window `hw` shows HUD mode (`open`: the quarter-disc, larger than its
-    /// idle `spot`), or its idle tab: whether it did. Seen in X, for while a slide runs, when HudKata
-    /// writes no report.
+    /// Waits until HudKata's HUD window `hw` is in HUD mode (`open`), or idle: whether it was. Seen
+    /// in X, for while a slide runs, when HudKata writes no report: open, the quarter-disc, larger than
+    /// its idle `spot`, taking clicks only on its circle, an input shape HudKata sets in the same
+    /// request as it takes the keyboard (the window is placed, then drawn, before either); idle, its
+    /// spot again.
     fn mode_drawn(x: &X, hw: Window, spot: (f64, f64, f64, f64), open: bool) -> bool {
+        use x11rb::protocol::shape::{ConnectionExt as _, SK};
         use x11rb::protocol::xproto::ConnectionExt as _;
         let end = Instant::now() + CEILING;
         while Instant::now() < end {
             let g = x.conn.get_geometry(hw).ok().and_then(|r| r.reply().ok());
-            if g.is_some_and(|g| ((g.width as f64, g.height as f64) != (spot.2, spot.3)) == open) {
+            let idle = g.is_some_and(|g| (g.width as f64, g.height as f64) == (spot.2, spot.3));
+            let rows = x
+                .conn
+                .shape_get_rectangles(hw, SK::INPUT)
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .map_or(0, |r| r.rectangles.len());
+            if if open {
+                g.is_some() && !idle && rows > 1
+            } else {
+                idle
+            } {
                 return true;
             }
-            sleep(5);
+            sleep(2);
         }
         false
     }
