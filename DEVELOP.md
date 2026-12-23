@@ -190,7 +190,10 @@ repository has a fork's pull request from anyone else wait for an admin's approv
 runs (`scripts/repo-admin.sh`). As a pull request runs its own copy of the workflow, the runner
 checks for itself: its job-started hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or
 `macos` of this repository under the same rule. A job runs as the VM's admin, with nothing of yours
-in it: no secrets but its runner's own registration, and only the network Tart gives it.
+in it: no secrets but its runner's own registration, and only the network Tart gives it. The VM's
+SSH takes the script's own key alone (`~/.hudkata-mac-runner/id_ed25519`), its password and
+keyboard-interactive login turned off once that key is in, so the image's documented `admin`/`admin`
+gets no one in over the network.
 
 **Turning it off:** `scripts/mac-runner.sh --stop` (back on with `scripts/mac-runner.sh`), or
 `--remove` to take it all away; Tart itself stays if it was yours.

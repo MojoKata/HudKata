@@ -28,7 +28,8 @@
 #      from sleeping while it runs (caffeinate -i; HUDKATA_VM_AWAKE=0 not; a closed laptop lid
 #      still sleeps it); its log is ~/.hudkata-mac-runner/vm.log.
 #   4. Its IP (`tart ip`), then SSH as the image's documented user, admin (password admin): once with
-#      the password, to put a key of the script's own in, then with that key.
+#      the password, to put a key of the script's own in, then with that key; step 5 then turns off
+#      the VM's password and keyboard-interactive SSH login, so the key alone gets in.
 #   5. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
 #      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
 #      release checked by its SHA-256, registered for $REPO with a token from gh, labelled
@@ -347,7 +348,8 @@ vm_ssh() {
         -o StrictHostKeyChecking=accept-new "admin@$IP" "$@"
 }
 
-# SSH as admin: the script's own key, put in once with the image's password
+# SSH as admin: the script's own key, put in once with the image's password, which the VM's sshd
+# then refuses (the provisioning, below)
 vm_reach() {
     [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C "mac-runner.sh" -f "$KEY"
     deadline=$(($(date +%s) + 300))
@@ -366,7 +368,7 @@ vm_reach() {
         'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' \
         < "$KEY.pub"
     rm -f "$askpass"
-    vm_ssh true || die "admin@$IP doesn't take the script's key"
+    vm_ssh true || die "admin@$IP doesn't take the script's key, $KEY (and, once set up, no password)"
 }
 
 # What runs in the VM, as admin, after the values the host gives it (a function, not a $(...):
@@ -405,6 +407,23 @@ if [ "$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2
     changed auto-login
     say "admin logs in by itself from the next start"
 fi
+
+# SSH by the host's key alone, now that it's in (this runs by it): no password or keyboard-interactive
+# login, which would take the image's documented admin/admin from anyone who reaches the VM. sshd
+# takes the first value it reads of each, and this file comes before macOS's own in
+# sshd_config.d; it starts per connection, so the next one reads it.
+conf=/etc/ssh/sshd_config.d/000-hudkata.conf
+printf '%s\n' "# Written by HudKata's scripts/mac-runner.sh: SSH by key alone" \
+    'PasswordAuthentication no' 'KbdInteractiveAuthentication no' > "$TMP/sshd.conf"
+if ! sudo cmp -s "$TMP/sshd.conf" "$conf"; then
+    sudo install -m 644 -o root -g wheel "$TMP/sshd.conf" "$conf"
+    sudo /usr/sbin/sshd -t || { sudo rm -f "$conf"; die "sshd doesn't take $conf (above)"; }
+fi
+sshd_now=$(sudo /usr/sbin/sshd -T 2>/dev/null)
+for o in passwordauthentication kbdinteractiveauthentication; do
+    printf '%s\n' "$sshd_now" | grep -qx "$o no" || die "sshd still has $o on: /etc/ssh/sshd_config doesn't read $conf"
+done
+say "SSH takes the host's key alone"
 
 # The disk grown to what the VM has (Cirrus Labs' Packer plugin does the same over SSH)
 store=$(diskutil info / | sed -n 's/^ *APFS Physical Store: *//p')
