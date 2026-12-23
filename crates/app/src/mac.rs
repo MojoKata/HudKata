@@ -202,12 +202,17 @@ fn permitted(mtm: MainThreadMarker) -> bool {
         _ => None,
     };
     if let Some(pane) = pane {
-        let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
-        if let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) {
-            NSWorkspace::sharedWorkspace().openURL(&url);
-        }
+        open_privacy(pane);
     }
     false
+}
+
+/// Opens `pane` of Privacy & Security in System Settings (R8.1): `Privacy_Accessibility`, say.
+pub fn open_privacy(pane: &str) {
+    let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
 }
 
 fn ask_accessibility() {

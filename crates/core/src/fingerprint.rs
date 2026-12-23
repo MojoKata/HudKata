@@ -1,7 +1,8 @@
 //! Knowing a window again once it has gone (R2.3): of its app's windows, the one its fingerprint
-//! scores best: the file it shows, then its title (the title it last had, until a pattern is set),
-//! then the frame it had shown; of those that tie, the front-most. A minimized window isn't a
-//! candidate. As HudKata starts, only a strong match counts: the document or the frame (R2.8).
+//! scores best: the file it shows, then its title, by the HUD's title pattern (learned from the
+//! titles the window showed, or set by hand; [`crate::pattern`]), then the frame it had shown; of
+//! those that tie, the front-most. A minimized window isn't a candidate. As HudKata starts, only a
+//! strong match counts: the document or the frame (R2.8).
 
 use crate::geometry::Rect;
 
@@ -10,8 +11,8 @@ use crate::geometry::Rect;
 pub struct Fingerprint {
     /// The file it showed.
     pub document: Option<String>,
-    /// Its last title.
-    pub title: String,
+    /// Its title pattern: the titles it may have (R2.3), as [`crate::pattern::matches`] reads it.
+    pub pattern: String,
     /// Its frame as it last showed.
     pub frame: Option<Rect>,
 }
@@ -62,7 +63,7 @@ pub fn same_frame(a: Rect, b: Rect) -> bool {
 pub fn score(f: &Fingerprint, c: &Candidate) -> Score {
     Score {
         document: f.document.is_some() && f.document == c.document,
-        title: !f.title.is_empty() && f.title == c.title,
+        title: !f.pattern.is_empty() && crate::pattern::matches(&f.pattern, &c.title),
         frame: f.frame.is_some_and(|r| same_frame(r, c.frame)),
     }
 }
@@ -107,7 +108,7 @@ mod tests {
     fn print() -> Fingerprint {
         Fingerprint {
             document: Some("note.txt".into()),
-            title: "note".into(),
+            pattern: "note".into(),
             frame: Some(AT),
         }
     }
@@ -178,6 +179,22 @@ mod tests {
         assert_eq!(best(&print(), &cs, false).unwrap().0, 0);
         let cs = vec![c(None, "", Rect::new(421.0, 26.0, 600.0, 400.0), 0)];
         assert!(best(&print(), &cs, true).unwrap().1.strong());
+    }
+
+    /// R2.3: the title by its pattern, ignoring case.
+    #[test]
+    fn the_title_is_scored_by_its_pattern() {
+        let f = Fingerprint {
+            pattern: "Inbox (*) — Mail".into(),
+            ..print()
+        };
+        let elsewhere = Rect::new(0.0, 0.0, 300.0, 300.0);
+        let cs = vec![
+            c(None, "Inbox (3) — Notes", AT, 0),
+            c(None, "INBOX (12) — Mail", elsewhere, 1),
+        ];
+        let (k, s) = best(&f, &cs, false).unwrap();
+        assert_eq!((k, s.title), (1, true));
     }
 
     #[test]

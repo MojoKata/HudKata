@@ -4,7 +4,7 @@ R1.3    one at a time; its Settings come with them (step 4)
 R1.4    the HUDs kept (crates/core/src/store.rs, manager.rs)
 R2.1    a HUD: a window, its id, edge and display
 R2.2    binding, a HUD's id and its color
-R2.3    knowing the window again (crates/core/src/fingerprint.rs, manager.rs)
+R2.3    knowing the window again (crates/core/src/fingerprint.rs, manager.rs), its title pattern learned (pattern.rs)
 R2.4    a window that has gone; starting its app comes with Settings (step 4)
 R2.5    giving it back
 R2.6    staying docked, resized by its tab
@@ -16,7 +16,7 @@ R3.4    HudKata's keys
 R3.6    the prefix (Cmd, Cmd; its choices come with Settings, step 4)
 R4.1    the edge and the display
 R4.2    the path
-R4.3    duration and easing (200 ms; set per HUD with Settings, step 4)
+R4.3    duration and easing (200 ms by default; set per HUD in Settings)
 R4.4    docked
 R4.5    smooth: the slide's clock
 R4.6    reversing: the core's slide only; pressing during a slide comes in step 4
@@ -30,6 +30,7 @@ R6.1    which display
 R6.3    Spaces
 R6.5    a display that goes away
 R7.1    the menu bar item's menu (Settings… with Settings, step 4)
+R7.2    Settings: its two tabs and the fields built so far (crates/app/src/settings_ui.rs)
 R7.3    quitting brings every window back
 R8.1    permissions on macOS
 R8.4    pictures dropped when a HUD is given back

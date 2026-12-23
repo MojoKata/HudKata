@@ -3,7 +3,7 @@
 //! `$DISPLAY`.
 //!
 //!     hudkata                       the app (HudKata.app opens it)
-//!     hudkata settings              its Settings window (R7.2), a program of its own
+//!     hudkata settings [--hud ID]   its Settings window (R7.2), a program of its own, on HUD ID
 //!     hudkata --login on|off|state  starts at login or not, as the system keeps it, and says which
 //!                                   (the Settings window's box; CI's check of the login item)
 //!     hudkata --set-icon IMAGE FILE gives FILE the icon IMAGE, for packaging (the .dmg's text files)
@@ -38,7 +38,7 @@ mod settings_ui;
 #[cfg(target_os = "macos")]
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("settings") {
-        std::process::exit(settings_ui::run());
+        std::process::exit(settings_ui::run(settings_hud().as_deref()));
     }
     if std::env::args().nth(1).as_deref() == Some("--login") {
         std::process::exit(login_command(std::env::args().nth(2).as_deref()));
@@ -49,12 +49,22 @@ fn main() {
 #[cfg(target_os = "linux")]
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("settings") {
-        std::process::exit(settings_ui::run());
+        std::process::exit(settings_ui::run(settings_hud().as_deref()));
     }
     if std::env::args().nth(1).as_deref() == Some("--login") {
         std::process::exit(login_command(std::env::args().nth(2).as_deref()));
     }
     std::process::exit(linux::main());
+}
+
+/// `settings --hud ID`'s ID: the HUD the Settings window opens on.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn settings_hud() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    match args.as_slice() {
+        [_, _, flag, id, ..] if flag == "--hud" => Some(id.clone()),
+        _ => None,
+    }
 }
 
 /// `--login on|off|state`: starts at login or not, then says which; 1, with why, if it couldn't.

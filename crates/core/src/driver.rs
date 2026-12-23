@@ -422,9 +422,9 @@ pub trait Driver {
     /// Reads it.
     fn load(&self) -> Option<String>;
     /// Opens the Settings window (R7.2): a program of its own, which writes the settings and tells
-    /// HudKata to read them again. One at a time: while the one it opened runs, its window is brought
-    /// to the front instead.
-    fn open_settings(&mut self);
+    /// HudKata to read them again, on `focused`'s HUD, the one whose window had the focus, if any.
+    /// One at a time: while the one it opened runs, its window is brought to the front instead.
+    fn open_settings(&mut self, focused: Option<HudId>);
     /// Takes `key` from the apps as the single-tap prefix (R3.6), reporting its presses as
     /// [`Event::Solo`]; none, giving back any it took.
     fn set_solo(&mut self, key: Option<crate::prefix::Solo>);

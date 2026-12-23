@@ -65,6 +65,8 @@ pub struct Fake {
     pub timers: Vec<(Duration, Timer)>,
     /// Every call that changes something, in words.
     pub calls: Vec<String>,
+    /// Each slide's duration, in order.
+    pub durations: Vec<Duration>,
     /// What was logged.
     pub logs: Vec<String>,
     /// How many pictures to fail before one is had.
@@ -452,6 +454,7 @@ impl Driver for Fake {
         duration: Duration,
     ) {
         self.call(format!("slide {direction:?} to {to:?} beyond {beyond:?}"));
+        self.durations.push(duration);
         self.now += duration;
     }
     fn overlay_hide(&mut self) {
@@ -498,8 +501,11 @@ impl Driver for Fake {
     fn load(&self) -> Option<String> {
         self.saved.clone()
     }
-    fn open_settings(&mut self) {
-        self.call("settings".into());
+    fn open_settings(&mut self, focused: Option<HudId>) {
+        self.call(match focused {
+            Some(id) => format!("settings on HUD {id}"),
+            None => "settings".into(),
+        });
     }
     fn set_solo(&mut self, key: Option<crate::prefix::Solo>) {
         self.solo = key;

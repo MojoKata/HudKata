@@ -142,11 +142,14 @@ its `ci` job is the one check the master branch requires.
   top and back in HudKata's overlay, and staying docked when moved), and keep what KWin did and how
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
-  and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
+  and ↑ bind it, its title its title pattern, its id slides it out (parked past the display, out of the taskbar) and back, a click
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
-  Settings… in the HUD window's menu opens the Settings window, drawn, and again brings the same one
-  to the front, Discard closes it with nothing written, Save writes and closes it, and Start at login
-  stays on as the autostart entry made elsewhere says; the settings saved, the requests' file is
+  Settings… in the HUD window's menu opens the Settings window, drawn, on its Settings tab and on the
+  HUD whose window had the focus, and again brings the same one to the front, Discard closes it with
+  nothing written; its HUDs tab draws the id picker (HUD 1's id in its color, an id no HUD has dim),
+  HUD 1's slide is set there to 0 ms and to stay when the focus leaves, Save writes it all and closes
+  it, HudKata takes it, and its id then hides and shows the window at once; Start at login stays on
+  as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; the settings saved, the requests' file is
   taken and made once, and at the bottom its tab dragged up makes it taller, still docked; Alt, Alt
   and then Scroll Lock, tapped once, become the prefix; with the
   keyboard held by another client no menu opens, and with a panel along the bottom the HUD window's

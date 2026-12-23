@@ -11,6 +11,7 @@
 //! - [`frame`]: the frame round a shown HUD, and resizing by its tab (R2.6, R4.9).
 //! - [`places`]: displays, the parking corner, the HUD window's spot, notices (R4.1, R5.2, R10.1).
 //! - [`fingerprint`]: knowing a window again (R2.3).
+//! - [`pattern`]: a HUD's title pattern, matched and learned (R2.3).
 //! - [`store`]: what is kept across a restart (R1.4).
 //! - [`driver`]: the one way to a platform (A1.2), and what it tells HudKata.
 //! - [`manager`]: the HUDs and HUD mode, through the driver.
@@ -21,6 +22,7 @@ pub mod frame;
 pub mod geometry;
 pub mod id;
 pub mod manager;
+pub mod pattern;
 pub mod picker;
 pub mod places;
 pub mod prefix;
