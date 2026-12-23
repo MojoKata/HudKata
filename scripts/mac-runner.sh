@@ -13,7 +13,8 @@
 #                              script's Tart deleted
 #     mac-runner.sh --watchdog the watchdog's check, once (step 7: its LaunchAgent runs it)
 #
-# --stop and --remove refuse while the runner is running a job, unless --force.
+# Setting it up, --stop and --remove each turn the switch (step 6) off first, so no job lands while
+# they work, then refuse while the runner is running a job, unless --force, leaving it as it was.
 #
 # Setting it up:
 #   1. Tart (Cirrus Labs, now OpenAI; Apple's Virtualization framework), the version below: the one
@@ -36,7 +37,9 @@
 #      admin's TCC databases as Cirrus Labs' and GitHub's images write theirs (SIP being off):
 #      Accessibility, Screen Recording and posting events for /bin/bash, the runner's own programs and
 #      osascript, and Apple Events from them to System Events, Finder and TextEdit.
-#   6. The VM restarted, so admin logs in and the runner starts in that session; once GitHub shows it
+#   6. The VM restarted, so admin logs in and the runner starts in that session, when something that
+#      session reads as it starts changed in step 5 or the runner isn't online (a rerun that changes
+#      nothing leaves it running); once GitHub shows it
 #      online, the repository's variable HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the
 #      Apple silicon Mac jobs to it (.github/workflows/ci.yml).
 #   7. The watchdog, a LaunchAgent of yours, com.mojokata.hudkata.mac-runner.watchdog: every minute
@@ -186,11 +189,23 @@ switch_on() {
     gh variable set "$SWITCH" -R "$REPO" --body self-hosted
 }
 
-not_busy() {
+# The jobs held off the runner while this changes it: the watchdog stopped and the switch off first,
+# so no job lands between the busy check and what stops the runner. If it's running a job (and no
+# --force), it's left as it was (the watchdog, or a switch set by hand) and this stops; a setup that
+# fails after it leaves the switch off, the jobs on GitHub's Macs.
+hold() {
+    if watchdog_loaded; then held=watchdog; else held=$(switch); fi
+    watchdog_off
+    switch_off
     r=$(runner)
     case $r in
         *" true")
-            [ -n "$FORCE" ] || die "the runner is running a job (its run fails if it stops): again once it's done, or with --force" ;;
+            [ -n "$FORCE" ] && return
+            case $held in
+                watchdog) launchctl bootstrap "gui/$(id -u)" "$WATCHDOG_PLIST" ;;
+                self-hosted) switch_on ;;
+            esac
+            die "the runner is running a job (its run fails if it stops): again once it's done, or with --force" ;;
     esac
 }
 
@@ -373,6 +388,11 @@ PATH=$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/b
 export PATH
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+# What changed that the runner's session reads as it starts (exit 4: the host restarts the VM)
+CHANGED=
+changed() { CHANGED="$CHANGED $*"; }
+# put FILE NEW: NEW over FILE when they differ
+put() { if ! cmp -s "$2" "$1"; then cp "$2" "$1"; changed "${1##*/}"; fi; }
 
 # macOS 26, SIP off (exit 3: the host says how), admin logging in by itself
 v=$(sw_vers -productVersion)
@@ -382,6 +402,7 @@ if [ "$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2
     # as Cirrus Labs' vanilla template does it: the password admin, obscured, in kcpassword
     echo '00000000: 1ced 3f4a bcbc ba2c caca 4e82' | sudo xxd -r - /etc/kcpassword
     sudo defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser admin
+    changed auto-login
     say "admin logs in by itself from the next start"
 fi
 
@@ -416,6 +437,7 @@ if [ ! -x "$ROOT/config.sh" ]; then
         "$TMP/runner.tar.gz" "$RUNNER_SHA256"
     mkdir -p "$ROOT"
     tar -xzf "$TMP/runner.tar.gz" -C "$ROOT"
+    changed runner
 fi
 cd "$ROOT"
 if [ -f .runner ] && [ "$REGISTERED" != yes ]; then
@@ -424,12 +446,14 @@ fi
 if [ ! -f .runner ]; then
     ./config.sh --unattended --url "https://github.com/$REPO" --token "$TOKEN" --name "$RUNNER_NAME" \
         --labels "$LABEL" --work _work --replace >/dev/null
+    changed registration
     say "the runner $RUNNER_NAME is registered for $REPO"
 fi
-echo "$PATH" > .path
+echo "$PATH" > "$TMP/path"
+put .path "$TMP/path"
 
 # The guard: the job-started hook (docs.github.com, "Running scripts before or after a job")
-sed -e "s|@REPO@|$REPO|g" -e "s|@TRUSTED@|$TRUSTED|g" > hudkata-guard.sh <<'HOOK_EOF'
+sed -e "s|@REPO@|$REPO|g" -e "s|@TRUSTED@|$TRUSTED|g" > "$TMP/guard" <<'HOOK_EOF'
 #!/bin/sh
 # Written by HudKata's scripts/mac-runner.sh: this runner runs only ci.yml's unit and macos jobs of
 # @REPO@, on a push to master, a run by hand by a trusted login, or a pull request by the
@@ -458,18 +482,19 @@ case ${GITHUB_EVENT_NAME:-} in
     *) no "event ${GITHUB_EVENT_NAME:-?}" ;;
 esac
 HOOK_EOF
+put hudkata-guard.sh "$TMP/guard"
 chmod 755 hudkata-guard.sh
 touch .env
 grep -v '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' .env > "$TMP/env" || true
 echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=$ROOT/hudkata-guard.sh" >> "$TMP/env"
-cp "$TMP/env" .env
+put .env "$TMP/env"
 
 # Started in admin's GUI session at login: a LaunchAgent (the runner's own svc.sh writes one too, but
 # with a new security session; this one stays in the login's)
-cp bin/runsvc.sh runsvc.sh
+put runsvc.sh bin/runsvc.sh
 chmod u+x runsvc.sh
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/hudkata-runner"
-cat > "$HOME/Library/LaunchAgents/com.mojokata.hudkata.runner.plist" <<EOF
+cat > "$TMP/runner.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -487,6 +512,7 @@ cat > "$HOME/Library/LaunchAgents/com.mojokata.hudkata.runner.plist" <<EOF
 </dict>
 </plist>
 EOF
+put "$HOME/Library/LaunchAgents/com.mojokata.hudkata.runner.plist" "$TMP/runner.plist"
 
 # The grants, as Cirrus Labs' update-tcc-database.sh and GitHub's configure-tccdb-macos.sh write
 # theirs: to the shell the jobs run, the runner's programs and osascript, by path
@@ -501,19 +527,29 @@ for c in $clients; do
         echo "INSERT OR REPLACE INTO access (service, client_type, client, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier) VALUES ('kTCCServiceAppleEvents', 1, '$c', 2, 0, 1, 0, '$a');"
     done
 done > "$sql"
+grants() {
+    for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+        sudo sqlite3 "$db" "SELECT service, client, auth_value, indirect_object_identifier FROM access ORDER BY 1, 2, 4" 2>/dev/null || true
+    done
+}
+grants > "$TMP/grants.before"
 for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
     # shellcheck disable=SC2024 # the SQL is admin's own file; only sqlite3 needs root
     sudo sqlite3 "$db" < "$sql" || die "the grants couldn't be written to $db"
 done
+grants | cmp -s - "$TMP/grants.before" || changed grants
 # macOS 15 and later also ask again, now and then, before a screen capture outside ScreenCaptureKit's
 # picker; GitHub's image puts that off for its agent, by the responsible program's path
 approvals="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
 mkdir -p "$(dirname "$approvals")" 2>/dev/null || true
+before=$(defaults read "$approvals" 2>/dev/null || true)
 for c in $clients; do
     defaults write "$approvals" "$c" -date "3024-01-01 00:00:00 +0000" 2>/dev/null ||
         { say "couldn't put off macOS's screen capture reminder for $c"; break; }
 done
+[ "$(defaults read "$approvals" 2>/dev/null || true)" = "$before" ] || changed screen-capture
 say "Accessibility, Screen Recording and Apple Events granted"
+if [ -n "$CHANGED" ]; then say "changed:$CHANGED"; exit 4; fi
 GUEST_EOF
 }
 
@@ -521,7 +557,7 @@ provision() {
     reg=no
     [ -n "$(runner)" ] && reg=yes
     token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
-    rc=0
+    rc=0 RESTART=
     {
         printf "REPO='%s' RUNNER_NAME='%s' LABEL='%s' TRUSTED='%s' REGISTERED='%s' TOKEN='%s'\n" \
             "$REPO" "$RUNNER_NAME" "$LABEL" "$TRUSTED" "$reg" "$token"
@@ -535,6 +571,7 @@ provision() {
     vm_ssh 'sh ~/.hudkata-provision.sh; rc=$?; rm -f ~/.hudkata-provision.sh; exit $rc' < /dev/null || rc=$?
     case $rc in
         0) ;;
+        4) RESTART=1 ;;
         3) cat >&2 <<EOF
 mac-runner.sh: SIP is on in the VM, so the grants can't be written. Turn it off once, by hand:
     launchctl bootout gui/$(id -u)/$AGENT; $TART stop $VM
@@ -549,8 +586,7 @@ EOF
 
 setup() {
     on_this_mac
-    watchdog_off # it would set the switch again while this runs
-    not_busy # its VM restarts below
+    hold # the VM may restart below
     install_tart
     if ! vm_exists; then
         say "the VM $VM, from $IMAGE (about 27 GB to download, once)"
@@ -569,9 +605,14 @@ setup() {
     say "the VM is at $IP"
     vm_reach
     provision
-    say "restarting the VM, so admin logs in and the runner starts in that session"
-    vm_stop
-    vm_start
+    # restarted only when what the runner's session reads changed, or the runner isn't online
+    if [ -n "$RESTART" ] || ! runner | grep -q ' online '; then
+        say "restarting the VM, so admin logs in and the runner starts in that session"
+        vm_stop
+        vm_start
+    else
+        say "nothing in the VM changed and the runner is online: no restart"
+    fi
     deadline=$(($(date +%s) + 600))
     until runner | grep -q ' online '; do
         [ "$(date +%s)" -lt "$deadline" ] ||
@@ -606,17 +647,13 @@ status() {
 }
 
 stop() {
-    watchdog_off
-    not_busy
-    switch_off
+    hold
     vm_stop
     say "the VM is stopped; mac-runner.sh starts it again"
 }
 
 remove() {
-    watchdog_off
-    not_busy
-    switch_off
+    hold
     if gh api "repos/$REPO/actions/variables/$TRUSTED_VAR" >/dev/null 2>&1; then
         gh api -X DELETE "repos/$REPO/actions/variables/$TRUSTED_VAR"
     fi
