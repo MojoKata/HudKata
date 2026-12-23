@@ -942,7 +942,13 @@ mod mac {
             ended && visible,
             json!({ "ended": ended }),
         );
-        run.app = None;
+        // Not ended, it is stopped, as Ctrl+C would: left running, it would answer the Settings
+        // window's SIGHUP and the steps below beside the HudKata they start.
+        if ended {
+            run.app = None;
+        } else {
+            let _ = run.stop_app();
+        }
 
         // R7.2: the Settings window, a program of its own (`hudkata settings`): it opens, drawn;
         // Discard closes it with nothing written; Save writes the settings and closes it.
