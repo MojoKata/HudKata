@@ -33,6 +33,8 @@ pub mod code {
     pub const DIGITS: [u16; 10] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29];
     /// Q.
     pub const Q: u16 = 12;
+    /// Tab.
+    pub const TAB: u16 = 48;
 }
 
 fn source() -> Option<objc2_core_foundation::CFRetained<CGEventSource>> {

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView,
-    Timer, Window, WindowRef,
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    SectorView, Timer, Window, WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -15,6 +15,7 @@ use hudkata_core::slide::{Direction, Edge};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
+    NSWorkspaceOpenConfiguration,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
 use objc2_foundation::NSString;
@@ -26,6 +27,7 @@ use crate::hudwindow::HudWindow;
 use crate::notice::Notice;
 use crate::overlay::Overlay;
 use crate::pickerui::Picker;
+use crate::rolodexui::{CardLook, Rolodex};
 use crate::still::{self, Image};
 use crate::{ax, displays, menus, timers, windows};
 
@@ -56,10 +58,13 @@ pub struct MacDriver {
     out_of_sight: PathBuf,
     numbers: HashMap<WindowRef, u32>,
     pictures: HashMap<u64, Image>,
+    /// Each picture's pixels a point, as it was taken.
+    scales: HashMap<u64, f64>,
     next_picture: u64,
     overlay: Option<Overlay>,
     hud_window: HudWindow,
     picker: Picker,
+    rolodex: Rolodex,
     frames: Frames,
     notice: Notice,
     /// The Settings window's process, while it runs (R7.2): one at a time.
@@ -77,10 +82,12 @@ impl MacDriver {
             out_of_sight,
             numbers: HashMap::new(),
             pictures: HashMap::new(),
+            scales: HashMap::new(),
             next_picture: 0,
             overlay: None,
             hud_window: HudWindow::new(mtm),
             picker: Picker::new(mtm),
+            rolodex: Rolodex::new(mtm),
             frames: Frames::default(),
             notice: Notice::new(mtm),
             settings: None,
@@ -184,6 +191,16 @@ impl Driver for MacDriver {
             .map(|a| a.processIdentifier())
             .collect()
     }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        open_app(bundle)
+    }
+    fn reopen(&mut self, _app: Pid, bundle: &str, _taken: &[WindowRef]) {
+        // Opened again by Launch Services, a running app is sent the reopen event, as a click on
+        // its Dock icon sends it: it shows a window, making one if it has none. Which window is the
+        // app's choice; the core parks first a HUD's window that its app hidden keeps out of sight,
+        // as the app is shown.
+        open_app(bundle);
+    }
     fn started(&self, app: Pid) -> Option<f64> {
         // SAFETY: an all-zero proc_bsdinfo is valid, and the call fills it.
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -205,6 +222,10 @@ impl Driver for MacDriver {
         windows::focused_window(app)
     }
     fn windows(&self, app: Pid) -> Vec<WindowRef> {
+        windows::windows(app)
+    }
+    fn windows_of(&self, app: Pid, _bundle: &str) -> Vec<WindowRef> {
+        // An app's windows are all its bundle's.
         windows::windows(app)
     }
     fn window(&self, w: WindowRef) -> Option<Window> {
@@ -253,6 +274,10 @@ impl Driver for MacDriver {
     fn unwatch(&mut self, w: WindowRef) {
         windows::unwatch(w);
         self.numbers.remove(&w);
+    }
+    fn mouse_at(&self) -> (f64, f64) {
+        let p = NSEvent::mouseLocation();
+        (p.x, displays::main_height(self.mtm) - p.y)
     }
     fn mouse_down(&self) -> bool {
         NSEvent::pressedMouseButtons() != 0
@@ -344,6 +369,7 @@ impl Driver for MacDriver {
             Ok(s) => {
                 self.next_picture += 1;
                 self.pictures.insert(self.next_picture, s.image);
+                self.scales.insert(self.next_picture, scale);
                 Some((PictureRef(self.next_picture), s.window))
             }
             Err(e) => {
@@ -358,6 +384,7 @@ impl Driver for MacDriver {
             Ok(image) => {
                 self.next_picture += 1;
                 self.pictures.insert(self.next_picture, image);
+                self.scales.insert(self.next_picture, scale);
                 Some(PictureRef(self.next_picture))
             }
             Err(e) => {
@@ -368,6 +395,7 @@ impl Driver for MacDriver {
     }
     fn drop_picture(&mut self, p: PictureRef) {
         self.pictures.remove(&p.0);
+        self.scales.remove(&p.0);
     }
     fn overlay_show(
         &mut self,
@@ -439,6 +467,45 @@ impl Driver for MacDriver {
     fn close_picker(&mut self) {
         self.picker.close();
     }
+    fn open_rolodex(&mut self, view: RolodexView) {
+        let cards = view
+            .cards
+            .iter()
+            .map(|c| {
+                // The window alone, cut from its picture with its shadow, as the overlay does.
+                let picture = c.picture.and_then(|(p, window_in)| {
+                    let image = self.pictures.get(&p.0)?;
+                    let s = self.scales.get(&p.0).copied().unwrap_or(1.0);
+                    let cut = objc2_core_foundation::CGRect::new(
+                        objc2_core_foundation::CGPoint::new(window_in.x * s, window_in.y * s),
+                        objc2_core_foundation::CGSize::new(window_in.w * s, window_in.h * s),
+                    );
+                    let alone =
+                        objc2_core_graphics::CGImage::with_image_in_rect(Some(&image.0), cut)
+                            .unwrap_or_else(|| image.0.clone());
+                    Some((alone, (window_in.w, window_in.h)))
+                });
+                let icon = if picture.is_none() {
+                    crate::hudwindow::app_icon(c.app, c.bundle.as_deref())
+                } else {
+                    None
+                };
+                CardLook {
+                    id: c.id,
+                    picture,
+                    icon,
+                }
+            })
+            .collect();
+        self.rolodex
+            .open(view.display.frame, view.display.scale, cards, view.selected);
+    }
+    fn roll_rolodex(&mut self, by: i32) {
+        self.rolodex.roll(by);
+    }
+    fn close_rolodex(&mut self) {
+        self.rolodex.close();
+    }
     fn show_frame(&mut self, view: FrameView) {
         let above = view.above.and_then(|w| {
             self.numbers
@@ -481,7 +548,7 @@ impl Driver for MacDriver {
     fn load_out_of_sight(&self) -> Option<String> {
         std::fs::read_to_string(&self.out_of_sight).ok()
     }
-    fn open_settings(&mut self) {
+    fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: brought to the front.
         if let Some(child) = self.settings.as_mut()
             && matches!(child.try_wait(), Ok(None))
@@ -491,10 +558,15 @@ impl Driver for MacDriver {
             }
             return;
         }
-        // The Settings window: this program again, as `settings` (R7.2).
-        self.settings = std::env::current_exe()
-            .ok()
-            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+        // The Settings window: this program again, as `settings` (R7.2), on the focused HUD.
+        self.settings = std::env::current_exe().ok().and_then(|me| {
+            let mut c = std::process::Command::new(me);
+            c.arg("settings");
+            if let Some(id) = focused {
+                c.args(["--hud", &id.to_string()]);
+            }
+            c.spawn().ok()
+        });
     }
     fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
         crate::hotkey::take(key);
@@ -502,4 +574,17 @@ impl Driver for MacDriver {
     fn quit(&mut self) {
         NSApplication::sharedApplication(self.mtm).terminate(None);
     }
+}
+
+/// Opens the app with bundle id `bundle` through Launch Services (R2.4): started if it isn't
+/// running, sent the reopen event if it is, and made the active app. Whether it was found.
+fn open_app(bundle: &str) -> bool {
+    let ws = NSWorkspace::sharedWorkspace();
+    let Some(url) = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle)) else {
+        return false;
+    };
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setActivates(true);
+    ws.openApplicationAtURL_configuration_completionHandler(&url, &config, None);
+    true
 }

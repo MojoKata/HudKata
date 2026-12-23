@@ -41,22 +41,6 @@ pub fn names(
     all
 }
 
-/// The folders XDG data is in, most preferred first: `$XDG_DATA_HOME` (by default
-/// `~/.local/share`), then `$XDG_DATA_DIRS` (by default `/usr/local/share:/usr/share`).
-pub fn data_dirs(home: Option<&str>, data_home: Option<&str>, dirs: Option<&str>) -> Vec<PathBuf> {
-    let mut all = Vec::new();
-    match (data_home.filter(|d| !d.is_empty()), home) {
-        (Some(d), _) => all.push(PathBuf::from(d)),
-        (None, Some(h)) => all.push(Path::new(h).join(".local/share")),
-        (None, None) => {}
-    }
-    let dirs = dirs
-        .filter(|d| !d.is_empty())
-        .unwrap_or("/usr/local/share:/usr/share");
-    all.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
-    all
-}
-
 /// The value of `key` in the group `[group]` of a desktop entry or KDE settings file: the plain
 /// key, never a translation (`Icon[de]=`).
 pub fn value(text: &str, group: &str, key: &str) -> Option<String> {
@@ -131,7 +115,7 @@ pub fn best(found: &[(Option<u32>, PathBuf)]) -> Option<&Path> {
 /// Where to look: the XDG data folders and the user's home, read from the environment and KDE's
 /// settings.
 pub struct Places {
-    /// The XDG data folders, most preferred first ([`data_dirs`]).
+    /// The XDG data folders, most preferred first ([`crate::xdg::data_dirs`]).
     pub data: Vec<PathBuf>,
     /// The icon themes, in order ([`themes`]).
     pub themes: Vec<String>,
@@ -148,11 +132,7 @@ impl Places {
             .or_else(|| home.as_ref().map(|h| Path::new(h).join(".config")));
         let kdeglobals = config.and_then(|c| std::fs::read_to_string(c.join("kdeglobals")).ok());
         Self {
-            data: data_dirs(
-                home.as_deref(),
-                env("XDG_DATA_HOME").as_deref(),
-                env("XDG_DATA_DIRS").as_deref(),
-            ),
+            data: crate::xdg::session_data_dirs(),
             themes: themes(kdeglobals.as_deref()),
         }
     }
@@ -283,22 +263,6 @@ mod tests {
         );
         assert_eq!(names(Some("app.desktop"), None, None), ["app"]);
         assert!(names(Some(" "), None, None).is_empty());
-    }
-
-    #[test]
-    fn the_data_folders_follow_xdg_and_its_defaults() {
-        assert_eq!(
-            data_dirs(Some("/home/a"), None, None),
-            [
-                PathBuf::from("/home/a/.local/share"),
-                "/usr/local/share".into(),
-                "/usr/share".into()
-            ]
-        );
-        assert_eq!(
-            data_dirs(Some("/home/a"), Some("/d"), Some("/x::/y")),
-            [PathBuf::from("/d"), "/x".into(), "/y".into()]
-        );
     }
 
     #[test]

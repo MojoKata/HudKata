@@ -13,11 +13,15 @@ use x11rb::protocol::xproto::{
 use crate::draw::Canvas;
 use crate::x::{Error, X};
 
-/// A window of HudKata's, and where it is.
+/// A window of HudKata's, and where it is; [`Panel::destroy`] lets it go, with its colormap and
+/// graphics context.
 pub struct Panel {
     /// Its window.
     pub window: Window,
-    gc: u32,
+    /// Its colormap, for its 32-bit visual.
+    pub colormap: u32,
+    /// Its graphics context, to put pixels with.
+    pub gc: u32,
     /// Where it is, in pixels from the screen's top left.
     pub frame: Rect,
 }
@@ -70,7 +74,12 @@ impl Panel {
         let gc = x.conn.generate_id()?;
         x.conn.create_gc(gc, window, &CreateGCAux::new())?;
         x.conn.flush()?;
-        Ok(Self { window, gc, frame })
+        Ok(Self {
+            window,
+            colormap,
+            gc,
+            frame,
+        })
     }
 
     /// Takes the mouse's presses only within `rects` (pixels, from its own top left): a frame takes
@@ -115,13 +124,25 @@ impl Panel {
 
     /// Shows `canvas` in it, above every other window.
     pub fn show(&self, x: &X, canvas: &Canvas) -> Result<(), Error> {
+        self.raise(x)?;
+        let (w, h) = (canvas.pixmap.width() as u16, canvas.pixmap.height() as u16);
+        self.put(x, (w, h), &canvas.bgra())
+    }
+
+    /// Puts it on the screen, above every other window, showing what it showed last.
+    pub fn raise(&self, x: &X) -> Result<(), Error> {
         x.conn.map_window(self.window)?;
         x.conn.configure_window(
             self.window,
             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
         )?;
-        let (w, h) = (canvas.pixmap.width() as u16, canvas.pixmap.height() as u16);
-        let data = canvas.bgra();
+        Ok(())
+    }
+
+    /// Draws `data`, `size` pixels as [`Canvas::bgra`] has them, in it as it is: a frame of an
+    /// animation, its window already shown.
+    pub fn put(&self, x: &X, size: (u16, u16), data: &[u8]) -> Result<(), Error> {
+        let (w, h) = size;
         // In bands, each well under the X server's largest request.
         let band = (60_000 / (w as usize * 4)).max(1) as u16;
         let mut y = 0;
@@ -152,5 +173,15 @@ impl Panel {
         x.conn.unmap_window(self.window)?;
         x.conn.flush()?;
         Ok(())
+    }
+
+    /// Lets it go: off the screen, its window destroyed, and its graphics context and colormap freed,
+    /// which the X server keeps for as long as HudKata is connected otherwise.
+    pub fn destroy(self, x: &X) {
+        let _ = x.conn.unmap_window(self.window);
+        let _ = x.conn.destroy_window(self.window);
+        let _ = x.conn.free_gc(self.gc);
+        let _ = x.conn.free_colormap(self.colormap);
+        let _ = x.conn.flush();
     }
 }

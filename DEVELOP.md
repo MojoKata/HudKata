@@ -9,11 +9,11 @@ later ([`LICENSE`](LICENSE)).
 
 | Area | State |
 |---|---|
-| Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
+| Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode, `docs/mockups/rolodex` the rolodex |
 | The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
 | Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS and Linux drivers, and the app, HudKata, in the `dev` draft as a `.dmg` for each Mac and an x86_64 AppImage (`packaging/appimage.sh`); HudKata-POC in `poc/` |
-| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms: the prefix (a modifier's double tap, Scroll Lock, Pause or None), starting at login (the system's own), and each HUD's edge, display and pin; the tray icon (StatusNotifierItem); the same driver on Linux Mint 27 with KDE Plasma 6.6's KWin on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)), its tests on CI's `linux-mint` job |
+| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms, in two tabs: the prefix (a modifier's double tap, Scroll Lock, Pause or None, with R3.6's notes on macOS), starting at login (the system's own), and on macOS the permissions; and the HUDs, chosen in the id picker, each with its edge, display, pin, duration, sliding out when the focus leaves, and title pattern, which HudKata learns, and whether its id starts its app; launchers ([#33](https://github.com/MojoKata/HudKata/issues/33)), HUDs set up there for an app, with no window yet, whose id starts the app and slides its window in (R2.4); the tray icon (StatusNotifierItem); the same driver on Linux Mint 27 with KDE Plasma 6.6's KWin on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)), its tests on CI's `linux-mint` job |
 
 ## The plan of attack
 
@@ -87,7 +87,9 @@ the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in,
 staying docked, the frame and its tab, the id picker, the focus, each HUD on its own display, the
 HUDs kept across a restart, the windows out of sight written down and brought back after a crash
 (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), the menus, quitting at logout and shutdown, and one at a time beside
-HudKata-POC; and since, HUD mode waiting when clicked open, and hover and labels on its rings. The
+HudKata-POC; and since, HUD mode waiting when clicked open, hover and labels on its rings, and the
+rolodex (R10.7, [#38](https://github.com/MojoKata/HudKata/issues/38)): the prefix, then TAB, shows
+every HUD as a card in 3D, on macOS and on Linux. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.

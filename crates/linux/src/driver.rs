@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView,
-    Timer, Window, WindowRef,
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    SectorView, Timer, Window, WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -18,6 +18,7 @@ use hudkata_core::id::HudId;
 use hudkata_core::picker::{self, RADIUS};
 use hudkata_core::places::Display;
 use hudkata_core::rings::QUARTER;
+use hudkata_core::rolodex::Frames;
 use hudkata_core::slide::{Direction, Edge, Slide, SlideDuration};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
@@ -31,6 +32,7 @@ use crate::hudwindow::{self, DROPS, HudWindow};
 use crate::keys::{Keys, Raw};
 use crate::overlay::{self, Held, Overlay};
 use crate::panel::Panel;
+use crate::rolodex::{self, Card, RolodexUi};
 use crate::slide::FRAME;
 use crate::views;
 use crate::x::X;
@@ -44,6 +46,8 @@ enum Due {
     Label(HudId, u64),
     /// The next frame of the picker's pulse (R10.6).
     Pulse,
+    /// The next frame of the rolodex's roll (R10.7).
+    Roll,
 }
 
 /// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
@@ -237,6 +241,11 @@ pub struct LinuxDriver {
     picker_hovered: Option<HudId>,
     picker_since: Instant,
     frames: HashMap<HudId, Panel>,
+    rolodex: Option<RolodexUi>,
+    /// The rolodex's frame timer: one chain of frames, however many rolls (R10.7).
+    roll_frames: Frames,
+    /// Apps' icons as last seen, by their class: for a HUD whose window has gone (R10.7).
+    icons: HashMap<String, hudwindow::Icon>,
     notice: Option<Panel>,
     menu: Option<Menu>,
     grab: Option<Grab>,
@@ -248,6 +257,12 @@ pub struct LinuxDriver {
     tray: Option<crate::tray::Tray>,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
+    /// The user's apps, by their desktop entries (R2.4).
+    apps: crate::apps::Apps,
+    /// The desktop entries looked up, by id.
+    entries: std::cell::RefCell<HashMap<String, Option<crate::apps::Entry>>>,
+    /// The apps HudKata started (R2.4): the app each was started as, and its process.
+    launched: Vec<(String, u32)>,
     quit: bool,
 }
 
@@ -313,6 +328,9 @@ impl LinuxDriver {
             picker_hovered: None,
             picker_since: Instant::now(),
             frames: HashMap::new(),
+            rolodex: None,
+            roll_frames: Frames::default(),
+            icons: HashMap::new(),
             notice: None,
             menu: None,
             grab: None,
@@ -324,6 +342,9 @@ impl LinuxDriver {
             )
             .ok(),
             solo: None,
+            apps: crate::apps::Apps::of_session(),
+            entries: Default::default(),
+            launched: Vec::new(),
             quit: false,
         })
     }
@@ -345,8 +366,7 @@ impl LinuxDriver {
                 Due::Core(t) => post(Event::Timer(t)),
                 Due::HideNotice => {
                     if let Some(n) = self.notice.take() {
-                        let _ = n.hide(&self.x);
-                        let _ = self.x.conn.destroy_window(n.window);
+                        n.destroy(&self.x);
                     }
                 }
                 Due::Label(id, set_for) => {
@@ -358,6 +378,15 @@ impl LinuxDriver {
                     if self.picker.is_some() {
                         self.draw_picker();
                         after(PULSE_FRAME, Due::Pulse);
+                    }
+                }
+                Due::Roll => {
+                    let rolling = self.rolodex.as_mut().is_some_and(|r| {
+                        let _ = r.show(&self.x, &mut self.fonts);
+                        r.rolling()
+                    });
+                    if self.roll_frames.next(rolling) {
+                        after(FRAME, Due::Roll);
                     }
                 }
             }
@@ -385,8 +414,48 @@ impl LinuxDriver {
         self.x.stacking()
     }
 
+    /// `w`'s `WM_CLASS`'s class, its app as a HUD keeps it.
     fn class(&self, w: XWindow) -> Option<String> {
         self.x.wm_class(w).map(|(_, class)| class)
+    }
+
+    /// Whether `w` is the app `bundle` names (R2.3, R2.4): a `WM_CLASS`'s class, or a desktop
+    /// entry's id, matched against its instance and its class.
+    fn is_of(&self, w: XWindow, bundle: &str, entry: Option<&crate::apps::Entry>) -> bool {
+        self.x.wm_class(w).is_some_and(|(instance, class)| {
+            class == bundle || entry.is_some_and(|e| crate::apps::matches(e, &[&instance, &class]))
+        })
+    }
+
+    /// The desktop entry `key` names, if it is one's id (`….desktop`), looked up once.
+    fn entry(&self, key: &str) -> Option<crate::apps::Entry> {
+        if !key.ends_with(".desktop") {
+            return None;
+        }
+        self.entries
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_insert_with(|| self.apps.by_id(key))
+            .clone()
+    }
+
+    /// Starts the app `key` names, as its desktop entry's `Exec` (R2.4), and notes its process.
+    fn start_entry(&mut self, key: &str) -> bool {
+        let Some(e) = self.entry(key).or_else(|| self.apps.find(key)) else {
+            println!("HudKata: no desktop entry for {key}");
+            return false;
+        };
+        match crate::apps::start(&e) {
+            Ok(pid) => {
+                println!("HudKata: started {} ({}), process {pid}", e.id, e.exec);
+                self.launched.push((key.to_owned(), pid));
+                true
+            }
+            Err(err) => {
+                println!("HudKata: {} couldn't be started: {err}", e.id);
+                false
+            }
+        }
     }
 
     fn area(&self) -> Rect {
@@ -503,6 +572,26 @@ impl LinuxDriver {
         let _ = self.x.conn.flush();
     }
 
+    /// The keyboard back to what of HudKata's is still open, as one of its windows that had it goes:
+    /// a menu keeps it (it holds the pointer too); then the rolodex, the id picker, HUD mode; else the
+    /// apps. Every close comes here, so none leaves another without the keyboard.
+    fn keyboard_back(&self) {
+        if self.menu.is_some() {
+            return;
+        }
+        if let Some(r) = self.rolodex.as_ref() {
+            self.grab_keyboard(r.windows().0);
+        } else if let Some((p, _)) = self.picker.as_ref() {
+            self.grab_keyboard(p.window);
+        } else if self.mode_open
+            && let Some(h) = self.hud_window.as_ref()
+        {
+            self.grab_keyboard(h.window());
+        } else {
+            self.ungrab_keyboard();
+        }
+    }
+
     /// Whether `e` is one the root tells of its children (the root's own selection), not one of a
     /// window's own.
     fn root_event(&self, e: &XEvent) -> bool {
@@ -515,8 +604,9 @@ impl LinuxDriver {
         }
     }
 
-    /// HudKata's own windows over everything, the HUD window lowest of them: the order they are
-    /// raised in to stay on top. Frames aren't here: each stays just above its own window.
+    /// HudKata's own windows over everything, the HUD window lowest of them and the rolodex, over the
+    /// whole display while it's open, highest: the order they are raised in to stay on top. Frames
+    /// aren't here: each stays just above its own window.
     fn ours_on_top(&self) -> Vec<XWindow> {
         let mut out = Vec::new();
         out.extend(self.hud_window.as_ref().map(|h| h.window()));
@@ -525,6 +615,9 @@ impl LinuxDriver {
         out.extend(self.notice.as_ref().map(|p| p.window));
         out.extend(self.menu.as_ref().map(|m| m.panel.window));
         out.extend(self.overlay.as_ref().map(|o| o.window()));
+        if let Some((panel, backdrop)) = self.rolodex.as_ref().map(|r| r.windows()) {
+            out.extend([backdrop, panel]);
+        }
         out
     }
 
@@ -630,11 +723,15 @@ impl LinuxDriver {
         }
         let hud = self.hud_window.as_ref().map(|h| h.window());
         let picker = self.picker.as_ref().map(|(p, _)| p.window);
+        let rolo = self.rolodex.as_ref().map(|r| r.windows());
+        let on_rolo = |w: XWindow| rolo.is_some_and(|(a, b)| w == a || w == b);
         match e {
             XEvent::KeyPress(k) if self.keys.is_prefix_key(k.detail) => vec![],
             XEvent::KeyPress(k) => {
                 let press = self.keys.press(k.detail, u16::from(k.state));
-                if picker.is_some() {
+                if rolo.is_some() {
+                    vec![Event::RolodexKey(press)]
+                } else if picker.is_some() {
                     vec![Event::PickerKey(press)]
                 } else if self.mode_open {
                     vec![Event::ModeKey(press)]
@@ -642,6 +739,18 @@ impl LinuxDriver {
                     vec![]
                 }
             }
+            // The wheel rolls: away from the viewer back, toward forward (R10.7).
+            XEvent::ButtonPress(b) if on_rolo(b.event) => match b.detail {
+                4 => vec![Event::RolodexScroll(-1)],
+                5 => vec![Event::RolodexScroll(1)],
+                _ => vec![],
+            },
+            XEvent::ButtonRelease(b) if on_rolo(b.event) && b.detail == 1 => {
+                let at = (b.root_x as f64, b.root_y as f64);
+                let card = self.rolodex.as_ref().and_then(|r| r.hit(at));
+                vec![Event::RolodexClick(card)]
+            }
+            XEvent::ButtonRelease(b) if on_rolo(b.event) => vec![],
             XEvent::ButtonPress(b) if Some(b.event) == hud => {
                 if b.detail == 3 {
                     let at = (b.event_x as f64, b.event_y as f64);
@@ -772,6 +881,9 @@ impl LinuxDriver {
                         // resigning the keyboard (R10.5).
                         out.push(Event::HudWindowResigned);
                     }
+                    if rolo.is_some() && now != before {
+                        out.push(Event::RolodexResigned);
+                    }
                     return out;
                 }
                 let name = self
@@ -890,19 +1002,9 @@ impl LinuxDriver {
 
     fn close_menu(&mut self) {
         let Some(m) = self.menu.take() else { return };
-        let _ = m.panel.hide(&self.x);
-        let _ = self.x.conn.destroy_window(m.panel.window);
+        m.panel.destroy(&self.x);
         let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
-        // The keyboard back to what held it: HUD mode, the picker, or nothing.
-        match (
-            self.picker.as_ref(),
-            self.mode_open,
-            self.hud_window.as_ref(),
-        ) {
-            (Some((p, _)), _, _) => self.grab_keyboard(p.window),
-            (None, true, Some(h)) => self.grab_keyboard(h.window()),
-            _ => self.ungrab_keyboard(),
-        }
+        self.keyboard_back();
         let _ = self.x.conn.flush();
     }
 
@@ -943,9 +1045,7 @@ impl LinuxDriver {
 
     fn hide_label(&mut self) {
         if let Some(p) = self.label.take() {
-            let _ = p.hide(&self.x);
-            let _ = self.x.conn.destroy_window(p.window);
-            let _ = self.x.conn.flush();
+            p.destroy(&self.x);
         }
     }
 
@@ -962,6 +1062,30 @@ impl LinuxDriver {
             views::picker(&mut self.fonts, view.current, &view.used, hovered, pulse)
         {
             let _ = panel.show(&self.x, &canvas);
+        }
+    }
+
+    /// An app's icon: from its window while it has one, kept by its class; its window gone, the one
+    /// kept for its class (R10.7); none kept (a launcher's app, not started yet, or HudKata just
+    /// started), the one its desktop file names, `class` taken as a desktop entry's id or a
+    /// `WM_CLASS` (R2.4, `crate::icons`).
+    fn icon_for(&mut self, app: Option<Pid>, class: Option<&str>) -> Option<hudwindow::Icon> {
+        let live = app
+            .and_then(|a| self.clients_of(a).first().copied())
+            .and_then(|w| Some((self.x.icon(w)?, self.class(w))));
+        match live {
+            Some((icon, class)) => {
+                if let Some(c) = class {
+                    self.icons.insert(c, icon.clone());
+                }
+                Some(icon)
+            }
+            None => class.and_then(|c| {
+                self.icons.get(c).cloned().or_else(|| {
+                    self.x
+                        .icon_named(crate::icons::names(Some(c), None, Some((c, c))))
+                })
+            }),
         }
     }
 
@@ -1015,6 +1139,44 @@ impl LinuxDriver {
             }
         }
     }
+}
+
+/// What asking an app for a window does on Linux (R2.4).
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    /// Its minimized window shown, as a click on its taskbar entry would.
+    Show(XWindow),
+    /// Nothing: a copy HudKata started that hasn't shown a window yet, which run again would be
+    /// started twice. Its window is waited for.
+    Wait,
+    /// Its desktop entry's `Exec` run again, which opens a window.
+    Run,
+}
+
+/// What asking an app for a window does (R2.4), given its windows (each, whether it is minimized),
+/// the HUDs' windows, which it never shows, and whether it is a copy HudKata started.
+fn ask(windows: &[(XWindow, bool)], taken: &[XWindow], launched: bool) -> Ask {
+    if let Some((w, _)) = windows
+        .iter()
+        .find(|(w, hidden)| *hidden && !taken.contains(w))
+    {
+        return Ask::Show(*w);
+    }
+    if launched && windows.is_empty() {
+        return Ask::Wait;
+    }
+    Ask::Run
+}
+
+/// Whether process `pid` runs: there, and not ended waiting to be reaped.
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+        })
+        .is_some_and(|zombie| !zombie)
 }
 
 /// When `pid` started, in seconds since the boot: its start in clock ticks, `/proc/PID/stat`'s 22nd
@@ -1110,16 +1272,48 @@ impl Driver for LinuxDriver {
         self.clients_of(app).first().and_then(|w| self.class(*w))
     }
     fn apps_with(&self, bundle: &str) -> Vec<Pid> {
+        // A `WM_CLASS`, or a desktop entry's id, whose windows' `WM_CLASS` it names (R2.3, R2.4).
+        let entry = self.entry(bundle);
         let mut out: Vec<Pid> = self
             .x
             .clients()
             .into_iter()
-            .filter(|w| self.class(*w).as_deref() == Some(bundle))
+            .filter(|w| self.is_of(*w, bundle, entry.as_ref()))
             .filter_map(|w| self.x.pid(w).map(|p| p as Pid))
             .collect();
+        // With the copies HudKata started that show no window yet, while they run.
+        out.extend(
+            self.launched
+                .iter()
+                .filter(|(key, pid)| key == bundle && running(*pid))
+                .map(|(_, pid)| *pid as Pid),
+        );
         out.sort();
         out.dedup();
         out
+    }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        self.launched.retain(|(_, pid)| running(*pid));
+        self.start_entry(bundle)
+    }
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]) {
+        let windows: Vec<(XWindow, bool)> = self
+            .clients_of(app)
+            .into_iter()
+            .map(|w| (w, self.x.hidden(w)))
+            .collect();
+        let taken: Vec<XWindow> = taken.iter().filter_map(|w| self.client(*w)).collect();
+        let launched = self.launched.iter().any(|(_, p)| *p as Pid == app);
+        match ask(&windows, &taken, launched) {
+            Ask::Show(w) => {
+                let _ = self.x.activate(w);
+                let _ = self.x.conn.flush();
+            }
+            Ask::Wait => println!("HudKata: {bundle} ({app}), started, shows no window yet"),
+            Ask::Run => {
+                self.start_entry(bundle);
+            }
+        }
     }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)
@@ -1147,6 +1341,16 @@ impl Driver for LinuxDriver {
             .map(Self::reference)
             .collect()
     }
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef> {
+        // An entry that names its windows' `WM_CLASS` has only those: a process can show another
+        // app's windows too (a browser, its web apps'), or its own of no class.
+        let named = self.entry(bundle).filter(|e| e.wm_class.is_some());
+        self.clients_of(app)
+            .into_iter()
+            .filter(|w| named.is_none() || self.is_of(*w, bundle, named.as_ref()))
+            .map(Self::reference)
+            .collect()
+    }
     fn window(&self, w: WindowRef) -> Option<Window> {
         let c = self.client(w)?;
         if !self.x.clients().contains(&c) {
@@ -1158,6 +1362,7 @@ impl Driver for LinuxDriver {
             title: self.x.title(c),
             document: None,
             minimized: self.x.hidden(c),
+            secondary: self.x.secondary(c),
         })
     }
     fn number(&self, w: WindowRef) -> Option<u32> {
@@ -1221,6 +1426,15 @@ impl Driver for LinuxDriver {
     }
     fn unwatch(&mut self, w: WindowRef) {
         self.watched.retain(|_, r| *r != w);
+    }
+    fn mouse_at(&self) -> (f64, f64) {
+        self.x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|p| (p.root_x as f64, p.root_y as f64))
+            .unwrap_or((0.0, 0.0))
     }
     fn mouse_down(&self) -> bool {
         self.x
@@ -1380,17 +1594,17 @@ impl Driver for LinuxDriver {
     }
     fn open_mode(&mut self, sectors: Vec<SectorView>) {
         self.hints = sectors.iter().map(|s| (s.id, s.hint.clone())).collect();
-        let views: Vec<hudwindow::SectorView> = sectors
-            .iter()
-            .map(|s| hudwindow::SectorView {
+        let mut views = Vec::with_capacity(sectors.len());
+        for s in &sectors {
+            // Kept by its app's class too, for the rolodex once its window has gone (R10.7); a
+            // launcher's, or one whose window has gone, by its app as kept, as on macOS (R2.4).
+            let icon = self.icon_for(s.app, s.bundle.as_deref());
+            views.push(hudwindow::SectorView {
                 id: s.id,
                 sector: s.sector,
-                icon: s
-                    .app
-                    .and_then(|a| self.clients_of(a).first().copied())
-                    .and_then(|w| self.x.icon(w)),
-            })
-            .collect();
+                icon,
+            });
+        }
         self.mode = views;
         self.mode_open = true;
         self.hovered = None;
@@ -1406,7 +1620,7 @@ impl Driver for LinuxDriver {
         self.mode_open = false;
         self.hovered = None;
         self.hide_label();
-        self.ungrab_keyboard();
+        self.keyboard_back();
         if let Some(h) = self.hud_window.as_mut() {
             let _ = h.idle(&self.x);
             let w = h.window();
@@ -1448,11 +1662,96 @@ impl Driver for LinuxDriver {
     fn close_picker(&mut self) {
         self.picker_view = None;
         if let Some((p, _)) = self.picker.take() {
-            let _ = p.hide(&self.x);
-            let _ = self.x.conn.destroy_window(p.window);
-            if !self.mode_open {
-                self.ungrab_keyboard();
+            p.destroy(&self.x);
+            self.keyboard_back();
+        }
+    }
+    fn open_rolodex(&mut self, view: RolodexView) {
+        self.close_rolodex();
+        let stage = hudkata_core::rolodex::Stage::on(view.display.frame);
+        let scaler = crate::picture::Scaler::new(&self.x);
+        if let Err(e) = &scaler {
+            eprintln!("HudKata: the rolodex's pictures read whole: {e}");
+        }
+        let mut cards = Vec::with_capacity(view.cards.len());
+        for c in &view.cards {
+            let held = c
+                .picture
+                .and_then(|(p, _)| self.pictures.get(&p.0).copied());
+            let look = held.and_then(|h| {
+                let rect = stage.fitted(Some((h.size.0 as f64, h.size.1 as f64)));
+                let to = (
+                    rect.w.round().max(1.0) as u16,
+                    rect.h.round().max(1.0) as u16,
+                );
+                // Made the card's size on the X server, smoothed, so only that crosses; without
+                // XRender, read whole and made smaller here.
+                let small = scaler
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.scale(&self.x, h.pixmap, h.visual, h.size, to).ok());
+                let (pixels, size) = match small {
+                    Some(p) => (p.pixels, p.size),
+                    None => {
+                        let image = self
+                            .x
+                            .conn
+                            .get_image(
+                                x11rb::protocol::xproto::ImageFormat::Z_PIXMAP,
+                                h.pixmap,
+                                0,
+                                0,
+                                h.size.0,
+                                h.size.1,
+                                !0,
+                            )
+                            .ok()?
+                            .reply()
+                            .ok()?;
+                        (image.data, h.size)
+                    }
+                };
+                rolodex::picture_look(&pixels, size, h.depth != 32, rect).map(|l| (l, rect))
+            });
+            let full = stage.fitted(None);
+            let look = look.or_else(|| {
+                let icon = self.icon_for(c.app, c.bundle.as_deref());
+                rolodex::icon_look(c.id, icon.as_ref(), full).map(|l| (l, full))
+            });
+            // A card for every one of the core's, in its order, a plain one if need be.
+            cards.push(Card::new(c.id, look, full));
+        }
+        match RolodexUi::open(
+            &self.x,
+            &mut self.fonts,
+            view.display.frame,
+            cards,
+            view.selected,
+        ) {
+            Ok(r) => {
+                self.grab_keyboard(r.windows().0);
+                self.rolodex = Some(r);
             }
+            Err(e) => {
+                // The core's rolodex closes too: it never waits on one that isn't there.
+                eprintln!("HudKata: no rolodex: {e}");
+                post(Event::RolodexResigned);
+            }
+        }
+    }
+    fn roll_rolodex(&mut self, by: i32) {
+        if let Some(r) = self.rolodex.as_mut() {
+            r.roll(by);
+            let _ = r.show(&self.x, &mut self.fonts);
+            if self.roll_frames.start() {
+                after(FRAME, Due::Roll);
+            }
+        }
+    }
+    fn close_rolodex(&mut self) {
+        if let Some(r) = self.rolodex.take() {
+            r.close(&self.x);
+            self.keyboard_back();
         }
     }
     fn show_frame(&mut self, view: FrameView) {
@@ -1485,14 +1784,12 @@ impl Driver for LinuxDriver {
     }
     fn hide_frame(&mut self, id: HudId) {
         if let Some(p) = self.frames.remove(&id) {
-            let _ = p.hide(&self.x);
-            let _ = self.x.conn.destroy_window(p.window);
-            let _ = self.x.conn.flush();
+            p.destroy(&self.x);
         }
     }
     fn notice(&mut self, text: &str, at: Rect) {
         if let Some(n) = self.notice.take() {
-            let _ = self.x.conn.destroy_window(n.window);
+            n.destroy(&self.x);
         }
         let Some(canvas) = views::notice(&mut self.fonts, text) else {
             return;
@@ -1531,9 +1828,7 @@ impl Driver for LinuxDriver {
         // tried again a moment later, and if it still can't have them, no menu: one that can't be
         // closed by a click elsewhere or Esc would be stuck open.
         if !self.take_input(panel.window) {
-            let _ = panel.hide(&self.x);
-            let _ = self.x.conn.destroy_window(panel.window);
-            let _ = self.x.conn.flush();
+            panel.destroy(&self.x);
             eprintln!("HudKata: no menu: the pointer or keyboard is held elsewhere");
             return;
         }
@@ -1570,7 +1865,7 @@ impl Driver for LinuxDriver {
     fn load_out_of_sight(&self) -> Option<String> {
         std::fs::read_to_string(&self.out_of_sight).ok()
     }
-    fn open_settings(&mut self) {
+    fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: its window to the front, as a pager would ask.
         if let Some(child) = self.settings.as_mut()
             && matches!(child.try_wait(), Ok(None))
@@ -1587,10 +1882,15 @@ impl Driver for LinuxDriver {
             }
             return;
         }
-        // The Settings window: this program again, as `settings` (R7.2).
-        self.settings = std::env::current_exe()
-            .ok()
-            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+        // The Settings window: this program again, as `settings` (R7.2), on the focused HUD.
+        self.settings = std::env::current_exe().ok().and_then(|me| {
+            let mut c = std::process::Command::new(me);
+            c.arg("settings");
+            if let Some(id) = focused {
+                c.args(["--hud", &id.to_string()]);
+            }
+            c.spawn().ok()
+        });
     }
     fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
         use x11rb::protocol::xproto::ModMask;
@@ -1635,6 +1935,30 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R2.4: asked for a window, an app shows its minimized one; a copy HudKata started that shows
+    /// none yet isn't started again; else its entry runs again.
+    #[test]
+    fn asking_for_a_window_never_starts_a_started_copy_again() {
+        assert_eq!(ask(&[(7, false), (8, true)], &[], false), Ask::Show(8));
+        assert_eq!(ask(&[(8, true)], &[], true), Ask::Show(8));
+        assert_eq!(ask(&[], &[], true), Ask::Wait, "started, no window yet");
+        assert_eq!(
+            ask(&[(7, false)], &[], true),
+            Ask::Run,
+            "started, a window shown"
+        );
+        assert_eq!(ask(&[], &[], false), Ask::Run);
+        assert_eq!(ask(&[(7, false)], &[], false), Ask::Run);
+    }
+
+    /// R2.4: asking for a window never shows another HUD's minimized window.
+    #[test]
+    fn asking_for_a_window_never_shows_a_huds() {
+        assert_eq!(ask(&[(7, true)], &[7], false), Ask::Run);
+        assert_eq!(ask(&[(7, true), (8, true)], &[7], false), Ask::Show(8));
+        assert_eq!(ask(&[(7, true)], &[7], true), Ask::Run, "it has a window");
+    }
 
     /// R2.3, R2.7: a process's start is counted from the boot, in its own ticks, never from the boot's
     /// time of day, which moves as the clock is stepped: this process started before now, since the

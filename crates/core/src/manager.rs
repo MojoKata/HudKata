@@ -1,8 +1,8 @@
 //! HudKata's HUDs and HUD mode, on any platform, through its [`Driver`]: binding a window (R2.2),
 //! sliding it out and in (R3.2, R4, R5), keeping it docked (R2.6), the focus (R3.3, R4.7), HUD mode
 //! (R10), the id picker (R10.6), the menus (R7.1, R10.3), displays (R4.1, R6), the HUDs kept across a
-//! restart (R1.4, R2.3, R2.8), the windows out of sight written down, and brought back after a crash
-//! (R2.7), and quitting (R7.3).
+//! restart (R1.4, R2.3, R2.8), a window that has gone and launchers, which start their app (R2.4),
+//! the windows out of sight written down, and brought back after a crash (R2.7), and quitting (R7.3).
 //!
 //! The manager is handed one [`Event`] at a time. A call to the driver that waits (a slide) lets the
 //! platform run meanwhile; what happens then reaches the manager after, as events of their own.
@@ -10,15 +10,16 @@
 use std::time::Duration;
 
 use crate::driver::{
-    Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef, Pid,
-    PressTarget, SectorView, Timer, WindowRef,
+    CardView, Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef,
+    Pid, PressTarget, RolodexView, SectorView, Timer, WindowRef,
 };
-use crate::fingerprint::{self, Candidate, Fingerprint};
+use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
 use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
+use crate::rolodex::Deck;
 use crate::slide::{Direction, Edge, SlideDuration};
 use crate::store::{self, OutOfSight, SavedHud};
 use crate::toggle::{State, Toggle, toggle};
@@ -37,6 +38,12 @@ pub const MODE_PAUSE: Duration = Duration::from_secs(5);
 pub const KEYBOARD: Duration = Duration::from_millis(250);
 /// How often the HUDs are written, if they changed (R1.4), and the Dock looked at (R10.1).
 pub const EVERY: Duration = Duration::from_secs(3);
+/// How long a HUD's window is waited for once its app was started or asked for one (R2.4).
+pub const LAUNCH_WAIT: Duration = Duration::from_secs(10);
+/// How often a window is looked for meanwhile.
+pub const LAUNCH_POLL: Duration = Duration::from_millis(200);
+/// How long an app HudKata started may run showing no window before it is asked for one (R2.4).
+pub const ASK_AFTER: Duration = Duration::from_secs(3);
 
 /// How a HUD's window is out of sight (R5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +52,19 @@ pub enum Away {
     AppHidden,
     /// Parked in the corner past the right-most display.
     Parked,
+}
+
+/// A HUD's window being waited for, its app started or asked for one (R2.4).
+#[derive(Clone, Copy, Debug)]
+struct Launching {
+    /// Which wait it is, so a look left over from an earlier one does nothing.
+    generation: u64,
+    /// When HudKata last did something for a window: started the app, or asked it for one.
+    since: Duration,
+    /// Whether the app was asked for a window.
+    asked: bool,
+    /// When the app was first seen running, showing no window.
+    running_since: Option<Duration>,
 }
 
 /// One HUD.
@@ -58,6 +78,18 @@ pub struct Hud {
     pub display: String,
     /// Pinned (R4.9).
     pub pinned: bool,
+    /// How long its slide takes (R4.3): zero, it shows and hides at once.
+    pub duration: SlideDuration,
+    /// Whether it slides out when the focus leaves its window (R4.7).
+    pub slide_out: bool,
+    /// Whether its id starts its app when the app isn't running (R2.4).
+    pub start_app: bool,
+    launching: Option<Launching>,
+    /// Its title pattern (R2.3): learned from the titles its window shows, or set by hand; none until
+    /// its window's title is seen.
+    pub pattern: Option<String>,
+    /// Whether the pattern was set by hand: it is then no longer learned over.
+    pub pattern_set: bool,
     /// Its window, while it lives.
     pub window: Option<WindowRef>,
     /// Its window's app.
@@ -99,6 +131,12 @@ impl Hud {
             edge,
             display,
             pinned: false,
+            duration: SlideDuration::default(),
+            slide_out: true,
+            start_app: false,
+            launching: None,
+            pattern: None,
+            pattern_set: false,
             window: None,
             app: 0,
             frame: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -130,6 +168,23 @@ impl Hud {
     pub fn frame_shown(&self) -> Option<bool> {
         self.frame_lowered
     }
+
+    /// Whether its window is being waited for, its app started or asked for one (R2.4).
+    pub fn launching(&self) -> bool {
+        self.launching.is_some()
+    }
+
+    /// Its app, as kept: its bundle id on macOS; on Linux a `WM_CLASS` or a desktop entry's id.
+    pub fn bundle(&self) -> Option<&str> {
+        self.saved.as_ref().and_then(|s| s.bundle_id.as_deref())
+    }
+}
+
+/// The rolodex, while it's open (R10.7): its deck, and the pictures taken for it of HUDs in view,
+/// dropped as it closes (R8.4).
+struct Rolodex {
+    deck: Deck,
+    fresh: Vec<PictureRef>,
 }
 
 /// HudKata's HUDs and HUD mode.
@@ -147,13 +202,14 @@ pub struct Manager<D: Driver> {
     picking: Option<HudId>,
     picker_gen: u64,
     picker_at: Option<(f64, f64)>,
+    rolodex: Option<Rolodex>,
     last_saved: Option<String>,
     /// The windows out of sight, each with how to bring it back, as written down (R2.7).
     away: Vec<(WindowRef, OutOfSight)>,
     loading: bool,
     spot: Option<(Rect, bool)>,
     keyboard_watch: bool,
-    duration: SlideDuration,
+    launch_generation: u64,
     /// What happened, in words, for the end-to-end tests and a developer.
     pub events: Vec<String>,
 }
@@ -177,12 +233,13 @@ impl<D: Driver> Manager<D> {
             picking: None,
             picker_gen: 0,
             picker_at: None,
+            rolodex: None,
             last_saved: None,
             away: Vec::new(),
             loading: false,
             spot: None,
             keyboard_watch: false,
-            duration: SlideDuration::default(),
+            launch_generation: 0,
             events: Vec::new(),
         }
     }
@@ -201,10 +258,13 @@ impl<D: Driver> Manager<D> {
             .set_solo(self.prefix.as_ref().and_then(Prefix::solo));
     }
 
-    /// The prefix, pressed: HUD mode opens, or closes if open (R3.6, R10.2).
+    /// The prefix, pressed: HUD mode opens, or closes if open (R3.6, R10.2); the rolodex open, it
+    /// closes, as Esc would (R10.7).
     fn prefixed(&mut self) {
         self.note("prefix".into());
-        if self.mode_open {
+        if self.rolodex.is_some() {
+            self.close_rolodex("the prefix", true)
+        } else if self.mode_open {
             self.close_mode(true)
         } else {
             self.open_mode(false)
@@ -241,6 +301,13 @@ impl<D: Driver> Manager<D> {
         self.picking
     }
 
+    /// The rolodex's cards and the one selected, while it's open (R10.7).
+    pub fn rolodex(&self) -> Option<(&[HudId], HudId)> {
+        self.rolodex
+            .as_ref()
+            .map(|r| (r.deck.ids(), r.deck.selected_id()))
+    }
+
     /// What it holds now, as JSON, for the end-to-end tests to read: HUD mode, the id picker, each
     /// HUD, and what happened lately.
     pub fn report(&self) -> String {
@@ -253,6 +320,13 @@ impl<D: Driver> Manager<D> {
                     "edge": h.edge.name(),
                     "display": h.display,
                     "pinned": h.pinned,
+                    "durationMs": h.duration.get().as_millis() as u64,
+                    "slideOut": h.slide_out,
+                    "startApp": h.start_app,
+                    "launching": h.launching.is_some(),
+                    "app": h.bundle(),
+                    "pattern": h.pattern,
+                    "patternSet": h.pattern_set,
                     "bound": h.window.is_some(),
                     "shown": h.shown,
                     "away": format!("{:?}", h.away),
@@ -270,6 +344,10 @@ impl<D: Driver> Manager<D> {
             "hint": self.hovered.and_then(|h| self.index(h)).map(|i| self.hud_line(&self.huds[i])),
             "picking": self.picking.map(|p| p.to_string()),
             "pickerAt": self.picking.and(self.picker_at).map(|(x, y)| vec![x, y]),
+            "rolodex": self.rolodex.as_ref().map(|r| serde_json::json!({
+                "cards": r.deck.ids().iter().map(|i| i.to_string()).collect::<Vec<_>>(),
+                "selected": r.deck.selected_id().to_string(),
+            })),
             "huds": huds,
             "events": self.events[from..],
         })
@@ -319,14 +397,21 @@ impl<D: Driver> Manager<D> {
             let edge = Edge::from_name(&s.edge).unwrap_or_default();
             let mut hud = Hud::new(id, edge, s.display.clone().unwrap_or_else(|| main.clone()));
             hud.pinned = s.pinned;
+            hud.duration = duration_of(s.duration_ms);
+            hud.slide_out = s.slide_out_when_focus_leaves;
+            hud.start_app = s.start_app;
+            hud.pattern = s.pattern.clone();
+            hud.pattern_set = s.pattern_set;
             hud.original = s.original.as_deref().and_then(store::frame_of);
             hud.saved = Some(s.clone());
             self.huds.push(hud);
             self.huds.sort_by_key(|h| h.id);
             match self.find(&s, true) {
-                Some((w, app, number, how)) => {
-                    let did = self.adopt(id, w, app, number, &s);
-                    self.note(format!("HUD {id} as HudKata starts: {how}; {did}"));
+                Some(found) => {
+                    let i = self.index(id).expect("loaded");
+                    self.learn_again_unless_matched(i, &found);
+                    let did = self.adopt(id, found.w, found.app, found.number, &s);
+                    self.note(format!("HUD {id} as HudKata starts: {}; {did}", found.how));
                 }
                 None => self.note(format!(
                     "HUD {id} as HudKata starts: its window isn't found; it waits"
@@ -347,6 +432,7 @@ impl<D: Driver> Manager<D> {
 
     fn quit(&mut self) {
         self.note("quit".into());
+        self.close_rolodex("quitting", false);
         self.close_mode(true);
         self.restore_all();
         self.driver.quit();
@@ -379,7 +465,9 @@ impl<D: Driver> Manager<D> {
                 }
             }
             Event::HudWindowClick => {
-                if self.mode_open {
+                if self.rolodex.is_some() {
+                    self.close_rolodex("a click on the HUD window", true)
+                } else if self.mode_open {
                     self.close_mode(true)
                 } else {
                     self.open_mode(true)
@@ -396,6 +484,7 @@ impl<D: Driver> Manager<D> {
                 }
             }
             Event::HudWindowMenu => {
+                self.input_elsewhere("the HUD window's menu");
                 if self.mode_open {
                     self.close_mode(true);
                 }
@@ -427,6 +516,9 @@ impl<D: Driver> Manager<D> {
             Event::SectorMenu(id) => self.hud_menu(id),
             Event::TabClick(id) => self.tab_clicked(id),
             Event::TabGrab(id, on) => {
+                if on {
+                    self.input_elsewhere(&format!("HUD {id}'s tab pressed"));
+                }
                 if let Some(i) = self.index(id) {
                     // Let go: the drag's last size asked once more, as a window manager busy with
                     // the app's last resize may have let a later one go (KWin, R2.6).
@@ -442,10 +534,18 @@ impl<D: Driver> Manager<D> {
             }
             Event::TabDrag(id, dx, dy) => self.resize(id, dx, dy),
             Event::TabMenu(id) => self.hud_menu(id),
-            Event::Chose(c) => self.chose(c),
+            Event::Chose(c) => {
+                self.input_elsewhere("a menu's choice");
+                self.chose(c)
+            }
             Event::PickerKey(k) => self.picker_key(k),
             Event::PickerClick(id) => self.pick(id),
             Event::PickerNear => self.picker_gen += 1,
+            Event::RolodexKey(k) => self.rolodex_key(k),
+            Event::RolodexClick(Some(id)) => self.choose_card(id, "clicked"),
+            Event::RolodexClick(None) => self.close_rolodex("a click outside", true),
+            Event::RolodexScroll(by) => self.roll(by),
+            Event::RolodexResigned => self.close_rolodex("another window took the keyboard", false),
             Event::Moved(w) => self.changed(w, true),
             Event::Resized(w) => self.changed(w, false),
             Event::Closed(w) => {
@@ -501,6 +601,7 @@ impl<D: Driver> Manager<D> {
             Timer::Settle(id, g) => self.settled(id, g),
             Timer::Redock(id) => self.redock(id),
             Timer::Repark(id) => self.repark(id),
+            Timer::Launch(g) => self.launch_tick(g),
             Timer::Keyboard => self.keyboard_tick(),
             Timer::Save => {
                 self.save_now();
@@ -528,7 +629,7 @@ impl<D: Driver> Manager<D> {
     }
 
     fn has_keyboard(&self) -> bool {
-        self.driver.hud_window_has_keyboard() || self.picking.is_some()
+        self.driver.hud_window_has_keyboard() || self.picking.is_some() || self.rolodex.is_some()
     }
 
     /// The focused window of the app that has the keyboard, if it is on this Space (R10.2).
@@ -668,8 +769,139 @@ impl<D: Driver> Manager<D> {
                 self.close_mode(false);
                 self.bind_on_edge(edge);
             }
+            Key::Tab => self.open_rolodex(k.mods.shift),
             Key::Return | Key::Other => self.note("a key that does nothing yet".into()),
         }
+    }
+
+    // MARK: The rolodex (R10.7)
+
+    /// TAB in HUD mode: HUD mode closes, the HUD it had the focus from still remembered, and the
+    /// rolodex opens on the display under the mouse, every HUD a card in id order, the first selected,
+    /// or, `from_last` (Shift+TAB), the last. Each card is its window's picture: the one it took as it
+    /// slid out (R5.1), or, for a HUD in view, one taken now, kept only while the rolodex is open
+    /// (R8.4); none, its window gone, its app's icon. With no HUDs, or no display under the mouse,
+    /// HUD mode stays open.
+    fn open_rolodex(&mut self, from_last: bool) {
+        let Some(deck) = Deck::new(self.huds.iter().map(|h| h.id).collect(), from_last) else {
+            return self.note("TAB: no HUDs".into());
+        };
+        let displays = self.driver.displays();
+        let (mx, my) = self.driver.mouse_at();
+        let Some(display) =
+            places::display_holding(&displays, Rect::new(mx, my, 1.0, 1.0)).cloned()
+        else {
+            return self.note("TAB: no display".into());
+        };
+        self.close_mode(false);
+        let mut fresh = Vec::new();
+        let mut cards = Vec::with_capacity(self.huds.len());
+        for i in 0..self.huds.len() {
+            let picture = match self.huds[i].window {
+                None => None,
+                Some(w) if self.huds[i].shown && self.in_view(i) => {
+                    let scale = self.display_of(i).map(|d| d.scale).unwrap_or(1.0);
+                    let frame = self.driver.window(w).map(|w| w.frame);
+                    let got = frame.and_then(|f| self.driver.picture(w, f, scale));
+                    if let Some((p, _)) = got {
+                        fresh.push(p);
+                    }
+                    got
+                }
+                Some(_) => self.huds[i].picture,
+            };
+            let h = &self.huds[i];
+            cards.push(CardView {
+                id: h.id,
+                picture,
+                app: h.window.map(|_| h.app),
+                bundle: h
+                    .saved
+                    .as_ref()
+                    .and_then(|s| s.bundle_id.clone())
+                    .or_else(|| h.window.and_then(|_| self.driver.bundle(h.app))),
+            });
+        }
+        let selected = deck.selected();
+        let first = deck.selected_id();
+        self.rolodex = Some(Rolodex { deck, fresh });
+        self.driver.open_rolodex(RolodexView {
+            display,
+            cards,
+            selected,
+        });
+        self.note(format!(
+            "rolodex ({} cards; HUD {first} selected)",
+            self.huds.len()
+        ));
+    }
+
+    /// A key in the rolodex: ↓, TAB and the wheel toward the viewer roll forward, ↑ and Shift+TAB back;
+    /// Enter chooses the card in front; Esc closes it (R10.7). Other keys do nothing.
+    fn rolodex_key(&mut self, k: KeyPress) {
+        if self.rolodex.is_none() {
+            return;
+        }
+        match k.key {
+            Key::Down => self.roll(1),
+            Key::Up => self.roll(-1),
+            Key::Tab => self.roll(if k.mods.shift { -1 } else { 1 }),
+            Key::Return => {
+                if let Some(id) = self.rolodex.as_ref().map(|r| r.deck.selected_id()) {
+                    self.choose_card(id, "Enter");
+                }
+            }
+            Key::Escape => self.close_rolodex("Esc", true),
+            _ => self.note("a key that does nothing in the rolodex".into()),
+        }
+    }
+
+    /// The rolodex rolled `by` cards, round the deck, animated.
+    fn roll(&mut self, by: i32) {
+        let Some(r) = self.rolodex.as_mut() else {
+            return;
+        };
+        if r.deck.roll(by) {
+            let id = r.deck.selected_id();
+            self.driver.roll_rolodex(by);
+            self.note(format!("rolodex: HUD {id}"));
+        }
+    }
+
+    /// A card chosen, by Enter or a click: the rolodex closes and its HUD slides in, as its id would
+    /// (R3.2).
+    fn choose_card(&mut self, id: HudId, by: &str) {
+        if self.rolodex.is_none() {
+            return;
+        }
+        self.close_rolodex(&format!("HUD {id} chosen ({by})"), false);
+        self.toggle(id);
+    }
+
+    /// Something else of HudKata's takes the keyboard or the mouse (a menu, the id picker, a HUD's
+    /// tab): the rolodex closes, as another window taking the keyboard closes it, the focus left where
+    /// it goes (R10.7). Every such path comes here, so the rolodex never stays open without the
+    /// keyboard.
+    fn input_elsewhere(&mut self, by: &str) {
+        self.close_rolodex(by, false);
+    }
+
+    /// The rolodex closes, the pictures taken for it dropped (R8.4), and, `give_focus_back`, the focus
+    /// back to the window HUD mode had it from (R10.5).
+    fn close_rolodex(&mut self, by: &str, give_focus_back: bool) {
+        let Some(r) = self.rolodex.take() else { return };
+        self.driver.close_rolodex();
+        for p in r.fresh {
+            self.driver.drop_picture(p);
+        }
+        if give_focus_back
+            && let Some((app, w)) = self.remembered
+            && self.driver.number(w).is_some()
+        {
+            self.driver.raise(w);
+            self.driver.activate(app);
+        }
+        self.note(format!("rolodex closed: {by}"));
     }
 
     // MARK: Binding (R2.2)
@@ -775,7 +1007,21 @@ impl<D: Driver> Manager<D> {
     fn move_hud(&mut self, id: HudId, edge: Option<Edge>, display: Option<String>) {
         let Some(i) = self.index(id) else { return };
         if self.huds[i].window.is_none() {
-            return;
+            // No window to dock: kept for when it has one (R2.4).
+            if let Some(e) = edge {
+                self.huds[i].edge = e;
+            }
+            if let Some(k) = display {
+                self.huds[i].display = k;
+            }
+            let h = &self.huds[i];
+            let what = format!(
+                "HUD {id}: {} of {}, for when it has its window",
+                h.edge.name(),
+                h.display
+            );
+            self.note(what);
+            return self.save_now();
         }
         self.close_mode(false);
         if !self.huds[i].shown {
@@ -995,7 +1241,14 @@ impl<D: Driver> Manager<D> {
         if !self.write_down(i, park) {
             return "out: not written down, so it stays".into();
         }
-        let picture = self.take_picture(i);
+        // A slide set to take no time: out of sight at once, with no picture (R4.3).
+        let at_once = self.huds[i].duration.get().is_zero();
+        let picture = if at_once {
+            self.set_picture(i, None);
+            None
+        } else {
+            self.take_picture(i)
+        };
         self.hide_frame(i);
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
@@ -1016,8 +1269,9 @@ impl<D: Driver> Manager<D> {
         if picture.is_some() {
             self.driver.overlay_shadow(true);
             self.driver.pump(0.02);
+            let duration = self.huds[i].duration.get();
             self.driver
-                .overlay_slide(win.frame, Some(edge), Direction::Out, self.duration.get());
+                .overlay_slide(win.frame, Some(edge), Direction::Out, duration);
             self.driver.overlay_hide();
         }
         self.huds[i].shown = false;
@@ -1026,6 +1280,8 @@ impl<D: Driver> Manager<D> {
         }
         let how = if picture.is_some() {
             ""
+        } else if at_once {
+            ", at once: 0 ms"
         } else {
             ", at once: no picture"
         };
@@ -1096,13 +1352,19 @@ impl<D: Driver> Manager<D> {
         }
         let edge = self.huds[i].edge;
         let display = self.display_of(i);
-        let picture = if refit { None } else { self.huds[i].picture };
+        let at_once = self.huds[i].duration.get().is_zero();
+        let picture = if refit || at_once {
+            None
+        } else {
+            self.huds[i].picture
+        };
         if let (Some((p, window_in)), Some(d)) = (picture, display.as_ref()) {
             self.driver
                 .overlay_show(d, p, window_in, target, Some(edge), true, None);
             self.driver.pump(0.02);
+            let duration = self.huds[i].duration.get();
             self.driver
-                .overlay_slide(target, None, Direction::In, self.duration.get());
+                .overlay_slide(target, None, Direction::In, duration);
         }
         let app = self.huds[i].app;
         if self.huds[i].away == Away::Parked {
@@ -1155,7 +1417,13 @@ impl<D: Driver> Manager<D> {
         self.cross_off(w);
         self.decorate(i, None);
         self.watch_keyboard();
-        let how = if picture.is_some() { "" } else { ", at once" };
+        let how = if picture.is_some() {
+            ""
+        } else if at_once {
+            ", at once: 0 ms"
+        } else {
+            ", at once"
+        };
         let away = self.huds[i].away;
         format!(
             "in from the {} ({away:?}{}{how})",
@@ -1315,8 +1583,10 @@ impl<D: Driver> Manager<D> {
     }
 
     /// The window HUD `s` had (R2.3): while its process lives, the window with its number, on any
-    /// Space; else, of its app's windows on any running copy, the one its fingerprint scores best.
-    fn find(&self, s: &SavedHud, strong_only: bool) -> Option<(WindowRef, Pid, u32, String)> {
+    /// Space; else, of its app's windows on any running copy, the one its fingerprint scores best:
+    /// for its id (not `strong_only`), of its app's main windows, splash screens and dialogs left
+    /// out (R2.4).
+    fn find(&self, s: &SavedHud, strong_only: bool) -> Option<Found> {
         let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
         if s.window_number != 0
             && self.same_process(s.pid, s.started, &s.boot)
@@ -1325,30 +1595,37 @@ impl<D: Driver> Manager<D> {
             if taken.contains(&w) {
                 return None;
             }
-            return Some((
+            return Some(Found {
                 w,
-                s.pid,
-                s.window_number,
-                format!("the same window ({})", s.window_number),
-            ));
+                app: s.pid,
+                number: s.window_number,
+                how: format!("the same window ({})", s.window_number),
+                score: None,
+            });
         }
         let bundle = s.bundle_id.as_deref()?;
         let print = Fingerprint {
             document: s.document.clone(),
             title: s.title.clone(),
+            pattern: s.pattern_or_title(),
             frame: store::frame_of(&s.frame),
         };
         let mut found: Vec<(WindowRef, Pid)> = Vec::new();
         let mut candidates = Vec::new();
         for app in self.driver.apps_with(bundle) {
             let order = self.driver.front_to_back(app);
-            for w in self.driver.windows(app) {
+            for w in self.driver.windows_of(app, bundle) {
                 if taken.contains(&w) {
                     continue;
                 }
                 let Some(win) = self.driver.window(w) else {
                     continue;
                 };
+                // Asked for by its id, a HUD takes its app's window, never a splash screen or a
+                // dialog it shows (R2.4).
+                if win.secondary && !strong_only {
+                    continue;
+                }
                 let rank = order
                     .iter()
                     .position(|f| fingerprint::same_frame(*f, win.frame));
@@ -1368,7 +1645,9 @@ impl<D: Driver> Manager<D> {
         if score.document {
             how.push("its document");
         }
-        if score.title {
+        if score.exact {
+            how.push("its very title");
+        } else if score.title {
             how.push("its title");
         }
         if score.frame {
@@ -1379,33 +1658,191 @@ impl<D: Driver> Manager<D> {
         } else {
             how.join(", ")
         };
-        Some((
+        Some(Found {
             w,
             app,
-            self.driver.number(w).unwrap_or(0),
-            format!("its app's window by {how}"),
-        ))
+            number: self.driver.number(w).unwrap_or(0),
+            how: format!("its app's window by {how}"),
+            score: Some(score),
+        })
     }
 
-    /// A HUD's id with its window gone (R2.4): the best match bound and slid in from its edge, as
-    /// any slide in is; none, a short notice by its edge.
+    /// HUD `i` bound to `found`: if its title pattern didn't match the window's title (found by its
+    /// app, document or frame alone), the pattern, unless set by hand, is learned again from the
+    /// title the window shows (R2.3), rather than widened by a title it may never have had.
+    fn learn_again_unless_matched(&mut self, i: usize, found: &Found) {
+        let h = &mut self.huds[i];
+        if h.pattern_set || found.score.is_none_or(|s| s.title) {
+            return;
+        }
+        h.pattern = None;
+        let id = h.id;
+        self.note(format!(
+            "HUD {id}: its title didn't match; its title pattern is learned again"
+        ));
+    }
+
+    /// A HUD's id with its window gone, or a launcher's, which has none yet (R2.4): of its app's
+    /// windows, the best match bound and slid in from its edge, as any slide in is (by its title
+    /// pattern, else the front-most). With none, its app, if it runs, is asked for a window; if it
+    /// doesn't, it is started, if the HUD is to start it; and the window that comes is waited for
+    /// ([`Self::launch_tick`]). Else, a short notice by its edge.
     fn bind_again(&mut self, id: HudId) {
         let Some(i) = self.index(id) else { return };
+        if self.huds[i].launching.is_some() {
+            return self.note(format!("HUD {id}: its window is waited for"));
+        }
         let saved = self.snapshot(i);
-        let found = saved.as_ref().and_then(|s| self.find(s, false));
-        let Some((w, app, _, how)) = found else {
-            let edge = self.huds[i].edge;
-            if let Some(d) = self.display_of(i) {
-                self.driver.notice(
-                    &format!("HUD {id}: its window has gone"),
-                    places::notice(&d, edge),
-                );
-            }
-            return self.note(format!("HUD {id}: its window has gone"));
+        if let Some(found) = saved.as_ref().and_then(|s| self.find(s, false)) {
+            return self.bind_found(i, found);
+        }
+        let Some(bundle) = saved.and_then(|s| s.bundle_id) else {
+            return self.gone(i);
         };
-        let original = self.huds[i].original;
-        // Taken where it stands: its picture there, out of sight at once, then in from its edge.
+        let now = self.driver.now();
+        let running = self.driver.apps_with(&bundle).first().copied();
+        let asked = match running {
+            Some(app) => {
+                self.ask_for_window(i, app, &bundle);
+                self.note(format!("HUD {id}: its app, {bundle}, asked for a window"));
+                true
+            }
+            None if self.huds[i].start_app => {
+                if !self.driver.start_app(&bundle) {
+                    self.note(format!("HUD {id}: its app, {bundle}, couldn't be started"));
+                    return self.gone(i);
+                }
+                self.note(format!("HUD {id}: its app, {bundle}, started"));
+                false
+            }
+            None => return self.gone(i),
+        };
+        self.launch_generation += 1;
+        let generation = self.launch_generation;
+        self.huds[i].launching = Some(Launching {
+            generation,
+            since: now,
+            asked,
+            running_since: running.map(|_| now),
+        });
+        self.driver.after(LAUNCH_POLL, Timer::Launch(generation));
+    }
+
+    /// A look for the window of a HUD whose app was started or asked for one (R2.4): bound and slid
+    /// in once it shows. An app HudKata started that runs a while showing no window is asked for
+    /// one; with no window [`LAUNCH_WAIT`] after the last of those, a short notice by its edge.
+    fn launch_tick(&mut self, generation: u64) {
+        let Some(i) = self
+            .huds
+            .iter()
+            .position(|h| h.launching.is_some_and(|l| l.generation == generation))
+        else {
+            return;
+        };
+        let id = self.huds[i].id;
+        let Some(mut l) = self.huds[i].launching.take() else {
+            return;
+        };
+        if self.huds[i].window.is_some() {
+            return;
+        }
+        let saved = self.snapshot(i);
+        if let Some(found) = saved.as_ref().and_then(|s| self.find(s, false)) {
+            return self.bind_found(i, found);
+        }
+        let now = self.driver.now();
+        if !l.asked
+            && let Some(bundle) = saved.and_then(|s| s.bundle_id)
+            && let Some(&app) = self.driver.apps_with(&bundle).first()
+        {
+            let since = *l.running_since.get_or_insert(now);
+            if now.saturating_sub(since) >= ASK_AFTER {
+                self.ask_for_window(i, app, &bundle);
+                self.note(format!(
+                    "HUD {id}: its app, {bundle}, shows no window; asked for one"
+                ));
+                l.asked = true;
+                l.since = now;
+            }
+        }
+        if now.saturating_sub(l.since) >= LAUNCH_WAIT {
+            self.note(format!(
+                "HUD {id}: no window came in {} s",
+                LAUNCH_WAIT.as_secs()
+            ));
+            return self.gone(i);
+        }
+        self.huds[i].launching = Some(l);
+        self.driver.after(LAUNCH_POLL, Timer::Launch(generation));
+    }
+
+    /// Asks `app`, a running copy of `bundle`, for a window for HUD `i` (R2.4), never bringing up
+    /// another HUD's: the HUDs' windows are skipped, and one out of sight by its app hidden is parked
+    /// first, so that the app shown, as asking it shows it, doesn't show that window.
+    fn ask_for_window(&mut self, i: usize, app: Pid, bundle: &str) {
+        for j in 0..self.huds.len() {
+            let h = &self.huds[j];
+            if j != i && h.window.is_some() && h.app == app && !h.shown && h.away == Away::AppHidden
+            {
+                self.park_while_hidden(j);
+            }
+        }
+        let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
+        self.driver.reopen(app, bundle, &taken);
+    }
+
+    /// HUD `j`'s window, out of sight by its app hidden, parked instead, and its app shown: still
+    /// out of sight, as its app is shown for another HUD (R2.4, R5.2). Written down first as parked
+    /// with its app hidden, so that a crash at any step brings it back, then, its app shown, as
+    /// parked only (R2.7). Not written down, it is brought back into view, as its app shown shows it.
+    fn park_while_hidden(&mut self, j: usize) {
+        let Some(w) = self.huds[j].window else { return };
+        let id = self.huds[j].id;
+        if !self.remember_away(j, true, true) {
+            self.restore(j);
+            self.dock(j);
+            self.decorate(j, None);
+            return self.note(format!(
+                "HUD {id}: not written down, so brought back as its app is shown for another HUD"
+            ));
+        }
+        let spot = self.driver.parking_spot(&self.driver.displays());
+        self.driver.set_position(w, spot.0, spot.1);
+        self.huds[j].parked_at = self.settle_in_corner(w);
+        self.driver.set_listed(w, false);
+        self.huds[j].away = Away::Parked;
+        self.driver.set_app_hidden(self.huds[j].app, false);
+        // Not written, the list still brings it back, its app shown again as it is already.
+        self.remember_away(j, true, false);
+        self.note(format!("HUD {id}: parked, its app shown for another HUD"));
+    }
+
+    /// The short notice that HUD `i`'s window has gone, by its edge (R2.4).
+    fn gone(&mut self, i: usize) {
+        let (id, edge) = (self.huds[i].id, self.huds[i].edge);
+        if let Some(d) = self.display_of(i) {
+            self.driver.notice(
+                &format!("HUD {id}: its window has gone"),
+                places::notice(&d, edge),
+            );
+        }
+        self.note(format!("HUD {id}: its window has gone"));
+    }
+
+    /// HUD `i` takes `found`, a window of its app, where it stands: its picture there, out of sight
+    /// at once, then in from its edge (R2.4). A launcher's first window keeps the frame it showed at
+    /// as the one it had before it was bound (R2.2).
+    fn bind_found(&mut self, i: usize, found: Found) {
+        let (w, app) = (found.w, found.app);
+        let id = self.huds[i].id;
+        // A window waited for comes while the rolodex is open: it takes the focus as it slides in,
+        // so the rolodex closes, as another window taking the keyboard closes it (R10.7).
+        self.input_elsewhere(&format!("HUD {id}'s window came"));
+        let original = self.huds[i]
+            .original
+            .or_else(|| self.driver.window(w).map(|w| w.frame));
         self.attach(i, w, app, original);
+        self.learn_again_unless_matched(i, &found);
         let park = self.others(i) > 0;
         let did = match self.driver.window(w).filter(|_| self.in_view(i)) {
             // Not written down, it can't go out of sight to slide in: it is docked where it is.
@@ -1429,7 +1866,7 @@ impl<D: Driver> Manager<D> {
                 "brought forward".into()
             }
         };
-        self.note(format!("HUD {id} bound again, {how}: {did}"));
+        self.note(format!("HUD {id} bound again, {}: {did}", found.how));
         self.save_now();
         self.status_menu();
     }
@@ -1674,6 +2111,13 @@ impl<D: Driver> Manager<D> {
             s.edge = h.edge.name().into();
             s.display = Some(h.display.clone());
             s.pinned = h.pinned;
+            s.duration_ms = h.duration.get().as_millis() as u32;
+            s.slide_out_when_focus_leaves = h.slide_out;
+            s.start_app = h.start_app;
+            s.pattern = h.pattern.clone();
+            s.pattern_set = h.pattern_set;
+            // Its window has gone: there is no window to take back by its number (R2.3).
+            s.window_number = 0;
             self.huds[i].saved = Some(s.clone());
             return Some(s);
         };
@@ -1688,11 +2132,22 @@ impl<D: Driver> Manager<D> {
             Some(s) => (s, self.driver.boot()),
             None => (old.started, old.boot),
         };
-        let title = win
+        let seen = win
             .as_ref()
             .map(|w| w.title.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or(old.title);
+            .filter(|t| !t.is_empty());
+        // The title pattern learned from what the window shows, unless set by hand (R2.3).
+        if let Some(t) = &seen
+            && !h.pattern_set
+        {
+            let learned = match &h.pattern {
+                Some(p) => crate::pattern::learn(p, t),
+                None => crate::pattern::escape(t),
+            };
+            self.huds[i].pattern = Some(learned);
+        }
+        let h = &self.huds[i];
+        let title = seen.unwrap_or(old.title);
         let s = SavedHud {
             id: h.id.to_string(),
             edge: h.edge.name().into(),
@@ -1702,11 +2157,18 @@ impl<D: Driver> Manager<D> {
             started,
             boot,
             window_number: number,
-            bundle_id: self.driver.bundle(h.app).or(old.bundle_id),
+            // Its app as first known: a launcher's, as chosen (R2.4).
+            bundle_id: old.bundle_id.or_else(|| self.driver.bundle(h.app)),
             title,
             document: win.and_then(|w| w.document).or(old.document),
             frame: store::kept(h.frame),
             original: h.original.map(store::kept),
+            pattern: h.pattern.clone(),
+            pattern_set: h.pattern_set,
+            duration_ms: h.duration.get().as_millis() as u32,
+            slide_out_when_focus_leaves: h.slide_out,
+            start_app: h.start_app,
+            app_name: old.app_name.or_else(|| self.driver.app_name(h.app)),
         };
         let h = &mut self.huds[i];
         h.number = number;
@@ -1795,6 +2257,7 @@ impl<D: Driver> Manager<D> {
 
     /// A click on a HUD's tab (R4.9): unpinned, it is pinned; pinned, the pin goes and it slides out.
     fn tab_clicked(&mut self, id: HudId) {
+        self.input_elsewhere(&format!("HUD {id}'s tab clicked"));
         let Some(i) = self.index(id) else { return };
         if !self.huds[i].shown {
             return;
@@ -2038,6 +2501,9 @@ impl<D: Driver> Manager<D> {
         if self.early(i) {
             return;
         }
+        if !self.huds[i].slide_out {
+            return self.note(format!("HUD {id}: the focus left it; it stays, as set"));
+        }
         self.note(format!("HUD {id}: the focus left it; sliding out"));
         let did = self.slide_out(i);
         self.note(format!("HUD {id}: {did}"));
@@ -2082,6 +2548,7 @@ impl<D: Driver> Manager<D> {
     // MARK: Menus (R7.1, R10.3)
 
     fn hud_menu(&mut self, id: HudId) {
+        self.input_elsewhere(&format!("HUD {id}'s menu"));
         let Some(h) = self.hud(id) else { return };
         let mut items = Vec::new();
         for e in Edge::ALL {
@@ -2131,7 +2598,16 @@ impl<D: Driver> Manager<D> {
         match (app, h.window.and_then(|w| self.driver.window(w))) {
             (Some(a), Some(w)) if !w.title.is_empty() => format!("{}  {a} — {}", h.id, w.title),
             (Some(a), _) => format!("{}  {a}", h.id),
-            _ => format!("{}  (its window has gone)", h.id),
+            // A launcher, whose window hasn't come yet: its app (R2.4).
+            _ => match h
+                .saved
+                .as_ref()
+                .filter(|s| s.title.is_empty() && s.frame.is_empty())
+                .and_then(|s| s.app_name.as_deref())
+            {
+                Some(name) => format!("{}  {name}", h.id),
+                None => format!("{}  (its window has gone)", h.id),
+            },
         }
     }
 
@@ -2173,21 +2649,139 @@ impl<D: Driver> Manager<D> {
         self.note(format!("settings: prefix {key:?}"));
     }
 
-    /// The changes to HUDs the Settings window asked for (R7.2), made as their menu choices would;
-    /// one for a HUD that's gone, nothing.
+    /// The changes to HUDs the Settings window asked for (R7.2): a launcher made (R2.4), the edge,
+    /// the display and the pin made as their menu choices would, the rest set; one for a HUD that's
+    /// gone, nothing.
     fn requested(&mut self, requests: &[crate::settings::Request]) {
+        use crate::settings::Request;
+        // The ids whose launcher was refused: the requests after it were for that launcher, not
+        // for the HUD there.
+        let mut refused: Vec<HudId> = Vec::new();
         for r in requests {
-            let pinned = r
-                .id()
-                .and_then(|id| self.index(id))
-                .is_some_and(|i| self.huds[i].pinned);
-            if let Some(c) = r
-                .choice(pinned)
-                .filter(|c| c.hud().and_then(|id| self.index(id)).is_some())
-            {
-                self.chose(c);
+            if r.id().is_some_and(|id| refused.contains(&id)) {
+                continue;
+            }
+            if let (Request::Launcher { app, name, .. }, Some(id)) = (r, r.id()) {
+                if !self.make_launcher(id, app, name.as_deref()) {
+                    refused.push(id);
+                }
+                continue;
+            }
+            let Some((id, i)) = r.id().and_then(|id| Some((id, self.index(id)?))) else {
+                continue;
+            };
+            match r {
+                Request::StartApp { on, .. } => {
+                    self.huds[i].start_app = *on;
+                    self.note(format!(
+                        "HUD {id}: {} its app when it isn't running",
+                        if *on { "starts" } else { "doesn't start" }
+                    ));
+                }
+                Request::Duration { ms, .. } => {
+                    self.huds[i].duration = duration_of(*ms);
+                    self.note(format!("HUD {id}: its slide takes {} ms", ms.min(&1000)));
+                }
+                Request::SlideOut { on, .. } => {
+                    self.huds[i].slide_out = *on;
+                    self.note(format!(
+                        "HUD {id}: {} when the focus leaves",
+                        if *on { "slides out" } else { "stays" }
+                    ));
+                    // Turned on, the focus is judged at once, as when the pin is taken away.
+                    if *on {
+                        self.focus_moved(id);
+                    }
+                }
+                Request::Pattern { pattern, .. } => {
+                    let by_hand = pattern.as_deref().filter(|p| !p.is_empty());
+                    let h = &mut self.huds[i];
+                    h.pattern_set = by_hand.is_some();
+                    h.pattern = match by_hand {
+                        Some(p) => Some(p.to_string()),
+                        // Learned again, from the title its window shows now, or last showed.
+                        None => h
+                            .window
+                            .and_then(|w| self.driver.window(w))
+                            .map(|w| w.title)
+                            .filter(|t| !t.is_empty())
+                            .or_else(|| h.saved.as_ref().map(|s| s.title.clone()))
+                            .map(|t| crate::pattern::escape(&t)),
+                    };
+                    self.note(format!(
+                        "HUD {id}: its title pattern {}",
+                        match by_hand {
+                            Some(p) => format!("set: {p}"),
+                            None => "learned".into(),
+                        }
+                    ));
+                }
+                _ => {
+                    if let Some(c) = r.choice(self.huds[i].pinned) {
+                        self.chose(c);
+                    }
+                }
             }
         }
+        self.save_now();
+    }
+
+    /// A launcher at `id` (R2.4): a HUD with no window yet, known by its app `bundle` (and its title
+    /// pattern), which starts its app; on the top edge of the main display. A HUD with no window
+    /// already at `id` is given this app instead; one with a window stays as it is. Whether it was
+    /// made, or given the app.
+    fn make_launcher(&mut self, id: HudId, bundle: &str, name: Option<&str>) -> bool {
+        match self.index(id) {
+            Some(i) if self.huds[i].window.is_some() => {
+                self.note(format!("HUD {id} has its window: not a launcher"));
+                return false;
+            }
+            Some(i) => {
+                let h = &mut self.huds[i];
+                let mut s = h.saved.clone().unwrap_or_default();
+                if s.bundle_id.as_deref() != Some(bundle) {
+                    // Another app: what was known of the last one's window is no use.
+                    s = SavedHud {
+                        id: id.to_string(),
+                        bundle_id: Some(bundle.into()),
+                        app_name: name.map(Into::into),
+                        ..SavedHud::default()
+                    };
+                    h.original = None;
+                    h.launching = None;
+                    if !h.pattern_set {
+                        h.pattern = None;
+                    }
+                } else if name.is_some() {
+                    s.app_name = name.map(Into::into);
+                }
+                h.saved = Some(s);
+                self.note(format!("HUD {id}: its app is {bundle}"));
+            }
+            None => {
+                let main = self
+                    .driver
+                    .displays()
+                    .first()
+                    .map(|d| d.key.clone())
+                    .unwrap_or_default();
+                let mut h = Hud::new(id, Edge::Top, main);
+                h.start_app = true;
+                h.saved = Some(SavedHud {
+                    id: id.to_string(),
+                    bundle_id: Some(bundle.into()),
+                    app_name: name.map(Into::into),
+                    start_app: true,
+                    ..SavedHud::default()
+                });
+                self.huds.push(h);
+                self.huds.sort_by_key(|h| h.id);
+                self.note(format!("HUD {id}: a launcher for {bundle}"));
+            }
+        }
+        self.save_now();
+        self.status_menu();
+        true
     }
 
     fn chose(&mut self, c: Choice) {
@@ -2217,7 +2811,14 @@ impl<D: Driver> Manager<D> {
                 }
                 None => self.note("make a HUD: no window".into()),
             },
-            Choice::Settings => self.driver.open_settings(),
+            Choice::Settings => {
+                // Opened on the HUD whose window has the focus (R7.2).
+                let focused = self
+                    .focused_here()
+                    .and_then(|(_, w)| self.huds.iter().find(|h| h.window == Some(w)))
+                    .map(|h| h.id);
+                self.driver.open_settings(focused)
+            }
             Choice::Quit => self.quit(),
         }
     }
@@ -2225,6 +2826,7 @@ impl<D: Driver> Manager<D> {
     // MARK: The id picker (R10.6)
 
     fn open_picker(&mut self, id: HudId, auto_close: bool) {
+        self.input_elsewhere("the id picker");
         let Some(i) = self.index(id) else { return };
         self.close_mode(false);
         let h = &self.huds[i];
@@ -2317,6 +2919,23 @@ impl<D: Driver> Manager<D> {
             self.driver.activate(app);
         }
     }
+}
+
+/// The window a HUD had, found again (R2.3).
+struct Found {
+    w: WindowRef,
+    app: Pid,
+    number: u32,
+    /// How, in words.
+    how: String,
+    /// How its fingerprint scored it; none, the very window, by its number.
+    score: Option<Score>,
+}
+
+/// A slide's duration from what's kept or asked for, in milliseconds: no longer than 1000 (R4.3).
+fn duration_of(ms: u32) -> SlideDuration {
+    let ms = u64::from(ms).min(SlideDuration::MAX.as_millis() as u64);
+    SlideDuration::new(Duration::from_millis(ms)).unwrap_or_default()
 }
 
 fn places_mid(r: Rect) -> (f64, f64) {

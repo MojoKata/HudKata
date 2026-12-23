@@ -26,7 +26,8 @@ R3.4. **HudKata's keys,** all after the prefix (R10.4):
 - an arrow: makes the window that had the focus a HUD on that edge, and opens the id picker on it
   (R2.2, R10.6), or moves its HUD there;
 - **⌫**: gives that window's HUD back (R2.5);
-- **Esc**: slides out the HUD that had the focus, if it is shown, and closes HUD mode (R10.4).
+- **Esc**: slides out the HUD that had the focus, if it is shown, and closes HUD mode (R10.4);
+- **TAB**: the rolodex, every HUD as a card, to roll through and choose one (R10.7).
 
 R3.6. **The prefix** is two taps of one modifier, each pressed and let go alone within 250 ms, the
 second let go within half a second of the first: **Cmd, Cmd** by default on macOS, and **Ctrl,

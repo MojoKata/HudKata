@@ -564,16 +564,7 @@ impl HudWindow {
     }
 
     fn icon(v: &SectorView) -> Option<Retained<NSImage>> {
-        if let Some(app) = v.app
-            && let Some(running) =
-                NSRunningApplication::runningApplicationWithProcessIdentifier(app)
-        {
-            return running.icon();
-        }
-        let bundle = v.bundle.as_deref()?;
-        let ws = NSWorkspace::sharedWorkspace();
-        let url = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle))?;
-        Some(ws.iconForFile(&*url.path()?))
+        app_icon(v.app, v.bundle.as_deref())
     }
 
     fn show_rings(&mut self, sectors: &[SectorView]) {
@@ -720,4 +711,20 @@ impl HudWindow {
         }
         CATransaction::commit();
     }
+}
+
+/// An app's icon: the running one's, or, it not running, the one its bundle id names (R10.3, R10.7).
+pub fn app_icon(
+    app: Option<hudkata_core::driver::Pid>,
+    bundle: Option<&str>,
+) -> Option<Retained<NSImage>> {
+    if let Some(app) = app
+        && let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(app)
+    {
+        return running.icon();
+    }
+    let bundle = bundle?;
+    let ws = NSWorkspace::sharedWorkspace();
+    let url = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle))?;
+    Some(ws.iconForFile(&*url.path()?))
 }
