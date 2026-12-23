@@ -170,6 +170,74 @@ mod linux {
         ))
     }
 
+    /// What the Settings window says it shows (`HUDKATA_SETTINGS_REPORT`): its tab, the HUD chosen,
+    /// the HUDs changed, and where its controls are.
+    fn shows(dir: &Path) -> Value {
+        std::fs::read_to_string(dir.join("settings-report.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// Waits until the Settings window shows what `f` asks: whether it did.
+    fn shows_until(dir: &Path, mut f: impl FnMut(&Value) -> bool) -> bool {
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if f(&shows(dir)) {
+                return true;
+            }
+            sleep(100);
+        }
+        false
+    }
+
+    /// Where the Settings window `w`'s control `name` is on the screen, as it reports it: its middle,
+    /// moved by `dx` pixels from its left edge's middle if given.
+    fn control(
+        x: &X,
+        w: Window,
+        dir: &Path,
+        name: &str,
+        from_left: Option<f64>,
+    ) -> Option<(f64, f64)> {
+        let (wx, wy, _, _) = client_rect(x, w)?;
+        let r = shows(dir)["places"][name].as_array()?.clone();
+        let n = |i: usize| r.get(i).and_then(Value::as_f64);
+        let (rx, ry, rw, rh) = (n(0)?, n(1)?, n(2)?, n(3)?);
+        Some(match from_left {
+            Some(dx) => (wx + rx + dx, wy + ry + rh / 2.0),
+            None => (wx + rx + rw / 2.0, wy + ry + rh / 2.0),
+        })
+    }
+
+    /// The color at (`px`, `py`) of the Settings window `w`'s own area, in `p`, its top-level
+    /// window's picture.
+    fn pixel(
+        x: &X,
+        w: Window,
+        p: &hudkata_linux::picture::Picture,
+        px: f64,
+        py: f64,
+    ) -> Option<[u8; 3]> {
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let top = x.top_level(w)?;
+        let t = x
+            .conn
+            .translate_coordinates(w, top, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let (ix, iy) = (
+            (px + t.dst_x as f64) as usize,
+            (py + t.dst_y as f64) as usize,
+        );
+        if ix >= p.size.0 as usize || iy >= p.size.1 as usize {
+            return None;
+        }
+        let k = (iy * p.size.0 as usize + ix) * 4;
+        Some([p.pixels[k + 2], p.pixels[k + 1], p.pixels[k]])
+    }
+
     /// The Settings window's button `n` from the right (0, Save; 1, Discard): where to click it.
     fn settings_button(x: &X, w: Window, n: f64) -> Option<(f64, f64)> {
         let (wx, wy, ww, wh) = client_rect(x, w)?;
@@ -428,6 +496,7 @@ mod linux {
         Command::new(APP)
             .env("HUDKATA_REPORT", report)
             .env("HUDKATA_STORE", dir.join("kept.json"))
+            .env("HUDKATA_SETTINGS_REPORT", dir.join("settings-report.json"))
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .stdout(file(format!("hudkata-{n}.log")))
             .stderr(file(format!("hudkata-{n}.err")))
@@ -448,7 +517,7 @@ mod linux {
                 .unwrap_or_default()
                 .replace([':', '/'], "_")
         ));
-        for f in ["kept.json", "settings.json"] {
+        for f in ["kept.json", "settings.json", "settings-report.json"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
         let _ = std::fs::remove_file(&list);
@@ -519,6 +588,18 @@ mod linux {
             "↑ binds it to the top, docked",
             bound && docked,
             json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
+        );
+        // R2.3: its title pattern, learned from its window's title: seen once, the title itself.
+        let learned = run.until(|r| {
+            r.hud("1")["pattern"]
+                .as_str()
+                .is_some_and(|p| p.contains("note.txt"))
+                && r.hud("1")["patternSet"] == false
+        });
+        run.check(
+            "its title pattern starts as its window's title",
+            learned,
+            json!({ "pattern": run.hud("1")["pattern"], "title": x.title(w) }),
         );
         let picking = run.until(|r| r.state()["picking"] == "1");
         run.check(
@@ -704,6 +785,23 @@ mod linux {
             one && picture.as_ref().is_some_and(|p| p.colors(16) > 4),
             json!({ "chose": chose, "one": one, "windows": settings_windows(&x).len(), "size": picture.as_ref().map(|p| [p.size.0, p.size.1]), "colors": picture.as_ref().map(|p| p.colors(16)) }),
         );
+        // R7.2: on its Settings tab, told the HUD whose window had the focus, and on it.
+        let args = shown
+            .and_then(|s| x.pid(s))
+            .and_then(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).ok())
+            .map(|a| {
+                a.split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let on = shows_until(&dir, |v| v["tab"] == "settings" && v["chosen"] == "1");
+        run.check(
+            "it opens on its Settings tab, on the HUD whose window had the focus",
+            on && args.ends_with(&["settings".into(), "--hud".into(), "1".into()]),
+            json!({ "args": args, "shows": shows(&dir) }),
+        );
         let _ = x.activate(w);
         sleep(400);
         let again = center.is_some_and(|at| choose_settings(&x, at));
@@ -725,9 +823,62 @@ mod linux {
             json!({ "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists() }),
         );
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
-        let save = settings_windows(&x)
-            .first()
-            .and_then(|s| settings_button(&x, *s, 0.0));
+        let window = settings_windows(&x).first().copied();
+        // R7.2: the HUDs tab: the id picker, HUD 1's piece in its color and chosen, the ids no HUD
+        // has dim; its fields. Its slide set to 0 ms and to stay when the focus leaves: HUD 1 lit
+        // as changed.
+        let mut changed = false;
+        if let Some(s) = window {
+            let _ = shows_until(&dir, |v| v["places"]["tab.huds"].is_array());
+            if let Some(at) = control(&x, s, &dir, "tab.huds", None) {
+                click(&x, at);
+            }
+            let huds_tab = shows_until(&dir, |v| {
+                v["tab"] == "huds" && v["places"]["picker"].is_array()
+            });
+            sleep(800);
+            let picture = hudkata_linux::picture::picture(&x, s).ok();
+            if let Some(p) = &picture {
+                let _ = p.save_png(&dir.join("settings-huds.png"));
+            }
+            // Beside each id's text, in its piece: 1's, HUD 1's, and 2's, no HUD's.
+            let at = |c: char| {
+                let r = shows(&dir)["places"]["picker"].as_array()?.clone();
+                let n = |i: usize| r.get(i).and_then(Value::as_f64);
+                let scale = n(2)? / ((hudkata_core::picker::RADIUS + 2.0) * 2.0);
+                let (cx, cy) = (n(0)? + n(2)? / 2.0, n(1)? + n(3)? / 2.0);
+                let id = hudkata_core::id::HudId::from_char(c)?;
+                let p = hudkata_core::picker::layout()
+                    .into_iter()
+                    .find(|p| p.id == id)?;
+                pixel(
+                    &x,
+                    s,
+                    picture.as_ref()?,
+                    cx + (p.at.0 - 11.0) * scale,
+                    cy - p.at.1 * scale,
+                )
+            };
+            let (one, two) = (at('1'), at('2'));
+            let sum = |c: [u8; 3]| c.iter().map(|v| *v as u32).sum::<u32>();
+            run.check(
+                "its HUDs tab shows the id picker: HUD 1's id in its color, an id no HUD has dim",
+                huds_tab
+                    && one
+                        .zip(two)
+                        .is_some_and(|(a, b)| a[2] > a[0] && sum(a) > sum(b) + 60),
+                json!({ "shows": shows(&dir), "one": one, "two": two }),
+            );
+            if let Some(at) = control(&x, s, &dir, "slideOut", None) {
+                click(&x, at);
+            }
+            sleep(300);
+            if let Some(at) = control(&x, s, &dir, "duration", Some(1.0)) {
+                click(&x, at);
+            }
+            changed = shows_until(&dir, |v| v["changed"] == json!(["1"]));
+        }
+        let save = window.and_then(|s| settings_button(&x, s, 0.0));
         if let Some(at) = save {
             sleep(600);
             click(&x, at);
@@ -738,6 +889,71 @@ mod linux {
             opened && gone && dir.join("settings.json").exists() && entry.exists(),
             json!({ "opened": opened, "closed": gone, "settings": std::fs::read_to_string(dir.join("settings.json")).ok(), "entry": entry.exists() }),
         );
+        // R4.3, R4.7: what was changed on its HUDs tab, taken by HudKata.
+        let taken = run.until(|r| r.hud("1")["durationMs"] == 0 && r.hud("1")["slideOut"] == false);
+        run.check(
+            "HUD 1's slide set to 0 ms and to stay when the focus leaves, saved, and taken",
+            changed && taken,
+            json!({ "changed": changed, "hud": run.hud("1"), "shows": shows(&dir) }),
+        );
+        // R4.3: at 0 ms, its id shows and hides it at once: in first, if the focus going to the
+        // Settings window took it out.
+        let _ = x.activate(w);
+        sleep(400);
+        if run.hud("1")["shown"] == false {
+            prefix(&x);
+            tap(&x, ONE);
+            let _ = run.until(|r| r.hud("1")["shown"] == true);
+            sleep(600);
+        }
+        prefix(&x);
+        tap(&x, ONE);
+        let out = run.until(|r| r.hud("1")["shown"] == false);
+        sleep(400);
+        prefix(&x);
+        tap(&x, ONE);
+        let back = run.until(|r| r.hud("1")["shown"] == true);
+        let events = run.state()["events"].clone();
+        let at_once = events.as_array().is_some_and(|e| {
+            e.iter()
+                .any(|v| v.as_str().is_some_and(|s| s.contains("at once: 0 ms")))
+                && e.iter().any(|v| {
+                    v.as_str().is_some_and(|s| {
+                        s.contains("in from the top") && s.ends_with(", at once: 0 ms)")
+                    })
+                })
+        });
+        run.check(
+            "at 0 ms, its id hides it and shows it at once",
+            out && back && at_once,
+            json!({ "out": out, "back": back, "events": events }),
+        );
+        // R2.3, R7.2: a title pattern set in Settings is taken, and kept as set by hand.
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([{ "kind": "pattern", "id": "1", "pattern": "*.txt — KWrite" }])),
+            app.id(),
+        );
+        let set = run.until(|r| {
+            r.hud("1")["pattern"] == "*.txt — KWrite" && r.hud("1")["patternSet"] == true
+        });
+        run.check(
+            "a title pattern saved is taken, set by hand",
+            set,
+            run.hud("1"),
+        );
+        // Back to a slide of 200 ms, and sliding out when the focus leaves, for what follows.
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([
+                { "kind": "duration", "id": "1", "ms": 200 },
+                { "kind": "slideOut", "id": "1", "on": true }
+            ])),
+            app.id(),
+        );
+        let _ = run.until(|r| r.hud("1")["durationMs"] == 200 && r.hud("1")["slideOut"] == true);
 
         // R7.2, R3.6, R4.1: saved settings, HudKata told: HUD 1 to the left, Alt, Alt the prefix.
         save_settings(
@@ -920,10 +1136,13 @@ mod linux {
         let _ = std::fs::remove_file(&report);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
         sleep(600);
-        let _ = x.activate(w);
-        sleep(300);
-        prefix(&x);
-        tap(&x, ONE);
+        // Taken back out of sight as it starts (R2.8); if shown, its id slides it out.
+        if run.hud("1")["shown"] == true {
+            let _ = x.activate(w);
+            sleep(300);
+            prefix(&x);
+            tap(&x, ONE);
+        }
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
         terminate(again.id());
         let ended = ends(&mut again);

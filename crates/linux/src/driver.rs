@@ -1568,7 +1568,7 @@ impl Driver for LinuxDriver {
     fn load_out_of_sight(&self) -> Option<String> {
         std::fs::read_to_string(&self.out_of_sight).ok()
     }
-    fn open_settings(&mut self) {
+    fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: its window to the front, as a pager would ask.
         if let Some(child) = self.settings.as_mut()
             && matches!(child.try_wait(), Ok(None))
@@ -1585,10 +1585,15 @@ impl Driver for LinuxDriver {
             }
             return;
         }
-        // The Settings window: this program again, as `settings` (R7.2).
-        self.settings = std::env::current_exe()
-            .ok()
-            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+        // The Settings window: this program again, as `settings` (R7.2), on the focused HUD.
+        self.settings = std::env::current_exe().ok().and_then(|me| {
+            let mut c = std::process::Command::new(me);
+            c.arg("settings");
+            if let Some(id) = focused {
+                c.args(["--hud", &id.to_string()]);
+            }
+            c.spawn().ok()
+        });
     }
     fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
         use x11rb::protocol::xproto::ModMask;

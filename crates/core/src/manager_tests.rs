@@ -1186,6 +1186,278 @@ fn a_single_tap_key_can_be_the_prefix() {
     assert_eq!(m.driver().solo, None);
 }
 
+/// R4.3: a slide takes 200 ms until set; set to 500 ms, it takes that; set to 0, the HUD shows and
+/// hides at once, with no picture slid; kept across a restart.
+#[test]
+fn each_hud_slides_for_its_own_duration() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(m.driver().durations, vec![ms(200), ms(200)]);
+    let set = |m: &mut Manager<Fake>, n: u32| {
+        m.handle(Event::Requested(vec![Request::Duration {
+            id: "1".into(),
+            ms: n,
+        }]))
+    };
+    set(&mut m, 500);
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(&m.driver().durations[2..], &[ms(500), ms(500)]);
+    set(&mut m, 0);
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().durations.len(), 4, "no slide at 0 ms");
+    assert!(m.events.iter().any(|e| e.contains("at once: 0 ms")));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.contains("in from") && e.ends_with(", at once: 0 ms)"))
+    );
+    // More than 1000 ms asked for: 1000.
+    set(&mut m, 5000);
+    assert_eq!(hud(&m, '1').duration.get(), ms(1000));
+    set(&mut m, 0);
+    m.handle(Event::Quit);
+    let mut f = std::mem::take(m.driver_mut());
+    assert!(f.saved.as_deref().unwrap().contains(r#""durationMs": 0"#));
+    f.quit = false;
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(hud(&m, '1').duration.get(), Duration::ZERO);
+}
+
+/// R4.7: with Slide out when the focus leaves turned off, a HUD stays as the focus leaves it; turned
+/// on again, the focus is judged at once, and it slides out.
+#[test]
+fn a_hud_can_stay_when_the_focus_leaves() {
+    use crate::settings::Request;
+    let (mut m, _, other) = setup();
+    bind(&mut m);
+    assert!(hud(&m, '1').slide_out, "on by default");
+    let set = |m: &mut Manager<Fake>, on: bool| {
+        m.handle(Event::Requested(vec![Request::SlideOut {
+            id: "1".into(),
+            on,
+        }]))
+    };
+    set(&mut m, false);
+    wait(&mut m, 700);
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 1000);
+    assert!(hud(&m, '1').shown, "it stays");
+    assert_eq!(
+        hud(&m, '1').frame_shown(),
+        None,
+        "its frame goes with the focus"
+    );
+    assert!(m.events.iter().any(|e| e.contains("it stays, as set")));
+    assert!(
+        m.driver()
+            .saved
+            .as_deref()
+            .unwrap()
+            .contains(r#""slideOutWhenFocusLeaves": false"#)
+    );
+    set(&mut m, true);
+    wait(&mut m, 1000);
+    assert!(!hud(&m, '1').shown, "judged again: out");
+}
+
+/// R2.3: the title pattern is learned from the titles the window shows, what changes a `*`; the
+/// window gone, one matching the pattern is found by its title.
+#[test]
+fn the_title_pattern_is_learned_and_finds_the_window() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().win_mut(note).w.title = "Inbox (3) — Mail".into();
+    bind(&mut m);
+    assert_eq!(
+        hud(&m, '1').pattern.as_deref(),
+        Some("Inbox (3) — Mail"),
+        "a title seen once teaches nothing"
+    );
+    m.driver_mut().win_mut(note).w.title = "Inbox (7) — Mail".into();
+    wait(&mut m, 3100);
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Inbox (*) — Mail"));
+    assert!(
+        m.driver()
+            .saved
+            .as_deref()
+            .unwrap()
+            .contains(r#""pattern": "Inbox (*) — Mail""#)
+    );
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let elsewhere = Rect::new(300.0, 300.0, 500.0, 300.0);
+    let _drafts = m.driver_mut().add_window(TEXT, "Drafts — Mail", elsewhere);
+    let inbox = m
+        .driver_mut()
+        .add_window(TEXT, "Inbox (12) — Mail", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(inbox));
+    assert!(m.events.iter().any(|e| e.contains("by its title")));
+}
+
+/// R2.3, R7.2: a pattern set by hand wins and isn't learned over; set to none, it is learned again,
+/// from the title the window shows.
+#[test]
+fn a_pattern_set_by_hand_isnt_learned_over() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let set = |m: &mut Manager<Fake>, p: Option<&str>| {
+        m.handle(Event::Requested(vec![Request::Pattern {
+            id: "1".into(),
+            pattern: p.map(Into::into),
+        }]))
+    };
+    set(&mut m, Some("note*"));
+    assert_eq!(
+        (hud(&m, '1').pattern.as_deref(), hud(&m, '1').pattern_set),
+        (Some("note*"), true)
+    );
+    m.driver_mut().win_mut(note).w.title = "draft".into();
+    wait(&mut m, 3100);
+    assert_eq!(
+        hud(&m, '1').pattern.as_deref(),
+        Some("note*"),
+        "not learned over"
+    );
+    assert!(
+        m.driver()
+            .saved
+            .as_deref()
+            .unwrap()
+            .contains(r#""patternSet": true"#)
+    );
+    set(&mut m, Some(""));
+    assert_eq!(
+        (hud(&m, '1').pattern.as_deref(), hud(&m, '1').pattern_set),
+        (Some("draft"), false),
+        "learned again, from its title now"
+    );
+    set(&mut m, Some("x"));
+    set(&mut m, None);
+    assert!(!hud(&m, '1').pattern_set);
+    // Its window gone: learned again from the title it last had.
+    set(&mut m, Some("x"));
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    set(&mut m, None);
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("draft"));
+    // A request for a HUD there isn't: nothing.
+    m.handle(Event::Requested(vec![Request::Duration {
+        id: "9".into(),
+        ms: 0,
+    }]));
+    assert!(m.hud(id('9')).is_none());
+}
+
+/// R2.3: a window bound by its app or frame alone, its title not one the pattern stands for, starts
+/// the pattern again from its own title rather than widening it; one set by hand stays; the window
+/// its title matched widens it as ever.
+#[test]
+fn a_window_bound_without_its_title_learns_the_pattern_again() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    m.driver_mut().win_mut(note).w.title = "Inbox (3) — Mail".into();
+    bind(&mut m);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let elsewhere = Rect::new(300.0, 300.0, 500.0, 300.0);
+    let other = m.driver_mut().add_window(TEXT, "Untitled", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(other));
+    assert!(m.events.iter().any(|e| e.contains("by its app alone")));
+    assert_eq!(
+        hud(&m, '1').pattern.as_deref(),
+        Some("Untitled"),
+        "learned again, not widened"
+    );
+    assert!(m.events.iter().any(|e| e.contains("learned again")));
+    // Set by hand, it stays as set.
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: Some("Inbox*".into()),
+    }]));
+    m.driver_mut().win_mut(other).closed = true;
+    m.handle(Event::Closed(other));
+    let third = m.driver_mut().add_window(TEXT, "Notes", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(third));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Inbox*"));
+    // After a restart, a new process: its frame alone matched, so learned again from its title.
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: None,
+    }]));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Notes"));
+    m.handle(Event::Quit);
+    let mut f = std::mem::take(m.driver_mut());
+    f.quit = false;
+    f.apps.get_mut(&TEXT).unwrap().started = 999.0;
+    f.win_mut(third).w.title = "Drafts".into();
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(hud(&m, '1').window, Some(third));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Drafts"));
+}
+
+/// R2.3: a `?` or `*` in a title is the title's own in its pattern, not a wildcard: `What?` doesn't
+/// stand for `Whats`.
+#[test]
+fn a_titles_own_wildcards_are_escaped() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    m.driver_mut().win_mut(note).w.title = "What? *".into();
+    bind(&mut m);
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some(r"What\? \*"));
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let elsewhere = Rect::new(300.0, 300.0, 500.0, 300.0);
+    let whats = m.driver_mut().add_window(TEXT, "Whats up", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(whats));
+    assert!(
+        m.events.iter().any(|e| e.contains("by its app alone")),
+        "not by its title"
+    );
+    // Set by hand, then emptied: learned again from its title now, escaped too.
+    m.driver_mut().win_mut(whats).w.title = "Why?".into();
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: Some("x".into()),
+    }]));
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: None,
+    }]));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some(r"Why\?"));
+}
+
+/// R7.2: Settings opens on the HUD whose window has the focus; with none, on no HUD in particular.
+#[test]
+fn settings_open_on_the_focused_hud() {
+    let (mut m, _, other) = setup();
+    bind(&mut m);
+    m.handle(Event::Chose(Choice::Settings));
+    assert_eq!(
+        m.driver().calls.last().map(String::as_str),
+        Some("settings on HUD 1")
+    );
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::Chose(Choice::Settings));
+    assert_eq!(
+        m.driver().calls.last().map(String::as_str),
+        Some("settings")
+    );
+}
+
 /// The windows out of sight, as last written down (R2.7).
 fn away(m: &Manager<Fake>) -> Vec<crate::store::OutOfSight> {
     crate::store::read_out_of_sight(m.driver().away_file.as_deref().unwrap_or("[]"))

@@ -13,7 +13,7 @@ use crate::driver::{
     Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef, Pid,
     PressTarget, SectorView, Timer, WindowRef,
 };
-use crate::fingerprint::{self, Candidate, Fingerprint};
+use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
@@ -58,6 +58,15 @@ pub struct Hud {
     pub display: String,
     /// Pinned (R4.9).
     pub pinned: bool,
+    /// How long its slide takes (R4.3): zero, it shows and hides at once.
+    pub duration: SlideDuration,
+    /// Whether it slides out when the focus leaves its window (R4.7).
+    pub slide_out: bool,
+    /// Its title pattern (R2.3): learned from the titles its window shows, or set by hand; none until
+    /// its window's title is seen.
+    pub pattern: Option<String>,
+    /// Whether the pattern was set by hand: it is then no longer learned over.
+    pub pattern_set: bool,
     /// Its window, while it lives.
     pub window: Option<WindowRef>,
     /// Its window's app.
@@ -99,6 +108,10 @@ impl Hud {
             edge,
             display,
             pinned: false,
+            duration: SlideDuration::default(),
+            slide_out: true,
+            pattern: None,
+            pattern_set: false,
             window: None,
             app: 0,
             frame: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -153,7 +166,6 @@ pub struct Manager<D: Driver> {
     loading: bool,
     spot: Option<(Rect, bool)>,
     keyboard_watch: bool,
-    duration: SlideDuration,
     /// What happened, in words, for the end-to-end tests and a developer.
     pub events: Vec<String>,
 }
@@ -182,7 +194,6 @@ impl<D: Driver> Manager<D> {
             loading: false,
             spot: None,
             keyboard_watch: false,
-            duration: SlideDuration::default(),
             events: Vec::new(),
         }
     }
@@ -253,6 +264,10 @@ impl<D: Driver> Manager<D> {
                     "edge": h.edge.name(),
                     "display": h.display,
                     "pinned": h.pinned,
+                    "durationMs": h.duration.get().as_millis() as u64,
+                    "slideOut": h.slide_out,
+                    "pattern": h.pattern,
+                    "patternSet": h.pattern_set,
                     "bound": h.window.is_some(),
                     "shown": h.shown,
                     "away": format!("{:?}", h.away),
@@ -319,14 +334,20 @@ impl<D: Driver> Manager<D> {
             let edge = Edge::from_name(&s.edge).unwrap_or_default();
             let mut hud = Hud::new(id, edge, s.display.clone().unwrap_or_else(|| main.clone()));
             hud.pinned = s.pinned;
+            hud.duration = duration_of(s.duration_ms);
+            hud.slide_out = s.slide_out_when_focus_leaves;
+            hud.pattern = s.pattern.clone();
+            hud.pattern_set = s.pattern_set;
             hud.original = s.original.as_deref().and_then(store::frame_of);
             hud.saved = Some(s.clone());
             self.huds.push(hud);
             self.huds.sort_by_key(|h| h.id);
             match self.find(&s, true) {
-                Some((w, app, number, how)) => {
-                    let did = self.adopt(id, w, app, number, &s);
-                    self.note(format!("HUD {id} as HudKata starts: {how}; {did}"));
+                Some(found) => {
+                    let i = self.index(id).expect("loaded");
+                    self.learn_again_unless_matched(i, &found);
+                    let did = self.adopt(id, found.w, found.app, found.number, &s);
+                    self.note(format!("HUD {id} as HudKata starts: {}; {did}", found.how));
                 }
                 None => self.note(format!(
                     "HUD {id} as HudKata starts: its window isn't found; it waits"
@@ -995,7 +1016,14 @@ impl<D: Driver> Manager<D> {
         if !self.write_down(i, park) {
             return "out: not written down, so it stays".into();
         }
-        let picture = self.take_picture(i);
+        // A slide set to take no time: out of sight at once, with no picture (R4.3).
+        let at_once = self.huds[i].duration.get().is_zero();
+        let picture = if at_once {
+            self.set_picture(i, None);
+            None
+        } else {
+            self.take_picture(i)
+        };
         self.hide_frame(i);
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
@@ -1016,8 +1044,9 @@ impl<D: Driver> Manager<D> {
         if picture.is_some() {
             self.driver.overlay_shadow(true);
             self.driver.pump(0.02);
+            let duration = self.huds[i].duration.get();
             self.driver
-                .overlay_slide(win.frame, Some(edge), Direction::Out, self.duration.get());
+                .overlay_slide(win.frame, Some(edge), Direction::Out, duration);
             self.driver.overlay_hide();
         }
         self.huds[i].shown = false;
@@ -1026,6 +1055,8 @@ impl<D: Driver> Manager<D> {
         }
         let how = if picture.is_some() {
             ""
+        } else if at_once {
+            ", at once: 0 ms"
         } else {
             ", at once: no picture"
         };
@@ -1096,13 +1127,19 @@ impl<D: Driver> Manager<D> {
         }
         let edge = self.huds[i].edge;
         let display = self.display_of(i);
-        let picture = if refit { None } else { self.huds[i].picture };
+        let at_once = self.huds[i].duration.get().is_zero();
+        let picture = if refit || at_once {
+            None
+        } else {
+            self.huds[i].picture
+        };
         if let (Some((p, window_in)), Some(d)) = (picture, display.as_ref()) {
             self.driver
                 .overlay_show(d, p, window_in, target, Some(edge), true, None);
             self.driver.pump(0.02);
+            let duration = self.huds[i].duration.get();
             self.driver
-                .overlay_slide(target, None, Direction::In, self.duration.get());
+                .overlay_slide(target, None, Direction::In, duration);
         }
         let app = self.huds[i].app;
         if self.huds[i].away == Away::Parked {
@@ -1155,7 +1192,13 @@ impl<D: Driver> Manager<D> {
         self.cross_off(w);
         self.decorate(i, None);
         self.watch_keyboard();
-        let how = if picture.is_some() { "" } else { ", at once" };
+        let how = if picture.is_some() {
+            ""
+        } else if at_once {
+            ", at once: 0 ms"
+        } else {
+            ", at once"
+        };
         let away = self.huds[i].away;
         format!(
             "in from the {} ({away:?}{}{how})",
@@ -1316,7 +1359,7 @@ impl<D: Driver> Manager<D> {
 
     /// The window HUD `s` had (R2.3): while its process lives, the window with its number, on any
     /// Space; else, of its app's windows on any running copy, the one its fingerprint scores best.
-    fn find(&self, s: &SavedHud, strong_only: bool) -> Option<(WindowRef, Pid, u32, String)> {
+    fn find(&self, s: &SavedHud, strong_only: bool) -> Option<Found> {
         let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
         if s.window_number != 0
             && self.same_process(s.pid, s.started, &s.boot)
@@ -1325,17 +1368,19 @@ impl<D: Driver> Manager<D> {
             if taken.contains(&w) {
                 return None;
             }
-            return Some((
+            return Some(Found {
                 w,
-                s.pid,
-                s.window_number,
-                format!("the same window ({})", s.window_number),
-            ));
+                app: s.pid,
+                number: s.window_number,
+                how: format!("the same window ({})", s.window_number),
+                score: None,
+            });
         }
         let bundle = s.bundle_id.as_deref()?;
         let print = Fingerprint {
             document: s.document.clone(),
             title: s.title.clone(),
+            pattern: s.pattern_or_title(),
             frame: store::frame_of(&s.frame),
         };
         let mut found: Vec<(WindowRef, Pid)> = Vec::new();
@@ -1368,7 +1413,9 @@ impl<D: Driver> Manager<D> {
         if score.document {
             how.push("its document");
         }
-        if score.title {
+        if score.exact {
+            how.push("its very title");
+        } else if score.title {
             how.push("its title");
         }
         if score.frame {
@@ -1379,12 +1426,28 @@ impl<D: Driver> Manager<D> {
         } else {
             how.join(", ")
         };
-        Some((
+        Some(Found {
             w,
             app,
-            self.driver.number(w).unwrap_or(0),
-            format!("its app's window by {how}"),
-        ))
+            number: self.driver.number(w).unwrap_or(0),
+            how: format!("its app's window by {how}"),
+            score: Some(score),
+        })
+    }
+
+    /// HUD `i` bound to `found`: if its title pattern didn't match the window's title (found by its
+    /// app, document or frame alone), the pattern, unless set by hand, is learned again from the
+    /// title the window shows (R2.3), rather than widened by a title it may never have had.
+    fn learn_again_unless_matched(&mut self, i: usize, found: &Found) {
+        let h = &mut self.huds[i];
+        if h.pattern_set || found.score.is_none_or(|s| s.title) {
+            return;
+        }
+        h.pattern = None;
+        let id = h.id;
+        self.note(format!(
+            "HUD {id}: its title didn't match; its title pattern is learned again"
+        ));
     }
 
     /// A HUD's id with its window gone (R2.4): the best match bound and slid in from its edge, as
@@ -1393,7 +1456,7 @@ impl<D: Driver> Manager<D> {
         let Some(i) = self.index(id) else { return };
         let saved = self.snapshot(i);
         let found = saved.as_ref().and_then(|s| self.find(s, false));
-        let Some((w, app, _, how)) = found else {
+        let Some(found) = found else {
             let edge = self.huds[i].edge;
             if let Some(d) = self.display_of(i) {
                 self.driver.notice(
@@ -1404,8 +1467,10 @@ impl<D: Driver> Manager<D> {
             return self.note(format!("HUD {id}: its window has gone"));
         };
         let original = self.huds[i].original;
+        let (w, app) = (found.w, found.app);
         // Taken where it stands: its picture there, out of sight at once, then in from its edge.
         self.attach(i, w, app, original);
+        self.learn_again_unless_matched(i, &found);
         let park = self.others(i) > 0;
         let did = match self.driver.window(w).filter(|_| self.in_view(i)) {
             // Not written down, it can't go out of sight to slide in: it is docked where it is.
@@ -1429,7 +1494,7 @@ impl<D: Driver> Manager<D> {
                 "brought forward".into()
             }
         };
-        self.note(format!("HUD {id} bound again, {how}: {did}"));
+        self.note(format!("HUD {id} bound again, {}: {did}", found.how));
         self.save_now();
         self.status_menu();
     }
@@ -1674,6 +1739,10 @@ impl<D: Driver> Manager<D> {
             s.edge = h.edge.name().into();
             s.display = Some(h.display.clone());
             s.pinned = h.pinned;
+            s.duration_ms = h.duration.get().as_millis() as u32;
+            s.slide_out_when_focus_leaves = h.slide_out;
+            s.pattern = h.pattern.clone();
+            s.pattern_set = h.pattern_set;
             self.huds[i].saved = Some(s.clone());
             return Some(s);
         };
@@ -1688,11 +1757,22 @@ impl<D: Driver> Manager<D> {
             Some(s) => (s, self.driver.boot()),
             None => (old.started, old.boot),
         };
-        let title = win
+        let seen = win
             .as_ref()
             .map(|w| w.title.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or(old.title);
+            .filter(|t| !t.is_empty());
+        // The title pattern learned from what the window shows, unless set by hand (R2.3).
+        if let Some(t) = &seen
+            && !h.pattern_set
+        {
+            let learned = match &h.pattern {
+                Some(p) => crate::pattern::learn(p, t),
+                None => crate::pattern::escape(t),
+            };
+            self.huds[i].pattern = Some(learned);
+        }
+        let h = &self.huds[i];
+        let title = seen.unwrap_or(old.title);
         let s = SavedHud {
             id: h.id.to_string(),
             edge: h.edge.name().into(),
@@ -1707,6 +1787,10 @@ impl<D: Driver> Manager<D> {
             document: win.and_then(|w| w.document).or(old.document),
             frame: store::kept(h.frame),
             original: h.original.map(store::kept),
+            pattern: h.pattern.clone(),
+            pattern_set: h.pattern_set,
+            duration_ms: h.duration.get().as_millis() as u32,
+            slide_out_when_focus_leaves: h.slide_out,
         };
         let h = &mut self.huds[i];
         h.number = number;
@@ -2038,6 +2122,9 @@ impl<D: Driver> Manager<D> {
         if self.early(i) {
             return;
         }
+        if !self.huds[i].slide_out {
+            return self.note(format!("HUD {id}: the focus left it; it stays, as set"));
+        }
         self.note(format!("HUD {id}: the focus left it; sliding out"));
         let did = self.slide_out(i);
         self.note(format!("HUD {id}: {did}"));
@@ -2173,21 +2260,61 @@ impl<D: Driver> Manager<D> {
         self.note(format!("settings: prefix {key:?}"));
     }
 
-    /// The changes to HUDs the Settings window asked for (R7.2), made as their menu choices would;
-    /// one for a HUD that's gone, nothing.
+    /// The changes to HUDs the Settings window asked for (R7.2): the edge, the display and the pin
+    /// made as their menu choices would, the rest set; one for a HUD that's gone, nothing.
     fn requested(&mut self, requests: &[crate::settings::Request]) {
+        use crate::settings::Request;
         for r in requests {
-            let pinned = r
-                .id()
-                .and_then(|id| self.index(id))
-                .is_some_and(|i| self.huds[i].pinned);
-            if let Some(c) = r
-                .choice(pinned)
-                .filter(|c| c.hud().and_then(|id| self.index(id)).is_some())
-            {
-                self.chose(c);
+            let Some((id, i)) = r.id().and_then(|id| Some((id, self.index(id)?))) else {
+                continue;
+            };
+            match r {
+                Request::Duration { ms, .. } => {
+                    self.huds[i].duration = duration_of(*ms);
+                    self.note(format!("HUD {id}: its slide takes {} ms", ms.min(&1000)));
+                }
+                Request::SlideOut { on, .. } => {
+                    self.huds[i].slide_out = *on;
+                    self.note(format!(
+                        "HUD {id}: {} when the focus leaves",
+                        if *on { "slides out" } else { "stays" }
+                    ));
+                    // Turned on, the focus is judged at once, as when the pin is taken away.
+                    if *on {
+                        self.focus_moved(id);
+                    }
+                }
+                Request::Pattern { pattern, .. } => {
+                    let by_hand = pattern.as_deref().filter(|p| !p.is_empty());
+                    let h = &mut self.huds[i];
+                    h.pattern_set = by_hand.is_some();
+                    h.pattern = match by_hand {
+                        Some(p) => Some(p.to_string()),
+                        // Learned again, from the title its window shows now, or last showed.
+                        None => h
+                            .window
+                            .and_then(|w| self.driver.window(w))
+                            .map(|w| w.title)
+                            .filter(|t| !t.is_empty())
+                            .or_else(|| h.saved.as_ref().map(|s| s.title.clone()))
+                            .map(|t| crate::pattern::escape(&t)),
+                    };
+                    self.note(format!(
+                        "HUD {id}: its title pattern {}",
+                        match by_hand {
+                            Some(p) => format!("set: {p}"),
+                            None => "learned".into(),
+                        }
+                    ));
+                }
+                _ => {
+                    if let Some(c) = r.choice(self.huds[i].pinned) {
+                        self.chose(c);
+                    }
+                }
             }
         }
+        self.save_now();
     }
 
     fn chose(&mut self, c: Choice) {
@@ -2217,7 +2344,14 @@ impl<D: Driver> Manager<D> {
                 }
                 None => self.note("make a HUD: no window".into()),
             },
-            Choice::Settings => self.driver.open_settings(),
+            Choice::Settings => {
+                // Opened on the HUD whose window has the focus (R7.2).
+                let focused = self
+                    .focused_here()
+                    .and_then(|(_, w)| self.huds.iter().find(|h| h.window == Some(w)))
+                    .map(|h| h.id);
+                self.driver.open_settings(focused)
+            }
             Choice::Quit => self.quit(),
         }
     }
@@ -2317,6 +2451,23 @@ impl<D: Driver> Manager<D> {
             self.driver.activate(app);
         }
     }
+}
+
+/// The window a HUD had, found again (R2.3).
+struct Found {
+    w: WindowRef,
+    app: Pid,
+    number: u32,
+    /// How, in words.
+    how: String,
+    /// How its fingerprint scored it; none, the very window, by its number.
+    score: Option<Score>,
+}
+
+/// A slide's duration from what's kept or asked for, in milliseconds: no longer than 1000 (R4.3).
+fn duration_of(ms: u32) -> SlideDuration {
+    let ms = u64::from(ms).min(SlideDuration::MAX.as_millis() as u64);
+    SlideDuration::new(Duration::from_millis(ms)).unwrap_or_default()
 }
 
 fn places_mid(r: Rect) -> (f64, f64) {

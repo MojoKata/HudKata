@@ -60,7 +60,9 @@ def job_log(run):
     job = next((j for j in jobs if j["name"] == JOB), None)
     if not job or job["conclusion"] != "success":
         return None
-    return gh("run", "view", "--repo", REPO, "--job", str(job["databaseId"]), "--log")
+    # The job's own log through the API: `gh run view --job ... --log` refuses while the run's other
+    # jobs still run, though this one has passed.
+    return gh("api", "--allow-escape-sequences", f"repos/{REPO}/actions/jobs/{job['databaseId']}/logs")
 
 
 def master_run():
