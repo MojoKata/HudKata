@@ -1461,22 +1461,13 @@ impl Driver for LinuxDriver {
                 };
                 rolodex::picture_look(&pixels, size, h.depth != 32, rect).map(|l| (l, rect))
             });
-            let (look, rect) = match look {
-                Some(l) => l,
-                None => {
-                    let rect = stage.fitted(None);
-                    let icon = self.icon_for(c.app, c.bundle.as_deref());
-                    let Some(look) = rolodex::icon_look(c.id, icon.as_ref(), rect) else {
-                        continue;
-                    };
-                    (look, rect)
-                }
-            };
-            cards.push(Card {
-                id: c.id,
-                look,
-                rect,
+            let full = stage.fitted(None);
+            let look = look.or_else(|| {
+                let icon = self.icon_for(c.app, c.bundle.as_deref());
+                rolodex::icon_look(c.id, icon.as_ref(), full).map(|l| (l, full))
             });
+            // A card for every one of the core's, in its order, a plain one if need be.
+            cards.push(Card::new(c.id, look, full));
         }
         match RolodexUi::open(
             &self.x,
@@ -1489,7 +1480,11 @@ impl Driver for LinuxDriver {
                 self.grab_keyboard(r.windows().0);
                 self.rolodex = Some(r);
             }
-            Err(e) => eprintln!("HudKata: no rolodex: {e}"),
+            Err(e) => {
+                // The core's rolodex closes too: it never waits on one that isn't there.
+                eprintln!("HudKata: no rolodex: {e}");
+                post(Event::RolodexResigned);
+            }
         }
     }
     fn roll_rolodex(&mut self, by: i32) {

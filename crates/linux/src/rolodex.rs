@@ -42,6 +42,20 @@ pub struct Card {
     pub rect: Rect,
 }
 
+impl Card {
+    /// HUD `id`'s card: its look and where that is in its box; none to be had, a plain navy card
+    /// filling `full`, its box, so the cards are always one for each of the core's, in its order, and
+    /// a click or the card in front is the HUD the core has there.
+    pub fn new(id: HudId, look: Option<(Pixmap, Rect)>, full: Rect) -> Self {
+        let (look, rect) = look.unwrap_or_else(|| {
+            let mut plain = Pixmap::new(1, 1).expect("a pixel");
+            plain.fill(tiny_skia::Color::from_rgba8(NAVY.0, NAVY.1, NAVY.2, 255));
+            (plain, full)
+        });
+        Self { id, look, rect }
+    }
+}
+
 /// A window's picture as a card's look: `pixels` as the X server gives them (blue, green, red, then
 /// alpha, premultiplied, or unused if `opaque`), `size` pixels, made `to` in size.
 pub fn picture_look(pixels: &[u8], size: (u16, u16), opaque: bool, to: Rect) -> Option<Pixmap> {
@@ -605,6 +619,22 @@ mod tests {
             .iter()
             .fold((255, 0), |(lo, hi), (_, a)| (lo.min(*a), hi.max(*a)));
         assert!(hi - lo <= 2, "alpha {lo} to {hi}: {seen:?}");
+    }
+
+    /// R10.7: a card with no look to be had is still a card, a plain navy one filling its box, so a
+    /// click on it is its HUD's.
+    #[test]
+    fn a_card_with_no_look_is_plain_navy() {
+        let (s, area) = stage();
+        let full = s.fitted(None);
+        let card = Card::new(id('7'), None, full);
+        assert_eq!((card.id, card.rect), (id('7'), full));
+        let c = draw(&mut Fonts::new(), &s, area, &[card], 0.0).unwrap();
+        let px = at(&c, area, mid(&s.quad(&s.pose(0.0), full)));
+        assert_eq!(px, NAVY);
+        let (look, rect) = solid(&s, (800.0, 500.0), Rgba(200, 30, 30, 255));
+        let card = Card::new(id('7'), Some((look, rect)), full);
+        assert_eq!((card.rect, card.look.width()), (rect, rect.w as u32));
     }
 
     /// R10.7: a picture's look, the X server's blue-green-red made red-green-blue, sized to its card.
