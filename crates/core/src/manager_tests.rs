@@ -1501,3 +1501,22 @@ fn after_a_crash_a_window_shown_again_is_waited_for_on_the_screen() {
     let hidden = at(&format!("hide {TEXT}"));
     assert!(shown.is_some() && shown < on && on < hidden, "{calls:?}");
 }
+
+/// R2.7, R5.2: a window parked, then its app hidden once a panel let the keyboard go, closes: the app
+/// is shown again as the window is crossed off.
+#[test]
+fn closing_a_window_parked_with_its_app_hidden_shows_the_app() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert!(m.driver().app_hidden(TEXT) && away(&m)[0].parked && away(&m)[0].app_hidden);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    assert!(hud(&m, '1').window.is_none());
+    assert!(!m.driver().app_hidden(TEXT), "shown again");
+    assert!(away(&m).is_empty());
+}

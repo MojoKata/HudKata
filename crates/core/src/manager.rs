@@ -1288,13 +1288,15 @@ impl<D: Driver> Manager<D> {
     }
 
     /// HUD `i`'s window has gone: closed, or its app quit (R2.3). The HUD keeps its id and fingerprint
-    /// and waits for its id (R2.4); an app HudKata hid for it is shown again.
+    /// and waits for its id (R2.4); an app HudKata hid for it is shown again, as is one it hid while
+    /// the window was parked (R5.2).
     fn lose(&mut self, i: usize, why: &str) {
         let Some(w) = self.huds[i].window else { return };
         self.snapshot(i);
         self.driver.unwatch(w);
-        if !self.huds[i].shown && self.huds[i].away == Away::AppHidden {
-            self.driver.set_app_hidden(self.huds[i].app, false);
+        let h = &self.huds[i];
+        if !h.shown && (h.away == Away::AppHidden || h.hidden_while_parked) {
+            self.driver.set_app_hidden(h.app, false);
         }
         self.cross_off(w);
         self.hide_frame(i);
