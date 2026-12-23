@@ -340,10 +340,12 @@ jobs:
       # puts it in the `dev` draft on a push to master
       - name: The release build
         run: cargo build --release --package hudkata-app
+      # Pillow 12.3, the newest for Ubuntu 22.04's Python 3.10 (13 needs 3.11); it draws the icon as
+      # the Mac's 13.0 does, pixel for pixel
       - name: Packaging tools
         run: |
           python3 -m venv "$RUNNER_TEMP/pack"
-          "$RUNNER_TEMP/pack/bin/pip" install --quiet pillow==13.0.0
+          "$RUNNER_TEMP/pack/bin/pip" install --quiet pillow==12.3.0
       - name: Package the app
         env:
           PACK_PYTHON: ${{ runner.temp }}/pack/bin/python
