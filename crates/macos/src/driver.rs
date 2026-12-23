@@ -1,7 +1,7 @@
 //! The core's driver on macOS (A2): the [`Driver`] trait over the pieces of this crate.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
@@ -29,11 +29,31 @@ use crate::pickerui::Picker;
 use crate::still::{self, Image};
 use crate::{ax, displays, menus, timers, windows};
 
+/// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
+/// so a crash or a power loss leaves the old file or the new one, never part of one (R2.7).
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("json.new");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // The rename itself to the disk too, where the system lets a folder be synced.
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
 /// The driver.
 pub struct MacDriver {
     mtm: MainThreadMarker,
     start: Instant,
     store: PathBuf,
+    /// The windows out of sight, written down (R2.7).
+    out_of_sight: PathBuf,
     numbers: HashMap<WindowRef, u32>,
     pictures: HashMap<u64, Image>,
     next_picture: u64,
@@ -47,12 +67,14 @@ pub struct MacDriver {
 }
 
 impl MacDriver {
-    /// The driver, its settings file at `store`.
-    pub fn new(mtm: MainThreadMarker, store: PathBuf) -> Self {
+    /// The driver, its settings file at `store`, the windows it has out of sight written down in
+    /// `out_of_sight` (R2.7).
+    pub fn new(mtm: MainThreadMarker, store: PathBuf, out_of_sight: PathBuf) -> Self {
         Self {
             mtm,
             start: Instant::now(),
             store,
+            out_of_sight,
             numbers: HashMap::new(),
             pictures: HashMap::new(),
             next_picture: 0,
@@ -172,6 +194,11 @@ impl Driver for MacDriver {
         };
         (app > 0 && got == size)
             .then(|| info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
+    }
+    fn boot(&self) -> String {
+        // A process's start is the time of day the system noted as it started, which a change to the
+        // clock after doesn't move: no boot to count from.
+        String::new()
     }
 
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
@@ -447,6 +474,12 @@ impl Driver for MacDriver {
     }
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
+    }
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String> {
+        write_whole(&self.out_of_sight, text).map_err(|e| e.to_string())
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        std::fs::read_to_string(&self.out_of_sight).ok()
     }
     fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: brought to the front.

@@ -323,8 +323,14 @@ pub trait Driver {
     fn bundle(&self, app: Pid) -> Option<String>;
     /// The running apps with bundle id `bundle`.
     fn apps_with(&self, bundle: &str) -> Vec<Pid>;
-    /// When `app` started, in seconds since 1970; none, no such process.
+    /// When `app` started, in seconds, as a time that a change to the clock (NTP stepping it, the user
+    /// setting it) doesn't move: on macOS since 1970, as the system noted it at the start; on Linux
+    /// since the boot named by [`Driver::boot`]. None, no such process. Only kept and compared, to
+    /// know a pid is still the same process (R2.3, R2.7).
     fn started(&self, app: Pid) -> Option<f64>;
+    /// The boot that [`Driver::started`] counts from (Linux's `boot_id`); empty where it doesn't
+    /// count from one (macOS).
+    fn boot(&self) -> String;
 
     /// `app`'s focused window, or else its main window.
     fn focused_window(&self, app: Pid) -> Option<WindowRef>;
@@ -421,6 +427,12 @@ pub trait Driver {
     fn save(&mut self, text: &str);
     /// Reads it.
     fn load(&self) -> Option<String>;
+    /// Writes the file of the windows out of sight (R2.7), beside the settings file, whole and to the
+    /// disk before it returns: a window goes out of sight only once it is written down. An error,
+    /// why it couldn't be: the file is as it was.
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String>;
+    /// Reads it.
+    fn load_out_of_sight(&self) -> Option<String>;
     /// Opens the Settings window (R7.2): a program of its own, which writes the settings and tells
     /// HudKata to read them again, on `focused`'s HUD, the one whose window had the focus, if any.
     /// One at a time: while the one it opened runs, its window is brought to the front instead.

@@ -1,7 +1,8 @@
 //! HudKata's HUDs and HUD mode, on any platform, through its [`Driver`]: binding a window (R2.2),
 //! sliding it out and in (R3.2, R4, R5), keeping it docked (R2.6), the focus (R3.3, R4.7), HUD mode
 //! (R10), the id picker (R10.6), the menus (R7.1, R10.3), displays (R4.1, R6), the HUDs kept across a
-//! restart (R1.4, R2.3, R2.8), and quitting (R7.3).
+//! restart (R1.4, R2.3, R2.8), the windows out of sight written down, and brought back after a crash
+//! (R2.7), and quitting (R7.3).
 //!
 //! The manager is handed one [`Event`] at a time. A call to the driver that waits (a slide) lets the
 //! platform run meanwhile; what happens then reaches the manager after, as events of their own.
@@ -19,7 +20,7 @@ use crate::places::{self, Display, HUD_WINDOW};
 use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
 use crate::slide::{Direction, Edge, SlideDuration};
-use crate::store::{self, SavedHud};
+use crate::store::{self, OutOfSight, SavedHud};
 use crate::toggle::{State, Toggle, toggle};
 
 /// A focus change settles in a quarter second (R4.7).
@@ -160,6 +161,8 @@ pub struct Manager<D: Driver> {
     picker_gen: u64,
     picker_at: Option<(f64, f64)>,
     last_saved: Option<String>,
+    /// The windows out of sight, each with how to bring it back, as written down (R2.7).
+    away: Vec<(WindowRef, OutOfSight)>,
     loading: bool,
     spot: Option<(Rect, bool)>,
     keyboard_watch: bool,
@@ -187,6 +190,7 @@ impl<D: Driver> Manager<D> {
             picker_gen: 0,
             picker_at: None,
             last_saved: None,
+            away: Vec::new(),
             loading: false,
             spot: None,
             keyboard_watch: false,
@@ -298,10 +302,12 @@ impl<D: Driver> Manager<D> {
 
     // MARK: Starting and quitting
 
-    /// HudKata starts: the HUD window placed, the HUDs kept taken back (R2.8), the menu bar item's
-    /// menu, and the looks every few seconds.
+    /// HudKata starts: the HUD window placed, the windows a HudKata that crashed left out of sight
+    /// brought back (R2.7), the HUDs kept taken back (R2.8), the menu bar item's menu, and the looks
+    /// every few seconds.
     pub fn start(&mut self) {
         self.place_hud_window();
+        self.bring_back_left_out_of_sight();
         if let Some(text) = self.driver.load() {
             self.load(&text);
         }
@@ -951,8 +957,15 @@ impl<D: Driver> Manager<D> {
             .count()
     }
 
-    /// Out of sight: parked, or its app hidden (R5.2); always parked where the platform doesn't hide
-    /// apps.
+    /// HUD `i`'s window written down as it will go out of sight, by [`Self::put_out_of_sight`] with
+    /// `park` (R2.7): false, it couldn't be, and mustn't go.
+    fn write_down(&mut self, i: usize, park: bool) -> bool {
+        let parks = park || !self.driver.hides_apps();
+        self.remember_away(i, parks, !parks)
+    }
+
+    /// Out of sight, once written down ([`Self::write_down`]): parked, or its app hidden (R5.2);
+    /// always parked where the platform doesn't hide apps.
     fn put_out_of_sight(&mut self, i: usize, park: bool) -> f64 {
         let w = self.huds[i].window.expect("bound");
         let app = self.huds[i].app;
@@ -992,6 +1005,17 @@ impl<D: Driver> Manager<D> {
         let had_focus = self.has_focus(i);
         self.huds[i].frame = win.frame;
         self.huds[i].number = number;
+        let others = self.others(i);
+        let ours = self.driver.our_app();
+        let app = self.huds[i].app;
+        let holder = self.driver.keyboard_app();
+        let panel_holds = holder.is_some_and(|k| k != app && k != ours)
+            && self.driver.frontmost_app() == Some(app);
+        let park = others > 0 || panel_holds;
+        // Written down before anything goes (R2.7): not written, it stays in view.
+        if !self.write_down(i, park) {
+            return "out: not written down, so it stays".into();
+        }
         // A slide set to take no time: out of sight at once, with no picture (R4.3).
         let at_once = self.huds[i].duration.get().is_zero();
         let picture = if at_once {
@@ -1001,12 +1025,6 @@ impl<D: Driver> Manager<D> {
             self.take_picture(i)
         };
         self.hide_frame(i);
-        let others = self.others(i);
-        let ours = self.driver.our_app();
-        let app = self.huds[i].app;
-        let holder = self.driver.keyboard_app();
-        let panel_holds = holder.is_some_and(|k| k != app && k != ours)
-            && self.driver.frontmost_app() == Some(app);
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
         let display = self.display_of(i);
@@ -1016,9 +1034,10 @@ impl<D: Driver> Manager<D> {
                 .overlay_show(d, p, window_in, win.frame, None, false, Some(w));
             self.driver.pump(0.03);
         }
-        let park = others > 0 || panel_holds;
         let gone = self.put_out_of_sight(i, park);
-        if park && others == 0 {
+        // Its app hidden once the panel lets the keyboard go, where the platform hides apps: where it
+        // doesn't, there is nothing to do then, nor to write down.
+        if park && others == 0 && self.driver.hides_apps() {
             self.huds[i].hide_when_free = holder;
         }
         let edge = self.huds[i].edge;
@@ -1170,6 +1189,7 @@ impl<D: Driver> Manager<D> {
         let h = &mut self.huds[i];
         h.shown = true;
         h.last_slide_end = self.driver.now();
+        self.cross_off(w);
         self.decorate(i, None);
         self.watch_keyboard();
         let how = if picture.is_some() {
@@ -1228,6 +1248,9 @@ impl<D: Driver> Manager<D> {
         if self.driver.app_hidden(self.huds[i].app) {
             self.huds[i].away = Away::AppHidden;
         } else {
+            if !self.remember_away(i, true, false) {
+                return;
+            }
             self.huds[i].away = Away::Parked;
             let spot = self.driver.parking_spot(&self.driver.displays());
             self.driver.set_position(w, spot.0, spot.1);
@@ -1281,6 +1304,7 @@ impl<D: Driver> Manager<D> {
         self.huds[i].hidden_while_parked = false;
         self.driver.set_app_hidden(self.huds[i].app, false);
         self.huds[i].shown = true;
+        self.cross_off(w);
     }
 
     // MARK: Giving back (R2.5), and windows gone (R2.3, R2.4)
@@ -1309,14 +1333,17 @@ impl<D: Driver> Manager<D> {
     }
 
     /// HUD `i`'s window has gone: closed, or its app quit (R2.3). The HUD keeps its id and fingerprint
-    /// and waits for its id (R2.4); an app HudKata hid for it is shown again.
+    /// and waits for its id (R2.4); an app HudKata hid for it is shown again, as is one it hid while
+    /// the window was parked (R5.2).
     fn lose(&mut self, i: usize, why: &str) {
         let Some(w) = self.huds[i].window else { return };
         self.snapshot(i);
         self.driver.unwatch(w);
-        if !self.huds[i].shown && self.huds[i].away == Away::AppHidden {
-            self.driver.set_app_hidden(self.huds[i].app, false);
+        let h = &self.huds[i];
+        if !h.shown && (h.away == Away::AppHidden || h.hidden_while_parked) {
+            self.driver.set_app_hidden(h.app, false);
         }
+        self.cross_off(w);
         self.hide_frame(i);
         self.set_picture(i, None);
         let h = &mut self.huds[i];
@@ -1335,8 +1362,7 @@ impl<D: Driver> Manager<D> {
     fn find(&self, s: &SavedHud, strong_only: bool) -> Option<Found> {
         let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
         if s.window_number != 0
-            && let Some(started) = self.driver.started(s.pid)
-            && (started - s.started).abs() < 1.0
+            && self.same_process(s.pid, s.started, &s.boot)
             && let Some(w) = self.driver.window_numbered(s.pid, s.window_number)
         {
             if taken.contains(&w) {
@@ -1445,12 +1471,13 @@ impl<D: Driver> Manager<D> {
         // Taken where it stands: its picture there, out of sight at once, then in from its edge.
         self.attach(i, w, app, original);
         self.learn_again_unless_matched(i, &found);
+        let park = self.others(i) > 0;
         let did = match self.driver.window(w).filter(|_| self.in_view(i)) {
-            Some(win) => {
+            // Not written down, it can't go out of sight to slide in: it is docked where it is.
+            Some(win) if self.write_down(i, park) => {
                 if self.take_picture(i).is_none() {
                     self.set_picture(i, None);
                 }
-                let park = self.others(i) > 0;
                 self.put_out_of_sight(i, park);
                 self.huds[i].shown = false;
                 let docked = self
@@ -1459,7 +1486,7 @@ impl<D: Driver> Manager<D> {
                 self.huds[i].frame = docked;
                 self.slide_in(i)
             }
-            None => {
+            _ => {
                 self.dock(i);
                 self.driver.raise(w);
                 self.driver.activate(app);
@@ -1501,7 +1528,15 @@ impl<D: Driver> Manager<D> {
             h.parked_at = if parked { now } else { None };
             h.shown = false;
             if !h.pinned {
-                return format!("taken back out of sight ({:?})", h.away);
+                // Parked, it is HudKata's to bring back; its app hidden may be the user's doing, so
+                // isn't written down to show.
+                if !parked || self.remember_away(i, true, false) {
+                    return format!("taken back out of sight ({:?})", self.huds[i].away);
+                }
+                self.restore(i);
+                self.dock(i);
+                self.decorate(i, None);
+                return "taken back out of sight, not written down: brought back".into();
             }
             self.restore(i);
             self.dock(i);
@@ -1518,27 +1553,180 @@ impl<D: Driver> Manager<D> {
             self.watch_keyboard();
             return "taken back, pinned: shown".into();
         }
-        self.stow(i);
+        if !self.stow(i) {
+            self.decorate(i, None);
+            self.watch_keyboard();
+            return "taken back, not written down: shown".into();
+        }
         format!("taken back, then out of sight ({:?})", self.huds[i].away)
     }
 
     /// Out of sight with no slide (R2.8): a picture for the next slide in, then parked, or, an app's
-    /// only window, its app hidden.
-    fn stow(&mut self, i: usize) {
-        let Some(w) = self.huds[i].window else { return };
-        let Some(win) = self.driver.window(w) else {
-            return;
+    /// only window, its app hidden. False, it couldn't be written down (R2.7), and stays.
+    fn stow(&mut self, i: usize) -> bool {
+        let Some(w) = self.huds[i].window else {
+            return true;
         };
-        self.hide_frame(i);
+        let Some(win) = self.driver.window(w) else {
+            return true;
+        };
         self.huds[i].frame = win.frame;
+        let park = self.others(i) > 0;
+        if !self.write_down(i, park) {
+            return false;
+        }
+        self.hide_frame(i);
         if self.take_picture(i).is_none() {
             self.set_picture(i, None);
         }
-        let park = self.others(i) > 0;
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
         self.put_out_of_sight(i, park);
         self.huds[i].shown = false;
+        true
+    }
+
+    // MARK: Out of sight, written down (R2.7)
+
+    /// Whether `pid` is still the process that started at `started`, in `boot` (R2.3): the driver's
+    /// start is one a change to the clock doesn't move.
+    fn same_process(&self, pid: Pid, started: f64, boot: &str) -> bool {
+        boot == self.driver.boot()
+            && self
+                .driver
+                .started(pid)
+                .is_some_and(|s| (s - started).abs() < 1.0)
+    }
+
+    /// HUD `i`'s window written down as out of sight, before it is: parked, its app hidden, or both,
+    /// and where it showed. False, the list couldn't be written: the list is as it was, the user is
+    /// told why, and the window mustn't go.
+    ///
+    /// A write is the file and its folder synced to the disk, which the slide waits for: some
+    /// milliseconds on an SSD (5 ms at the median, 11 at most, on a Linux VM's XFS), more on a busy
+    /// or spinning disk. So the list is written only when what it says changes: an entry as it was
+    /// isn't written again.
+    fn remember_away(&mut self, i: usize, parked: bool, app_hidden: bool) -> bool {
+        let h = &self.huds[i];
+        let Some(w) = h.window else { return true };
+        let entry = OutOfSight {
+            pid: h.app,
+            started: self.driver.started(h.app).unwrap_or(0.0),
+            boot: self.driver.boot(),
+            window_number: self.driver.number(w).unwrap_or(h.number),
+            title: self.driver.window(w).map(|w| w.title).unwrap_or_default(),
+            parked,
+            app_hidden,
+            frame: store::kept(h.frame),
+        };
+        if self.away.iter().any(|(x, e)| *x == w && *e == entry) {
+            return true;
+        }
+        let was = self.away.clone();
+        self.away.retain(|(x, _)| *x != w);
+        self.away.push((w, entry));
+        let Err(why) = self.write_away() else {
+            return true;
+        };
+        self.away = was;
+        let id = self.huds[i].id;
+        let text = format!("HUD {id}: can't remember it out of sight: {why}");
+        if let Some(d) = self.display_of(i) {
+            let at = places::notice(&d, self.huds[i].edge);
+            self.driver.notice(&text, at);
+        }
+        self.note(text);
+        false
+    }
+
+    /// `w` crossed off, back in view or gone.
+    fn cross_off(&mut self, w: WindowRef) {
+        let before = self.away.len();
+        self.away.retain(|(x, _)| *x != w);
+        if self.away.len() != before {
+            self.write_away_or_say();
+        }
+    }
+
+    fn write_away(&mut self) -> Result<(), String> {
+        let list: Vec<OutOfSight> = self.away.iter().map(|(_, e)| e.clone()).collect();
+        self.driver
+            .save_out_of_sight(&store::write_out_of_sight(&list))
+    }
+
+    /// The list written, as a window back in view is crossed off: not written, the window is in view
+    /// all the same, and a HudKata after a crash brings back what is in view already; it is noted.
+    fn write_away_or_say(&mut self) {
+        if let Err(why) = self.write_away() {
+            self.note(format!(
+                "the windows out of sight couldn't be written: {why}"
+            ));
+        }
+    }
+
+    /// As HudKata starts, the windows a HudKata before it left out of sight (it crashed, or the
+    /// computer lost power) brought back into view, each still there: its app shown, and, parked,
+    /// moved back where it showed and listed again. Then the list is empty.
+    fn bring_back_left_out_of_sight(&mut self) {
+        let Some(text) = self.driver.load_out_of_sight() else {
+            return;
+        };
+        let list = store::read_out_of_sight(&text);
+        if list.is_empty() {
+            return;
+        }
+        let displays = self.driver.displays();
+        for e in list {
+            let title = &e.title;
+            let w = (e.window_number != 0)
+                .then(|| self.driver.window_numbered(e.pid, e.window_number))
+                .flatten();
+            // Its process by its start; or, should that not match, by its owning the window still,
+            // with the title it had: a window number isn't another process's while its own lives.
+            let owns = w.is_some_and(|w| {
+                self.driver
+                    .window(w)
+                    .is_some_and(|win| win.app == e.pid && win.title == e.title)
+            });
+            if !owns && !self.same_process(e.pid, e.started, &e.boot) {
+                self.note(format!(
+                    "{title}, left out of sight: its app has gone, as HudKata starts"
+                ));
+                continue;
+            }
+            if e.app_hidden {
+                self.driver.set_app_hidden(e.pid, false);
+            }
+            match w {
+                Some(w) if e.parked => {
+                    if let Some(f) = store::frame_of(&e.frame) {
+                        let f = places::in_sight(&displays, f);
+                        self.set_frame(w, f);
+                        self.driver.wait_moved(w, None, Some((f.x, f.y)));
+                    }
+                    self.driver.set_listed(w, true);
+                }
+                Some(_) => {}
+                None if e.app_hidden => {}
+                None => {
+                    self.note(format!(
+                        "{title}, left out of sight: its window has gone, as HudKata starts"
+                    ));
+                    continue;
+                }
+            }
+            // The app says it's shown before its window is on the screen again: waited for, so
+            // the HUD that takes it back (R2.8) has its picture.
+            if e.app_hidden
+                && let Some(w) = w
+            {
+                self.driver.wait_on_screen(w, true, 0.5);
+            }
+            self.note(format!(
+                "{title}, left out of sight: back into view as HudKata starts"
+            ));
+        }
+        self.write_away_or_say();
     }
 
     // MARK: Kept across a restart (R1.4)
@@ -1565,6 +1753,10 @@ impl<D: Driver> Manager<D> {
             h.number
         };
         let old = h.saved.clone().unwrap_or_default();
+        let (started, boot) = match self.driver.started(h.app) {
+            Some(s) => (s, self.driver.boot()),
+            None => (old.started, old.boot),
+        };
         let seen = win
             .as_ref()
             .map(|w| w.title.clone())
@@ -1587,7 +1779,8 @@ impl<D: Driver> Manager<D> {
             display: Some(h.display.clone()),
             pinned: h.pinned,
             pid: h.app,
-            started: self.driver.started(h.app).unwrap_or(old.started),
+            started,
+            boot,
             window_number: number,
             bundle_id: self.driver.bundle(h.app).or(old.bundle_id),
             title,
@@ -1856,11 +2049,14 @@ impl<D: Driver> Manager<D> {
                 {
                     let (app, id) = (h.app, h.id);
                     self.huds[i].hide_when_free = None;
-                    self.driver.set_app_hidden(app, true);
-                    self.huds[i].hidden_while_parked = true;
-                    self.note(format!(
-                        "HUD {id}: the panel let the keyboard go; its app hidden"
-                    ));
+                    // Not written down, it stays parked, its app not hidden (R2.7).
+                    if self.remember_away(i, true, true) {
+                        self.driver.set_app_hidden(app, true);
+                        self.huds[i].hidden_while_parked = true;
+                        self.note(format!(
+                            "HUD {id}: the panel let the keyboard go; its app hidden"
+                        ));
+                    }
                 }
                 continue;
             }

@@ -4,13 +4,14 @@
 //! events ([`keys`]), a window's picture from the Composite extension ([`picture`]), the slide in
 //! HudKata's overlay ([`overlay`], [`slide`]), staying docked ([`docked`]), and HudKata's own windows,
 //! drawn in Rust ([`draw`], [`panel`]): the HUD window ([`hudwindow`]), a HUD's frame, the id picker
-//! and a sector's label ([`views`]).
+//! and a sector's label ([`views`]); and an app's icon when its window carries none ([`icons`]).
 #![cfg(target_os = "linux")]
 
 pub mod docked;
 pub mod draw;
 pub mod driver;
 pub mod hudwindow;
+pub mod icons;
 pub mod keys;
 pub mod overlay;
 pub mod panel;

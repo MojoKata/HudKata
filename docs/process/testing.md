@@ -131,8 +131,11 @@ its `ci` job is the one check the master branch requires.
   pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
-  panicked. It ends with the Settings window (`hudkata settings`): it opens, Discard closes it with
-  nothing written, and Save writes the settings and closes it. Then it packages HudKata's `.dmg`
+  panicked. Killed with SIGKILL, as a crash would end it, with HUD 5 out of sight, HudKata leaves
+  TextEdit hidden and written down; started again, it shows TextEdit first, then HUD 5 takes it out
+  of sight again (R2.7, R2.8). It ends with the Settings window (`hudkata settings`): it opens,
+  Discard closes it with nothing written, and Save writes the settings and closes it. Then it
+  packages HudKata's `.dmg`
   (`packaging/package.sh`), so a change that breaks the packaging fails before it merges, and checks
   Start at login on the app as installed, in Applications: turned on, read back from the system
   (`SMAppService`), and turned off (`hudkata --login`).
@@ -160,10 +163,24 @@ its `ci` job is the one check the master branch requires.
   taken and made once, and at the bottom its tab dragged up makes it taller, still docked; Alt, Alt
   and then Scroll Lock, tapped once, become the prefix; with the
   keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
-  leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the HUD window's menu brings the window back, and so does
-  SIGTERM, as at logout.
+  leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the
+  HUD window's menu brings the window back, and so does SIGTERM, as at logout. Killed with SIGKILL,
+  as a crash would end it, with HUD 1 out of sight, the window stays out of sight and written down
+  (R2.7); started again, HudKata brings it back first, then HUD 1 takes it out of sight again (R2.8);
+  killed again, with its HUDs' file gone too, the list alone brings KWrite's window back into view,
+  in the taskbar, and is left empty.
+  Then it builds HudKata's AppImage (`packaging/appimage.sh`), so a change that breaks the
+  packaging fails before it merges, and starts it once in the session (`packaging/appimage-check.sh`:
+  it answers whether it starts at login, puts up its HUD window, and quits on SIGTERM), keeping it
+  as `hudkata-appimage`, which the `dev` job puts in the `dev` draft on a push to master.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
+- **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
+  Plasma 6.6's KWin on X11, in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
+  (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run
+  by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
+  measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
+  through its desktop file, as KDE Frameworks 6's apps set none on their window (A4.1).
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
