@@ -171,13 +171,17 @@ pub enum Timer {
 /// What the platform tells HudKata.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// The modifiers held changed, anywhere (R3.6).
-    Flags(Modifiers),
+    /// The modifiers held changed, anywhere (R3.6), at the time the system stamped the key with:
+    /// the prefix's taps are timed by when the keys moved, never by when the core gets to them, as
+    /// a slow draw or a busy queue can hold an event back past a tap's time. Any clock the system
+    /// keeps for its input, the same for every `Flags` and `Solo`; only the prefix compares them.
+    Flags(Modifiers, Duration),
     /// A key went down, anywhere.
     KeyDown,
-    /// The single-tap prefix's key went down (true) or up, anywhere (R3.6): the driver takes it
-    /// from the apps once told ([`Driver::set_solo`]), and reports no `KeyDown` for it.
-    Solo(crate::prefix::Solo, bool),
+    /// The single-tap prefix's key went down (true) or up, anywhere (R3.6), at the time the system
+    /// stamped it with, as for `Flags`: the driver takes it from the apps once told
+    /// ([`Driver::set_solo`]), and reports no `KeyDown` for it.
+    Solo(crate::prefix::Solo, bool, Duration),
     /// The HUD window clicked (R10.1).
     HudWindowClick,
     /// The HUD window right-clicked (R10.1).

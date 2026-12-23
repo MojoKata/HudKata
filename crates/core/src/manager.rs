@@ -443,18 +443,18 @@ impl<D: Driver> Manager<D> {
     /// Handles one event.
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::Flags(held) => {
-                let now = self.driver.now();
-                if self.prefix.as_mut().is_some_and(|p| p.flags(held, now)) {
+            // Timed by when the keys moved, which the event says: handled late (a slow draw before
+            // it), a quick tap is still one.
+            Event::Flags(held, at) => {
+                if self.prefix.as_mut().is_some_and(|p| p.flags(held, at)) {
                     self.prefixed();
                 }
             }
-            Event::Solo(key, down) => {
-                let now = self.driver.now();
+            Event::Solo(key, down, at) => {
                 if self
                     .prefix
                     .as_mut()
-                    .is_some_and(|p| p.solo_key(key, down, now))
+                    .is_some_and(|p| p.solo_key(key, down, at))
                 {
                     self.prefixed();
                 }

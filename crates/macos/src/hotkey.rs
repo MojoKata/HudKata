@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
+use std::time::Duration;
 
 use hudkata_core::driver::Event;
 use hudkata_core::prefix::Solo;
@@ -53,6 +54,7 @@ unsafe extern "C" {
     ) -> OSStatus;
     fn UnregisterEventHotKey(key: EventHotKeyRef) -> OSStatus;
     fn GetEventKind(event: EventRef) -> u32;
+    fn GetEventTime(event: EventRef) -> f64;
 }
 
 /// `keyb`: the keyboard's events.
@@ -73,8 +75,12 @@ thread_local! {
 extern "C" fn handle(_: EventHandlerCallRef, event: EventRef, _: *mut c_void) -> OSStatus {
     // SAFETY: the event the system hands the handler, for the call.
     let kind = unsafe { GetEventKind(event) };
+    // SAFETY: the same. Its time, seconds since the system started, as an `NSEvent`'s: the tap is
+    // timed by when the key moved, not by when the core gets to it (R3.6).
+    let time = unsafe { GetEventTime(event) };
     if let Some((key, _)) = TAKEN.get() {
-        post(Event::Solo(key, kind == PRESSED));
+        let at = Duration::try_from_secs_f64(time).unwrap_or_default();
+        post(Event::Solo(key, kind == PRESSED, at));
     }
     0
 }

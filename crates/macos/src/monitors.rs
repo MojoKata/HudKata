@@ -5,6 +5,7 @@
 
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use block2::RcBlock;
 use hudkata_core::driver::Event;
@@ -52,7 +53,10 @@ fn observe(
 }
 
 fn flags(e: &NSEvent) {
-    post(Event::Flags(draw::modifiers(e.modifierFlags())));
+    // At the event's own time, seconds since the system started: the prefix's taps are timed by when
+    // the keys moved, not by when the core, busy, gets to them (R3.6).
+    let at = Duration::try_from_secs_f64(e.timestamp()).unwrap_or_default();
+    post(Event::Flags(draw::modifiers(e.modifierFlags()), at));
 }
 
 /// Starts listening.

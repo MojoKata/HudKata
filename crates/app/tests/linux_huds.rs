@@ -81,6 +81,25 @@ mod linux {
             }
             false
         }
+
+        /// Waits until HUD mode is `open`, or not: whether it was.
+        fn mode(&self, open: bool) -> bool {
+            self.until(|r| r.state()["modeOpen"] == open)
+        }
+
+        /// Waits until HudKata has taken `prefix` as the prefix, from the settings (its note says
+        /// so last): whether it did.
+        fn prefix_is(&self, prefix: &str) -> bool {
+            let want = format!("settings: prefix {prefix}");
+            self.until(|r| {
+                r.state()["events"].as_array().is_some_and(|e| {
+                    e.iter()
+                        .rev()
+                        .find_map(|n| n.as_str().filter(|n| n.starts_with("settings: ")))
+                        == Some(want.as_str())
+                })
+            })
+        }
     }
 
     fn sleep(ms: u64) {
@@ -98,12 +117,25 @@ mod linux {
         double(x, CONTROL_L);
     }
 
-    /// A double tap of `keysym`.
+    /// A double tap of `keysym`, timed by the X server (each tap 40 ms, 120 ms apart), whatever
+    /// keeps this test from running: done once the server has typed it.
     fn double(x: &X, keysym: u32) {
-        tap(x, keysym);
-        sleep(120);
-        tap(x, keysym);
-        sleep(300);
+        if let Some(code) = keys::code_of(x, keysym) {
+            let _ = keys::taps(x, code, 2);
+        }
+    }
+
+    /// Activates `w`, and waits until it is the active window: whether it was.
+    fn activate(x: &X, w: Window) -> bool {
+        let _ = x.activate(w);
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if x.active() == Some(w) {
+                return true;
+            }
+            sleep(50);
+        }
+        false
     }
 
     /// Writes `settings`, and `requests` in a file of their own, as the Settings window would, and
@@ -578,10 +610,9 @@ mod linux {
         );
 
         // R2.2, R10.4: Ctrl, Ctrl and ↑ bind KWrite to the top; its id picker opens; Return closes it.
-        let _ = x.activate(w);
-        sleep(400);
+        activate(&x, w);
         prefix(&x);
-        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        let opened = run.mode(true);
         run.check(
             "Ctrl, Ctrl opens HUD mode",
             opened,
@@ -623,9 +654,9 @@ mod linux {
 
         // R3.2: Ctrl, Ctrl and 1 slide it out, parked past the display and unlisted; again, back in.
         sleep(600);
-        let _ = x.activate(w);
-        sleep(300);
+        activate(&x, w);
         prefix(&x);
+        let opened = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|r| r.hud("1")["shown"] == false)
             && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
@@ -633,17 +664,18 @@ mod linux {
         let unlisted = x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR);
         run.check(
             "its id slides it out, parked past the display, out of the taskbar",
-            out && unlisted,
-            json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w) }),
+            opened && out && unlisted,
+            json!({ "opened": opened, "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w) }),
         );
         sleep(600);
         prefix(&x);
+        let opened = run.mode(true);
         tap(&x, ONE);
         let back = run.until(|r| r.hud("1")["shown"] == true)
             && run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw && f.y.abs() < 2.0));
         run.check(
             "again, it slides back in, docked at the top",
-            back && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR),
+            opened && back && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR),
             json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
         );
 
@@ -736,7 +768,7 @@ mod linux {
         });
         if let Some((hx, hy, hw, hh)) = spot {
             click(&x, (hx + hw / 2.0, hy + hh / 2.0));
-            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            let opened = run.mode(true);
             run.check(
                 "a click on the HUD window opens HUD mode",
                 opened,
@@ -761,7 +793,7 @@ mod linux {
             );
             point(&x, (hx - 600.0, hy - 400.0));
             prefix(&x);
-            let closed = run.until(|r| r.state()["modeOpen"] == false);
+            let closed = run.mode(false);
             run.check(
                 "the prefix again closes it",
                 closed,
@@ -906,19 +938,21 @@ mod linux {
         );
         // R4.3: at 0 ms, its id shows and hides it at once: in first, if the focus going to the
         // Settings window took it out.
-        let _ = x.activate(w);
-        sleep(400);
+        activate(&x, w);
         if run.hud("1")["shown"] == false {
             prefix(&x);
+            let _ = run.mode(true);
             tap(&x, ONE);
             let _ = run.until(|r| r.hud("1")["shown"] == true);
             sleep(600);
         }
         prefix(&x);
+        let _ = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|r| r.hud("1")["shown"] == false);
         sleep(400);
         prefix(&x);
+        let _ = run.mode(true);
         tap(&x, ONE);
         let back = run.until(|r| r.hud("1")["shown"] == true);
         let events = run.state()["events"].clone();
@@ -1009,9 +1043,9 @@ mod linux {
         );
         sleep(400);
         double(&x, ALT_L);
-        let alt = run.until(|r| r.state()["modeOpen"] == true);
+        let alt = run.mode(true);
         double(&x, ALT_L);
-        let _ = run.until(|r| r.state()["modeOpen"] == false);
+        let _ = run.mode(false);
         prefix(&x);
         sleep(800);
         let ctrl_not = run.state()["modeOpen"] == false;
@@ -1023,11 +1057,11 @@ mod linux {
 
         // R3.6: Scroll Lock, tapped once, as the prefix.
         save_settings(&dir, json!({ "prefix": "scrolllock" }), None, app.id());
-        sleep(600);
+        let _ = run.prefix_is("Some(Once(ScrollLock))");
         tap(&x, SCROLL_LOCK);
-        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        let opened = run.mode(true);
         tap(&x, SCROLL_LOCK);
-        let closed = run.until(|r| r.state()["modeOpen"] == false);
+        let closed = run.mode(false);
         prefix(&x);
         sleep(800);
         let ctrl_not = run.state()["modeOpen"] == false;
@@ -1039,11 +1073,11 @@ mod linux {
 
         // Back to Ctrl, Ctrl.
         save_settings(&dir, json!({ "prefix": "ctrl" }), None, app.id());
-        sleep(400);
+        let _ = run.prefix_is("Some(Twice(Ctrl))");
         prefix(&x);
-        let back = run.until(|r| r.state()["modeOpen"] == true);
+        let back = run.mode(true);
         prefix(&x);
-        let _ = run.until(|r| r.state()["modeOpen"] == false);
+        let _ = run.mode(false);
         run.check("Ctrl, Ctrl is the prefix again", back, json!(null));
 
         // R10.1: a menu needs the keyboard: while another client holds it, none opens.
@@ -1072,9 +1106,9 @@ mod linux {
 
         // R7.3, R10.1: Quit HudKata in the HUD window's menu (a right click) brings its window back.
         sleep(400);
-        let _ = x.activate(w);
-        sleep(300);
+        activate(&x, w);
         prefix(&x);
+        let _ = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
         // A desktop's panel along the bottom, mapped after HudKata: the work area ends above it, and
@@ -1146,9 +1180,9 @@ mod linux {
         sleep(600);
         // Taken back out of sight as it starts (R2.8); if shown, its id slides it out.
         if run.hud("1")["shown"] == true {
-            let _ = x.activate(w);
-            sleep(300);
+            activate(&x, w);
             prefix(&x);
+            let _ = run.mode(true);
             tap(&x, ONE);
         }
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
@@ -1281,6 +1315,7 @@ mod linux {
             .into_iter()
             .any(|c| x.title(c).contains("KWrite"));
         prefix(&x);
+        let _ = run.mode(true);
         tap(&x, TWO);
         let bound = run.until(|r| r.hud("2")["bound"] == true && r.hud("2")["shown"] == true);
         let started = x.clients().into_iter().find(|c| {
@@ -1406,18 +1441,18 @@ mod linux {
         };
         let _ = x.move_to(w2, 500, 400);
         sleep(300);
-        let _ = x.activate(w2);
-        sleep(400);
+        activate(x, w2);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, DOWN);
         let bound = run.until(|r| r.hud("2")["bound"] == true && r.hud("2")["edge"] == "bottom");
         let _ = run.until(|r| r.state()["picking"] == "2");
         tap(x, RETURN);
         let _ = run.until(|r| r.state()["picking"].is_null());
         sleep(600);
-        let _ = x.activate(w2);
-        sleep(300);
+        activate(x, w2);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, TWO);
         let out = run.until(|r| r.hud("2")["shown"] == false);
         run.check(
@@ -1428,6 +1463,7 @@ mod linux {
 
         sleep(600);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, TAB);
         let open = run.until(|r| {
             let s = rolodex_state(r);
@@ -1477,12 +1513,14 @@ mod linux {
 
         sleep(600);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, TAB);
         let open = run.until(|r| !r.state()["rolodex"].is_null());
         tap(x, ESCAPE);
         let esc = run.until(|r| r.state()["rolodex"].is_null());
         sleep(400);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, TAB);
         let again = run.until(|r| !r.state()["rolodex"].is_null());
         click(x, (20.0, x.size.1 as f64 / 2.0));
@@ -1495,9 +1533,9 @@ mod linux {
 
         // A click on HUD 2's card, behind HUD 1's: its top left shows past it.
         sleep(400);
-        let _ = x.activate(w2);
-        sleep(300);
+        activate(x, w2);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, TAB);
         let _ = run.until(|r| rolodex_state(r)["selected"] == "1");
         sleep(300);
@@ -1524,10 +1562,12 @@ mod linux {
         // HUD 2 back in, given back; HUD 1 in view, as before.
         sleep(600);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, TWO);
         let _ = run.until(|r| r.hud("2")["shown"] == true);
         sleep(600);
         prefix(x);
+        let _ = run.mode(true);
         tap(x, BACKSPACE);
         let gone = run.until(|r| r.hud("2").is_null());
         let _ = second.kill();
@@ -1535,6 +1575,7 @@ mod linux {
         sleep(400);
         if run.hud("1")["shown"] == false {
             prefix(x);
+            let _ = run.mode(true);
             tap(x, ONE);
             let _ = run.until(|r| r.hud("1")["shown"] == true);
         }

@@ -254,20 +254,19 @@ mod linux {
             json!(keys.as_ref().err().map(|e| e.to_string())),
         );
         if let (Ok(mut keys), Some(ctrl)) = (keys, keys::code_of(&x, CONTROL_L)) {
-            let start = Instant::now();
+            // Read once both taps are typed, as a busy HudKata would: timed by the X server's
+            // stamps, they are still the prefix.
             let mut prefix = Prefix::new(Modifier::Ctrl);
-            let _ = keys::tap(&x, ctrl);
-            std::thread::sleep(Duration::from_millis(120));
-            let _ = keys::tap(&x, ctrl);
+            let _ = keys::taps(&x, ctrl, 2);
             let mut fired = false;
-            let mut heard = 0;
+            let mut heard = Vec::new();
             let end = Instant::now() + Duration::from_secs(2);
             while Instant::now() < end && !fired {
                 match x.conn.poll_for_event() {
                     Ok(Some(e)) => match keys.read(&e) {
-                        Some(Raw::Flags(held)) => {
-                            heard += 1;
-                            fired = prefix.flags(held, start.elapsed());
+                        Some(Raw::Flags(held, at)) => {
+                            heard.push(at.as_millis() as u64);
+                            fired = prefix.flags(held, at);
                         }
                         Some(Raw::KeyDown) => prefix.key(),
                         Some(Raw::Press | Raw::Solo(..)) => {}
@@ -279,7 +278,7 @@ mod linux {
             run.check(
                 "Ctrl, Ctrl is the prefix",
                 fired,
-                json!({ "events": heard }),
+                json!({ "events": heard.len(), "ms": heard.iter().map(|t| t.saturating_sub(heard[0])).collect::<Vec<_>>() }),
             );
         }
 

@@ -34,10 +34,16 @@ slide.
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
-- **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode and the
-  id picker take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw events reach it
-  during its own grab too (2.0's didn't), and leaves a modifier's own key presses to the prefix, as
-  the Mac never sends them as keys. A window is known to the core by its client window's X id, which
+- **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode, the id
+  picker and the rolodex take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw
+  events reach it during its own grab too (2.0's didn't), the X server's times on them, and leaves a modifier's own key presses to the prefix, as
+  the Mac never sends them as keys. The prefix's taps are timed by the time the X server stamped
+  each key with (its 32-bit milliseconds read as one clock, across their wrap), never by when the
+  core gets to it: HudKata draws on the thread that reads the keys, so a sector's label or the rings
+  drawn between a tap's press and its release can hold the release back past a tap's 250 ms, and a
+  quick Ctrl, Ctrl was missed (linux_huds's "the prefix again closes it", now and then on a busy
+  runner, Dec 22). The end-to-end tests' taps are timed by the X server too, XTEST holding each
+  event back as asked. A window is known to the core by its client window's X id, which
   lasts as long as the window does. Popup menus (the HUD window's, a sector's, a tab's) are HudKata's
   own panels, navy with a lit row, holding the mouse and keyboard while open: at the mouse, kept in
   the usable part (`_NET_WORKAREA`, a panel's strut left out) of the display under it; if another
