@@ -113,6 +113,23 @@ pub struct Fake {
     pub solo: Option<crate::prefix::Solo>,
     /// Sizes as many apps do: no taller than fits on the display below where the window is.
     pub holds_to_display: bool,
+    /// The apps that can be started, by bundle id: what each is once started.
+    pub installed: BTreeMap<String, Installed>,
+    /// The window each running app shows when asked for one, by its process.
+    pub on_reopen: BTreeMap<Pid, (String, Rect)>,
+}
+
+/// An app that can be started, in the fake.
+#[derive(Clone, Debug, Default)]
+pub struct Installed {
+    /// Its process, once started.
+    pub pid: Pid,
+    /// Its name.
+    pub name: String,
+    /// The window it shows as it starts; none, it shows none until asked.
+    pub window: Option<(String, Rect)>,
+    /// The window it shows when asked for one.
+    pub reopen: Option<(String, Rect)>,
 }
 
 impl Fake {
@@ -313,6 +330,27 @@ impl Driver for Fake {
             .filter(|(_, a)| a.bundle == bundle)
             .map(|(p, _)| *p)
             .collect()
+    }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        self.call(format!("start {bundle}"));
+        let Some(i) = self.installed.get(bundle).cloned() else {
+            return false;
+        };
+        self.app(i.pid, &i.name);
+        self.apps.get_mut(&i.pid).expect("just added").bundle = bundle.into();
+        if let Some((title, frame)) = i.window {
+            self.add_window(i.pid, &title, frame);
+        }
+        if let Some(w) = i.reopen {
+            self.on_reopen.insert(i.pid, w);
+        }
+        true
+    }
+    fn reopen(&mut self, app: Pid, bundle: &str) {
+        self.call(format!("reopen {app} {bundle}"));
+        if let Some((title, frame)) = self.on_reopen.remove(&app) {
+            self.add_window(app, &title, frame);
+        }
     }
     fn started(&self, app: Pid) -> Option<f64> {
         self.apps.get(&app).map(|a| a.started)

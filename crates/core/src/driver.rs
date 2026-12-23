@@ -153,6 +153,9 @@ pub enum Timer {
     Repark(HudId),
     /// A look at which app has the keyboard, while a HUD is shown (R4.7).
     Keyboard,
+    /// A look for the window of the HUD whose app HudKata started, or asked for a window (R2.4): the
+    /// wait's number, which stays with the HUD if its id changes.
+    Launch(u64),
     /// The HUDs written, if they changed (R1.4).
     Save,
     /// A look at where the Dock is (R10.1).
@@ -321,8 +324,17 @@ pub trait Driver {
     fn app_name(&self, app: Pid) -> Option<String>;
     /// `app`'s bundle id.
     fn bundle(&self, app: Pid) -> Option<String>;
-    /// The running apps with bundle id `bundle`.
+    /// The running apps with bundle id `bundle`: on Linux, a `WM_CLASS`, or a desktop entry's id,
+    /// whose windows' `WM_CLASS` it names; with the copies HudKata started that show no window yet.
     fn apps_with(&self, bundle: &str) -> Vec<Pid>;
+    /// Starts the app `bundle` (R2.4): on macOS by its bundle id; on Linux its desktop entry's
+    /// `Exec`, without its field codes, the entry found by its id or by the `WM_CLASS` it names.
+    /// Whether it could be.
+    fn start_app(&mut self, bundle: &str) -> bool;
+    /// Asks `app`, a running copy of `bundle`, for a window, as a click on its Dock icon does
+    /// (R2.4): on macOS the reopen event; on Linux its minimized window shown, else its desktop
+    /// entry's `Exec` run again.
+    fn reopen(&mut self, app: Pid, bundle: &str);
     /// When `app` started, in seconds since 1970; none, no such process.
     fn started(&self, app: Pid) -> Option<f64>;
 

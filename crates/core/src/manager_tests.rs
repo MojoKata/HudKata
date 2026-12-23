@@ -633,8 +633,8 @@ fn a_tiled_drag_keeps_its_size() {
     assert_eq!(frame(&m, note), Rect::new(420.0, 25.0, 600.0, 400.0));
 }
 
-/// R2.3, R2.4: a closed window's HUD waits; its id binds the best match and slides it in, or says
-/// it has gone.
+/// R2.3, R2.4: a closed window's HUD waits; its id binds the best match and slides it in, or, its
+/// app running with no window, asks it for one, and says it has gone if none comes in 10 s.
 #[test]
 fn a_closed_window_is_found_again_or_noticed() {
     let (mut m, note, _) = setup();
@@ -645,6 +645,17 @@ fn a_closed_window_is_found_again_or_noticed() {
     assert!(hud(&m, '1').window.is_none());
     assert!(!m.driver().app_hidden(TEXT), "its app shown again");
     press(&mut m, Key::Char('1'));
+    assert!(
+        m.driver()
+            .calls
+            .contains(&"reopen 10 com.example.TextEdit".to_string()),
+        "its app asked for a window"
+    );
+    assert!(hud(&m, '1').launching());
+    wait(&mut m, 9_800);
+    assert!(m.driver().notices.is_empty(), "waited for");
+    wait(&mut m, 400);
+    assert!(!hud(&m, '1').launching());
     assert_eq!(
         m.driver().notices,
         vec!["HUD 1: its window has gone".to_string()]
@@ -1374,4 +1385,419 @@ fn settings_open_on_the_focused_hud() {
         m.driver().calls.last().map(String::as_str),
         Some("settings")
     );
+}
+
+// MARK: Launchers (R2.4)
+
+const KWRITE: i32 = 30;
+const KWRITE_APP: &str = "org.kde.kwrite.desktop";
+
+/// KWrite, not running, as it can be started: showing `window` as it starts, and `reopen` when asked
+/// for one.
+fn installed(m: &mut Manager<Fake>, window: Option<&str>, reopen: Option<&str>) {
+    let at = Rect::new(250.0, 200.0, 500.0, 300.0);
+    m.driver_mut().installed.insert(
+        KWRITE_APP.into(),
+        crate::fake::Installed {
+            pid: KWRITE,
+            name: "KWrite".into(),
+            window: window.map(|t| (t.into(), at)),
+            reopen: reopen.map(|t| (t.into(), at)),
+        },
+    );
+}
+
+/// A launcher for KWrite at `c`, as the Settings window asks for one, with the requests after it.
+fn launcher(m: &mut Manager<Fake>, c: char, after: Vec<crate::settings::Request>) {
+    let mut asked = vec![crate::settings::Request::Launcher {
+        id: c.to_string(),
+        app: KWRITE_APP.into(),
+        name: Some("KWrite".into()),
+    }];
+    asked.extend(after);
+    m.handle(Event::Requested(asked));
+}
+
+fn the_window_titled(m: &Manager<Fake>, title: &str) -> WindowRef {
+    m.driver()
+        .windows
+        .iter()
+        .find(|(_, w)| w.w.title == title && !w.closed)
+        .map(|(r, _)| *r)
+        .expect("the window")
+}
+
+/// R2.4, R7.2: a launcher, set up by a request, is a HUD with no window, its app known and started
+/// when it isn't running; its id starts the app and slides its first window in, docked on its edge.
+#[test]
+fn a_launchers_id_starts_its_app_and_slides_its_window_in() {
+    let (mut m, _, _) = setup();
+    installed(&mut m, Some("Untitled — KWrite"), None);
+    launcher(&mut m, '2', vec![]);
+    let h = hud(&m, '2');
+    assert!(h.window.is_none() && h.start_app);
+    assert_eq!((h.edge, h.display.as_str()), (Edge::Top, "main"));
+    assert_eq!(h.bundle(), Some(KWRITE_APP));
+    let saved = m.driver().saved.clone().unwrap();
+    assert!(saved.contains(r#""startApp": true"#), "{saved}");
+    assert!(saved.contains(r#""appName": "KWrite""#));
+    let line = |m: &Manager<Fake>| match &m.driver().status[0] {
+        MenuEntry::Item { title, .. } => title.clone(),
+        MenuEntry::Separator => String::new(),
+    };
+    assert_eq!(
+        line(&m),
+        "2  KWrite",
+        "its app, in the menu bar item's menu"
+    );
+    press(&mut m, Key::Char('2'));
+    assert!(m.driver().calls.contains(&format!("start {KWRITE_APP}")));
+    assert!(hud(&m, '2').launching());
+    assert!(m.report().contains(r#""launching":true"#));
+    wait(&mut m, 250);
+    let w = the_window_titled(&m, "Untitled — KWrite");
+    let h = hud(&m, '2');
+    assert_eq!(h.window, Some(w));
+    assert!(h.shown && !h.launching());
+    assert_eq!(h.app, KWRITE);
+    assert_eq!(frame(&m, w), Rect::new(470.0, 25.0, 500.0, 300.0), "docked");
+    assert_eq!(h.original, Some(Rect::new(250.0, 200.0, 500.0, 300.0)));
+    assert!(m.driver().calls.iter().any(|c| c.starts_with("slide In")));
+    assert!(m.driver().notices.is_empty());
+    // Bound, it keeps the app as chosen, and its name.
+    let saved = m.driver().saved.clone().unwrap();
+    assert!(
+        saved.contains(&format!(r#""bundleID": "{KWRITE_APP}""#)),
+        "{saved}"
+    );
+    assert!(line(&m).starts_with("2  KWrite"));
+    // Its id now slides it out and in as any HUD's.
+    m.driver_mut().focus(KWRITE, Some(w));
+    press(&mut m, Key::Char('2'));
+    assert!(!hud(&m, '2').shown);
+}
+
+/// R2.4: the app running, a launcher binds its front-most window that matches its title pattern,
+/// else its front-most window; a minimized one isn't a candidate.
+#[test]
+fn a_launcher_binds_the_front_most_window_matching_its_pattern() {
+    use crate::settings::Request;
+    let (mut m, _, _) = setup();
+    m.driver_mut().app(KWRITE, "KWrite");
+    m.driver_mut().apps.get_mut(&KWRITE).unwrap().bundle = KWRITE_APP.into();
+    let at = Rect::new(300.0, 300.0, 400.0, 300.0);
+    let old = m.driver_mut().add_window(KWRITE, "old.txt — KWrite", at);
+    let inbox = m.driver_mut().add_window(KWRITE, "inbox.txt — KWrite", at);
+    let hidden = m.driver_mut().add_window(KWRITE, "todo.txt — KWrite", at);
+    m.driver_mut().win_mut(hidden).w.minimized = true;
+    let front = m.driver_mut().add_window(KWRITE, "Untitled — KWrite", at);
+    let pattern = |p: &str| Request::Pattern {
+        id: "2".into(),
+        pattern: Some(p.into()),
+    };
+    launcher(&mut m, '2', vec![pattern("*.txt — KWrite")]);
+    press(&mut m, Key::Char('2'));
+    assert_eq!(
+        hud(&m, '2').window,
+        Some(inbox),
+        "the front-most that matches"
+    );
+    launcher(&mut m, '3', vec![]);
+    press(&mut m, Key::Char('3'));
+    assert_eq!(hud(&m, '3').window, Some(front), "the front-most");
+    launcher(&mut m, '4', vec![pattern("todo*")]);
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "4".into(),
+        pattern: Some("todo*".into()),
+    }]));
+    press(&mut m, Key::Char('4'));
+    assert_eq!(
+        hud(&m, '4').window,
+        Some(old),
+        "a minimized match isn't one: the front-most left"
+    );
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("start ")));
+}
+
+/// R2.4: an app HudKata started that shows no window is asked for one, once it has run a while.
+#[test]
+fn an_app_started_showing_no_window_is_asked_for_one() {
+    let (mut m, _, _) = setup();
+    installed(&mut m, None, Some("Untitled — KWrite"));
+    launcher(&mut m, '2', vec![]);
+    press(&mut m, Key::Char('2'));
+    let asked = |m: &Manager<Fake>| {
+        m.driver()
+            .calls
+            .contains(&format!("reopen {KWRITE} {KWRITE_APP}"))
+    };
+    wait(&mut m, 2_900);
+    assert!(!asked(&m), "not yet");
+    assert!(hud(&m, '2').launching());
+    wait(&mut m, 500);
+    assert!(asked(&m));
+    let w = the_window_titled(&m, "Untitled — KWrite");
+    wait(&mut m, 250);
+    assert_eq!(hud(&m, '2').window, Some(w));
+    assert!(hud(&m, '2').shown);
+    assert!(m.driver().notices.is_empty());
+}
+
+/// R2.4: no window 10 s after the app was asked for one, the short notice; pressed meanwhile, it is
+/// still waited for, and the app isn't started twice.
+#[test]
+fn no_window_in_ten_seconds_is_the_notice() {
+    let (mut m, _, _) = setup();
+    installed(&mut m, None, None);
+    launcher(&mut m, '2', vec![]);
+    press(&mut m, Key::Char('2'));
+    wait(&mut m, 1_000);
+    press(&mut m, Key::Char('2'));
+    let starts = |m: &Manager<Fake>| {
+        m.driver()
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("start "))
+            .count()
+    };
+    assert_eq!(starts(&m), 1, "waited for, not started again");
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 2: its window is waited for")
+    );
+    // Asked at 3 s, then waited for 10 s more.
+    wait(&mut m, 11_500);
+    assert!(m.driver().notices.is_empty());
+    assert!(hud(&m, '2').launching());
+    wait(&mut m, 1_000);
+    assert_eq!(
+        m.driver().notices,
+        vec!["HUD 2: its window has gone".to_string()]
+    );
+    assert!(!hud(&m, '2').launching());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 2: no window came in 10 s")
+    );
+    // A window shown later waits for the id: it isn't bound by itself.
+    m.driver_mut()
+        .add_window(KWRITE, "late", Rect::new(0.0, 100.0, 300.0, 200.0));
+    wait(&mut m, 1_000);
+    assert!(hud(&m, '2').window.is_none());
+}
+
+/// R2.4: with Start the app off, or an app that can't be started, the notice at once.
+#[test]
+fn not_started_its_the_notice_at_once() {
+    use crate::settings::Request;
+    let (mut m, _, _) = setup();
+    launcher(&mut m, '2', vec![]);
+    press(&mut m, Key::Char('2'));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == &format!("HUD 2: its app, {KWRITE_APP}, couldn't be started"))
+    );
+    assert_eq!(m.driver().notices.len(), 1, "not installed: the notice");
+    installed(&mut m, Some("Untitled — KWrite"), None);
+    m.handle(Event::Requested(vec![Request::StartApp {
+        id: "2".into(),
+        on: false,
+    }]));
+    assert!(!hud(&m, '2').start_app);
+    assert!(
+        !m.driver().saved.clone().unwrap().contains(r#""startApp""#),
+        "off, as it is by default"
+    );
+    press(&mut m, Key::Char('2'));
+    assert_eq!(m.driver().notices.len(), 2, "off: the notice");
+    assert_eq!(
+        m.driver()
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("start "))
+            .count(),
+        1,
+        "not started"
+    );
+}
+
+/// R2.4: any HUD can start its app: one whose app quit, set to, starts it again and binds the window
+/// that matches.
+#[test]
+fn a_hud_whose_app_quit_starts_it_when_set_to() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    assert!(!hud(&m, '1').start_app, "off by default");
+    m.handle(Event::Requested(vec![Request::StartApp {
+        id: "1".into(),
+        on: true,
+    }]));
+    assert!(hud(&m, '1').start_app);
+    m.driver_mut().win_mut(note).closed = true;
+    m.driver_mut().apps.remove(&TEXT);
+    m.handle(Event::AppQuit(TEXT));
+    // TextEdit, started again, restores its window, and opens another in front of it.
+    let at = Rect::new(500.0, 400.0, 600.0, 400.0);
+    m.driver_mut().installed.insert(
+        "com.example.TextEdit".into(),
+        crate::fake::Installed {
+            pid: 40,
+            name: "TextEdit".into(),
+            window: Some(("note".into(), at)),
+            reopen: None,
+        },
+    );
+    press(&mut m, Key::Char('1'));
+    assert!(
+        m.driver()
+            .calls
+            .contains(&"start com.example.TextEdit".to_string())
+    );
+    m.driver_mut().add_window(40, "Untitled", at);
+    wait(&mut m, 250);
+    let w = the_window_titled(&m, "note");
+    assert_eq!(hud(&m, '1').window, Some(w), "by its title");
+    assert_eq!(hud(&m, '1').app, 40);
+    assert!(hud(&m, '1').shown);
+    // Given back, it goes back to where the window was before it was bound the first time.
+    assert_eq!(hud(&m, '1').original, Some(AT));
+}
+
+/// R2.4, R7.2: made twice, a launcher is made once; a HUD with no window is given the app asked
+/// for, forgetting the last app's window; one with a window stays as it is.
+#[test]
+fn a_launcher_request_says_what_the_hud_is_to_be() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    launcher(&mut m, '2', vec![]);
+    launcher(&mut m, '2', vec![]);
+    assert_eq!(m.huds().len(), 2);
+    launcher(&mut m, '1', vec![]);
+    assert_eq!(
+        hud(&m, '1').window,
+        Some(note),
+        "a HUD with its window stays"
+    );
+    assert_eq!(hud(&m, '1').bundle(), Some("com.example.TextEdit"));
+    // HUD 1's window closed: given another app, it is a launcher for that app.
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    m.handle(Event::Requested(vec![Request::Launcher {
+        id: "1".into(),
+        app: "com.example.Mail".into(),
+        name: None,
+    }]));
+    assert_eq!(hud(&m, '1').bundle(), Some("com.example.Mail"));
+    assert_eq!(
+        hud(&m, '1').pattern,
+        None,
+        "the last app's titles forgotten"
+    );
+    assert_eq!(hud(&m, '1').original, None);
+    let saved = m.driver().saved.clone().unwrap();
+    assert!(!saved.contains(r#""title": "note""#), "{saved}");
+    // The same app with a name: named.
+    m.handle(Event::Requested(vec![Request::Launcher {
+        id: "1".into(),
+        app: "com.example.Mail".into(),
+        name: Some("Mail".into()),
+    }]));
+    assert!(
+        m.driver()
+            .saved
+            .clone()
+            .unwrap()
+            .contains(r#""appName": "Mail""#)
+    );
+    // A request whose id isn't one: nothing.
+    m.handle(Event::Requested(vec![Request::Launcher {
+        id: "".into(),
+        app: "x".into(),
+        name: None,
+    }]));
+    assert_eq!(m.huds().len(), 2);
+}
+
+/// R2.4, R4.1, R7.2: a HUD with no window takes its edge and display from Settings, and docks there
+/// once its window comes.
+#[test]
+fn a_launchers_edge_and_display_are_kept_for_its_window() {
+    use crate::settings::Request;
+    let (mut m, _, _) = setup();
+    installed(&mut m, Some("Untitled — KWrite"), None);
+    launcher(
+        &mut m,
+        '2',
+        vec![
+            Request::Edge {
+                id: "2".into(),
+                edge: "left".into(),
+            },
+            Request::Display {
+                id: "2".into(),
+                display: "main".into(),
+            },
+            Request::Duration {
+                id: "2".into(),
+                ms: 0,
+            },
+        ],
+    );
+    assert_eq!(hud(&m, '2').edge, Edge::Left);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 2: left of main, for when it has its window")
+    );
+    press(&mut m, Key::Char('2'));
+    wait(&mut m, 250);
+    let w = the_window_titled(&m, "Untitled — KWrite");
+    assert_eq!(frame(&m, w).x, 0.0, "docked on the left");
+    assert!(m.events.iter().any(|e| e.contains("at once: 0 ms")));
+}
+
+/// R1.4, R2.4, R2.8: a launcher is kept across a restart, and waits for its id.
+#[test]
+fn a_launcher_is_kept_across_a_restart() {
+    let (mut m, _, _) = setup();
+    launcher(&mut m, '2', vec![]);
+    let text = m.driver().saved.clone().unwrap();
+    let mut f = Fake::new();
+    f.saved = Some(text);
+    let mut again = Manager::new(f);
+    again.start();
+    let h = again.hud(id('2')).expect("kept");
+    assert!(h.window.is_none() && h.start_app);
+    assert_eq!(h.bundle(), Some(KWRITE_APP));
+    assert!(
+        again
+            .events
+            .iter()
+            .any(|e| e == "HUD 2 as HudKata starts: its window isn't found; it waits")
+    );
+}
+
+/// R2.4, R10.6: a launcher's id changed while its window is waited for: the wait goes with it.
+#[test]
+fn a_launchers_wait_follows_its_id() {
+    let (mut m, _, _) = setup();
+    installed(&mut m, None, Some("Untitled — KWrite"));
+    launcher(&mut m, '2', vec![]);
+    press(&mut m, Key::Char('2'));
+    m.handle(Event::Chose(Choice::ChangeId(id('2'))));
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Char('5'))));
+    assert!(m.hud(id('2')).is_none());
+    assert!(hud(&m, '5').launching());
+    wait(&mut m, 3_500);
+    assert!(
+        hud(&m, '5').window.is_some(),
+        "its window, asked for, bound"
+    );
+    // A wait whose HUD has gone does nothing.
+    m.handle(Event::Timer(Timer::Launch(999)));
 }
