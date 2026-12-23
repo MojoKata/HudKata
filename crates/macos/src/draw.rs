@@ -304,6 +304,7 @@ pub fn key(e: &NSEvent) -> KeyPress {
         125 => Key::Down,
         123 => Key::Left,
         124 => Key::Right,
+        48 => Key::Tab,
         _ => e
             .charactersIgnoringModifiers()
             .and_then(|s| s.to_string().chars().next())
