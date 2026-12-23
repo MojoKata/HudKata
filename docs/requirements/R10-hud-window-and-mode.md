@@ -86,7 +86,8 @@ in front, behind it the cards after it, round to the first again. A card is its 
 one taken as it slid out (R5.1), or, for a HUD in view, one taken as the rolodex opens, kept only
 while it is open (R8.4); as large as fits a card's box (40% of the display's width, five-eighths as
 tall, or less to keep it to 45% of the display's height), its shape kept, on the box's bottom. A HUD
-whose window has gone shows its app's icon, large, on a navy card bordered in its HUD's color. The
+whose window has gone, or a launcher with none yet (R2.4), shows its app's icon, large, on a navy card
+bordered in its HUD's color. The
 selected card's HUD id is at the left of its picture, aligned to the picture's bottom: a navy tab, its
 left end LCARS orange, the id in the HUD's color.
 
@@ -94,10 +95,11 @@ left end LCARS orange, the id in the HUD's color.
 |---|---|
 | ↓, TAB, the scroll wheel toward the user | Rolls forward: the next card comes to the front, round from the last to the first, animated (0.25 s, easing out); the card leaving the front fades as it comes in again at the back |
 | ↑, Shift+TAB, the scroll wheel away | Rolls back, the same way |
-| Enter, or a click on a card | Closes the rolodex, and does what the card's HUD's id does (R3.2): slides it in, out, or gives it the focus |
+| Enter, or a click on a card | Closes the rolodex, and does what the card's HUD's id does (R3.2): slides it in, out, or gives it the focus; with no window, finds one or starts its app (R2.4) |
 | Esc, a click outside the cards, the prefix, or a click on the HUD window | Closes it, the focus back to the remembered window (R10.5) |
 
 Another window taking the keyboard closes it, leaving the focus there; so does anything else of
-HudKata's that takes the keyboard or the mouse: a menu, the id picker, a press on a HUD's tab. One
+HudKata's that takes the keyboard or the mouse: a menu, the id picker, a press on a HUD's tab, the
+window a HUD waits for (R2.4) sliding in as it comes. One
 card doesn't roll. Other keys do nothing. The rolodex waits, never closing by itself.
 

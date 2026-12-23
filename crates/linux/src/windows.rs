@@ -88,21 +88,62 @@ impl X {
 
     /// `w`'s title.
     pub fn title(&self, w: Window) -> String {
-        let get = |prop: u32, kind: u32| {
-            self.conn
-                .get_property(false, w, prop, kind, 0, 4096)
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .map(|r| String::from_utf8_lossy(&r.value).into_owned())
-                .filter(|s| !s.is_empty())
-        };
-        get(self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING)
-            .or_else(|| get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
+        self.text(w, self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING)
+            .or_else(|| self.text(w, AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
             .unwrap_or_default()
     }
 
-    /// `w`'s app icon, the largest it offers up to 256 pixels (`_NET_WM_ICON`).
+    /// `w`'s app icon: the largest it offers up to 256 pixels (`_NET_WM_ICON`), or, as KDE Plasma
+    /// 6's own apps offer none, the one its desktop file names (`crate::icons`).
     pub fn icon(&self, w: Window) -> Option<crate::hudwindow::Icon> {
+        self.net_wm_icon(w).or_else(|| {
+            let text = |prop: u32| self.text(w, prop, self.atoms.UTF8_STRING);
+            let class = self.wm_class(w);
+            let names = crate::icons::names(
+                text(self.atoms._KDE_NET_WM_DESKTOP_FILE).as_deref(),
+                text(self.atoms._GTK_APPLICATION_ID).as_deref(),
+                class.as_ref().map(|(i, c)| (i.as_str(), c.as_str())),
+            );
+            self.icon_named(names)
+        })
+    }
+
+    /// The icon of the app known by `names` ([`crate::icons::names`]), from its desktop file, looked
+    /// up once: for a window that carries none, and for a card whose HUD has no window (R10.7).
+    pub fn icon_named(&self, names: Vec<String>) -> Option<crate::hudwindow::Icon> {
+        if names.is_empty() {
+            return None;
+        }
+        let mut known = self.icons.lock().ok()?;
+        known
+            .entry(names)
+            .or_insert_with_key(|n| crate::icons::find(&crate::icons::Places::of_session(), n))
+            .clone()
+    }
+
+    /// `w`'s text property `prop`, of type `kind`, if it has one.
+    fn text(&self, w: Window, prop: u32, kind: u32) -> Option<String> {
+        self.conn
+            .get_property(false, w, prop, kind, 0, 4096)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| String::from_utf8_lossy(&r.value).into_owned())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// `w`'s `WM_CLASS`: its instance, then its class.
+    pub fn wm_class(&self, w: Window) -> Option<(String, String)> {
+        let r = self
+            .conn
+            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+            .ok()?
+            .reply()
+            .ok()?;
+        crate::apps::wm_class(&r.value)
+    }
+
+    /// `w`'s own icon, the largest it offers up to 256 pixels (`_NET_WM_ICON`).
+    fn net_wm_icon(&self, w: Window) -> Option<crate::hudwindow::Icon> {
         let all = self
             .conn
             .get_property(
@@ -197,6 +238,37 @@ impl X {
         )
     }
 
+    /// Whether the top-level window `top` holds a desktop's panel (`_NET_WM_WINDOW_TYPE_DOCK`): on
+    /// the window itself, or on the client in it.
+    pub fn is_dock(&self, top: Window) -> bool {
+        let dock = |w: Window| {
+            self.cardinals(w, self.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM)
+                .contains(&self.atoms._NET_WM_WINDOW_TYPE_DOCK)
+        };
+        dock(top)
+            || self
+                .clients()
+                .into_iter()
+                .any(|c| self.top_level(c) == Some(top) && dock(c))
+    }
+
+    /// Whether `w` is a splash screen, a dialog or a utility window (`_NET_WM_WINDOW_TYPE`), or
+    /// transient for another (`WM_TRANSIENT_FOR`): not an app's main window (R2.4).
+    pub fn secondary(&self, w: Window) -> bool {
+        let a = &self.atoms;
+        let types = self.cardinals(w, a._NET_WM_WINDOW_TYPE, AtomEnum::ATOM);
+        let transient = self.cardinals(w, AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW);
+        secondary(
+            &types,
+            &transient,
+            &[
+                a._NET_WM_WINDOW_TYPE_SPLASH,
+                a._NET_WM_WINDOW_TYPE_DIALOG,
+                a._NET_WM_WINDOW_TYPE_UTILITY,
+            ],
+        )
+    }
+
     /// The window manager's states of `w` (`_NET_WM_STATE`).
     pub fn states(&self, w: Window) -> Vec<u32> {
         self.cardinals(w, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
@@ -239,5 +311,29 @@ impl X {
             }
             w = t.parent;
         }
+    }
+}
+
+/// Whether a window of `types` (`_NET_WM_WINDOW_TYPE`), transient for `transient`
+/// (`WM_TRANSIENT_FOR`), is a secondary one: of one of the `secondary` types, or transient for a
+/// window.
+fn secondary(types: &[u32], transient: &[u32], kinds: &[u32]) -> bool {
+    types.iter().any(|t| kinds.contains(t)) || transient.iter().any(|w| *w != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    /// R2.4: a splash screen, a dialog, a utility window, or one transient for another, is secondary.
+    #[test]
+    fn a_secondary_window_is_its_type_or_transient() {
+        let kinds = [1, 2, 3];
+        assert!(super::secondary(&[2], &[], &kinds));
+        assert!(super::secondary(&[9, 3], &[], &kinds), "any of its types");
+        assert!(super::secondary(&[], &[42], &kinds), "transient");
+        assert!(
+            !super::secondary(&[9], &[0], &kinds),
+            "normal, transient for none"
+        );
+        assert!(!super::secondary(&[], &[], &kinds));
     }
 }

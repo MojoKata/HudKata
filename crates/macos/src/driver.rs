@@ -1,7 +1,7 @@
 //! The core's driver on macOS (A2): the [`Driver`] trait over the pieces of this crate.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
@@ -15,6 +15,7 @@ use hudkata_core::slide::{Direction, Edge};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
+    NSWorkspaceOpenConfiguration,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
 use objc2_foundation::NSString;
@@ -30,11 +31,31 @@ use crate::rolodexui::{CardLook, Rolodex};
 use crate::still::{self, Image};
 use crate::{ax, displays, menus, timers, windows};
 
+/// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
+/// so a crash or a power loss leaves the old file or the new one, never part of one (R2.7).
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("json.new");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // The rename itself to the disk too, where the system lets a folder be synced.
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
 /// The driver.
 pub struct MacDriver {
     mtm: MainThreadMarker,
     start: Instant,
     store: PathBuf,
+    /// The windows out of sight, written down (R2.7).
+    out_of_sight: PathBuf,
     numbers: HashMap<WindowRef, u32>,
     pictures: HashMap<u64, Image>,
     /// Each picture's pixels a point, as it was taken.
@@ -51,12 +72,14 @@ pub struct MacDriver {
 }
 
 impl MacDriver {
-    /// The driver, its settings file at `store`.
-    pub fn new(mtm: MainThreadMarker, store: PathBuf) -> Self {
+    /// The driver, its settings file at `store`, the windows it has out of sight written down in
+    /// `out_of_sight` (R2.7).
+    pub fn new(mtm: MainThreadMarker, store: PathBuf, out_of_sight: PathBuf) -> Self {
         Self {
             mtm,
             start: Instant::now(),
             store,
+            out_of_sight,
             numbers: HashMap::new(),
             pictures: HashMap::new(),
             scales: HashMap::new(),
@@ -168,6 +191,16 @@ impl Driver for MacDriver {
             .map(|a| a.processIdentifier())
             .collect()
     }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        open_app(bundle)
+    }
+    fn reopen(&mut self, _app: Pid, bundle: &str, _taken: &[WindowRef]) {
+        // Opened again by Launch Services, a running app is sent the reopen event, as a click on
+        // its Dock icon sends it: it shows a window, making one if it has none. Which window is the
+        // app's choice; the core parks first a HUD's window that its app hidden keeps out of sight,
+        // as the app is shown.
+        open_app(bundle);
+    }
     fn started(&self, app: Pid) -> Option<f64> {
         // SAFETY: an all-zero proc_bsdinfo is valid, and the call fills it.
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -179,11 +212,20 @@ impl Driver for MacDriver {
         (app > 0 && got == size)
             .then(|| info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
     }
+    fn boot(&self) -> String {
+        // A process's start is the time of day the system noted as it started, which a change to the
+        // clock after doesn't move: no boot to count from.
+        String::new()
+    }
 
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
         windows::focused_window(app)
     }
     fn windows(&self, app: Pid) -> Vec<WindowRef> {
+        windows::windows(app)
+    }
+    fn windows_of(&self, app: Pid, _bundle: &str) -> Vec<WindowRef> {
+        // An app's windows are all its bundle's.
         windows::windows(app)
     }
     fn window(&self, w: WindowRef) -> Option<Window> {
@@ -500,7 +542,13 @@ impl Driver for MacDriver {
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
     }
-    fn open_settings(&mut self) {
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String> {
+        write_whole(&self.out_of_sight, text).map_err(|e| e.to_string())
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        std::fs::read_to_string(&self.out_of_sight).ok()
+    }
+    fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: brought to the front.
         if let Some(child) = self.settings.as_mut()
             && matches!(child.try_wait(), Ok(None))
@@ -510,10 +558,15 @@ impl Driver for MacDriver {
             }
             return;
         }
-        // The Settings window: this program again, as `settings` (R7.2).
-        self.settings = std::env::current_exe()
-            .ok()
-            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+        // The Settings window: this program again, as `settings` (R7.2), on the focused HUD.
+        self.settings = std::env::current_exe().ok().and_then(|me| {
+            let mut c = std::process::Command::new(me);
+            c.arg("settings");
+            if let Some(id) = focused {
+                c.args(["--hud", &id.to_string()]);
+            }
+            c.spawn().ok()
+        });
     }
     fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
         crate::hotkey::take(key);
@@ -521,4 +574,17 @@ impl Driver for MacDriver {
     fn quit(&mut self) {
         NSApplication::sharedApplication(self.mtm).terminate(None);
     }
+}
+
+/// Opens the app with bundle id `bundle` through Launch Services (R2.4): started if it isn't
+/// running, sent the reopen event if it is, and made the active app. Whether it was found.
+fn open_app(bundle: &str) -> bool {
+    let ws = NSWorkspace::sharedWorkspace();
+    let Some(url) = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle)) else {
+        return false;
+    };
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setActivates(true);
+    ws.openApplicationAtURL_configuration_completionHandler(&url, &config, None);
+    true
 }

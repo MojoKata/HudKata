@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
@@ -24,7 +24,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
+    ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
 };
 
 use crate::draw::Fonts;
@@ -48,6 +48,24 @@ enum Due {
     Pulse,
     /// The next frame of the rolodex's roll (R10.7).
     Roll,
+}
+
+/// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
+/// so a crash or a power loss leaves the old file or the new one, never part of one (R2.7).
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("json.new");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // The rename itself to the disk too, where the system lets a folder be synced.
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 /// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
@@ -203,6 +221,8 @@ pub struct LinuxDriver {
     keys: Keys,
     start: Instant,
     store: PathBuf,
+    /// The windows out of sight, written down (R2.7).
+    out_of_sight: PathBuf,
     /// Watched windows, by their top-level (frame) window.
     watched: HashMap<XWindow, WindowRef>,
     pictures: HashMap<u64, Held>,
@@ -233,14 +253,23 @@ pub struct LinuxDriver {
     active: Option<XWindow>,
     /// The Settings window's process, while it runs (R7.2): one at a time.
     settings: Option<std::process::Child>,
+    /// The tray icon (R7.1), when there is a session bus.
+    tray: Option<crate::tray::Tray>,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
+    /// The user's apps, by their desktop entries (R2.4).
+    apps: crate::apps::Apps,
+    /// The desktop entries looked up, by id.
+    entries: std::cell::RefCell<HashMap<String, Option<crate::apps::Entry>>>,
+    /// The apps HudKata started (R2.4): the app each was started as, and its process.
+    launched: Vec<(String, u32)>,
     quit: bool,
 }
 
 impl LinuxDriver {
-    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`.
-    pub fn new(store: PathBuf) -> Result<Self, crate::x::Error> {
+    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`, the windows it has out of sight
+    /// written down in `out_of_sight` (R2.7).
+    pub fn new(store: PathBuf, out_of_sight: PathBuf) -> Result<Self, crate::x::Error> {
         let x = X::connect()?;
         let keys = Keys::listen(&x)?;
         // A key held repeats as presses alone, then one release, not as press and release pairs that
@@ -267,7 +296,9 @@ impl LinuxDriver {
         // The root's changes: the focus, the desktop, the client list; and the displays.
         x.conn.change_window_attributes(
             x.root,
-            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            // and the windows mapped and stacked on it, to keep the HUD window over them
+            &ChangeWindowAttributesAux::new()
+                .event_mask(EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY),
         )?;
         let _ = x
             .conn
@@ -279,6 +310,7 @@ impl LinuxDriver {
             keys,
             start: Instant::now(),
             store,
+            out_of_sight,
             watched: HashMap::new(),
             pictures: HashMap::new(),
             next_picture: 0,
@@ -305,7 +337,14 @@ impl LinuxDriver {
             fonts: Fonts::new(),
             active,
             settings: None,
+            tray: crate::tray::Tray::start(
+                [22, 44].into_iter().filter_map(views::tray_icon).collect(),
+            )
+            .ok(),
             solo: None,
+            apps: crate::apps::Apps::of_session(),
+            entries: Default::default(),
+            launched: Vec::new(),
             quit: false,
         })
     }
@@ -375,21 +414,48 @@ impl LinuxDriver {
         self.x.stacking()
     }
 
+    /// `w`'s `WM_CLASS`'s class, its app as a HUD keeps it.
     fn class(&self, w: XWindow) -> Option<String> {
-        let r = self
-            .x
-            .conn
-            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-            .ok()?
-            .reply()
-            .ok()?;
-        // WM_CLASS is the instance, then the class, each ended by a zero.
-        let mut parts = r.value.split(|b| *b == 0).filter(|p| !p.is_empty());
-        let instance = parts.next();
-        parts
-            .next()
-            .or(instance)
-            .map(|p| String::from_utf8_lossy(p).into_owned())
+        self.x.wm_class(w).map(|(_, class)| class)
+    }
+
+    /// Whether `w` is the app `bundle` names (R2.3, R2.4): a `WM_CLASS`'s class, or a desktop
+    /// entry's id, matched against its instance and its class.
+    fn is_of(&self, w: XWindow, bundle: &str, entry: Option<&crate::apps::Entry>) -> bool {
+        self.x.wm_class(w).is_some_and(|(instance, class)| {
+            class == bundle || entry.is_some_and(|e| crate::apps::matches(e, &[&instance, &class]))
+        })
+    }
+
+    /// The desktop entry `key` names, if it is one's id (`….desktop`), looked up once.
+    fn entry(&self, key: &str) -> Option<crate::apps::Entry> {
+        if !key.ends_with(".desktop") {
+            return None;
+        }
+        self.entries
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_insert_with(|| self.apps.by_id(key))
+            .clone()
+    }
+
+    /// Starts the app `key` names, as its desktop entry's `Exec` (R2.4), and notes its process.
+    fn start_entry(&mut self, key: &str) -> bool {
+        let Some(e) = self.entry(key).or_else(|| self.apps.find(key)) else {
+            println!("HudKata: no desktop entry for {key}");
+            return false;
+        };
+        match crate::apps::start(&e) {
+            Ok(pid) => {
+                println!("HudKata: started {} ({}), process {pid}", e.id, e.exec);
+                self.launched.push((key.to_owned(), pid));
+                true
+            }
+            Err(err) => {
+                println!("HudKata: {} couldn't be started: {err}", e.id);
+                false
+            }
+        }
     }
 
     fn area(&self) -> Rect {
@@ -526,6 +592,75 @@ impl LinuxDriver {
         }
     }
 
+    /// Whether `e` is one the root tells of its children (the root's own selection), not one of a
+    /// window's own.
+    fn root_event(&self, e: &XEvent) -> bool {
+        match e {
+            XEvent::UnmapNotify(u) => u.event == self.x.root,
+            XEvent::DestroyNotify(d) => d.event == self.x.root,
+            XEvent::CreateNotify(c) => c.parent == self.x.root,
+            XEvent::ReparentNotify(r) => r.event == self.x.root,
+            _ => false,
+        }
+    }
+
+    /// HudKata's own windows over everything, the HUD window lowest of them and the rolodex, over the
+    /// whole display while it's open, highest: the order they are raised in to stay on top. Frames
+    /// aren't here: each stays just above its own window.
+    fn ours_on_top(&self) -> Vec<XWindow> {
+        let mut out = Vec::new();
+        out.extend(self.hud_window.as_ref().map(|h| h.window()));
+        out.extend(self.label.as_ref().map(|p| p.window));
+        out.extend(self.picker.as_ref().map(|(p, _)| p.window));
+        out.extend(self.notice.as_ref().map(|p| p.window));
+        out.extend(self.menu.as_ref().map(|m| m.panel.window));
+        out.extend(self.overlay.as_ref().map(|o| o.window()));
+        if let Some((panel, backdrop)) = self.rolodex.as_ref().map(|r| r.windows()) {
+            out.extend([backdrop, panel]);
+        }
+        out
+    }
+
+    /// `w` mapped or stacked anew: if it is a desktop's panel and now lies over the HUD window, as one
+    /// started after HudKata does (R10.1), HudKata's windows are raised over it again, in their order.
+    /// Only a panel: a notification or another app's window over the corner stays over it.
+    fn keep_on_top(&self, w: XWindow) {
+        use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
+        let ours = self.ours_on_top();
+        let Some(&hud) = ours.first() else { return };
+        if ours.contains(&w) || self.frames.values().any(|p| p.window == w) {
+            return;
+        }
+        let Some(tree) = self
+            .x
+            .conn
+            .query_tree(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return;
+        };
+        let at = |x: XWindow| tree.children.iter().position(|c| *c == x);
+        if !at(w).zip(at(hud)).is_some_and(|(w, hud)| w > hud) || !self.x.is_dock(w) {
+            return;
+        }
+        for o in ours {
+            let _ = self
+                .x
+                .conn
+                .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+        }
+        let _ = self.x.conn.flush();
+    }
+
+    /// The rows chosen in the tray icon's menu since last asked, as the core takes them.
+    pub fn tray_events(&mut self) -> Vec<Event> {
+        self.tray
+            .as_ref()
+            .map(|t| t.chosen().into_iter().map(Event::Chose).collect())
+            .unwrap_or_default()
+    }
+
     /// What `e` means to the core, if anything: the events to post.
     pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
         // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
@@ -560,6 +695,26 @@ impl LinuxDriver {
                         .unwrap_or_default()
                 }
             };
+        }
+        // A window mapped or stacked anew, as the root tells: the HUD window kept over it.
+        match e {
+            XEvent::MapNotify(m) if m.event == self.x.root => {
+                self.keep_on_top(m.window);
+                return vec![];
+            }
+            XEvent::ConfigureNotify(c) if c.event == self.x.root => {
+                self.keep_on_top(c.window);
+                return vec![];
+            }
+            XEvent::UnmapNotify(_)
+            | XEvent::DestroyNotify(_)
+            | XEvent::CreateNotify(_)
+            | XEvent::ReparentNotify(_)
+                if self.root_event(e) =>
+            {
+                return vec![];
+            }
+            _ => {}
         }
         if self.menu.is_some() {
             return self.in_menu(e);
@@ -909,7 +1064,9 @@ impl LinuxDriver {
     }
 
     /// An app's icon: from its window while it has one, kept by its class; its window gone, the one
-    /// kept for its class (R10.7).
+    /// kept for its class (R10.7); none kept (a launcher's app, not started yet, or HudKata just
+    /// started), the one its desktop file names, `class` taken as a desktop entry's id or a
+    /// `WM_CLASS` (R2.4, `crate::icons`).
     fn icon_for(&mut self, app: Option<Pid>, class: Option<&str>) -> Option<hudwindow::Icon> {
         let live = app
             .and_then(|a| self.clients_of(a).first().copied())
@@ -921,7 +1078,12 @@ impl LinuxDriver {
                 }
                 Some(icon)
             }
-            None => class.and_then(|c| self.icons.get(c).cloned()),
+            None => class.and_then(|c| {
+                self.icons.get(c).cloned().or_else(|| {
+                    self.x
+                        .icon_named(crate::icons::names(Some(c), None, Some((c, c))))
+                })
+            }),
         }
     }
 
@@ -977,18 +1139,64 @@ impl LinuxDriver {
     }
 }
 
+/// What asking an app for a window does on Linux (R2.4).
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    /// Its minimized window shown, as a click on its taskbar entry would.
+    Show(XWindow),
+    /// Nothing: a copy HudKata started that hasn't shown a window yet, which run again would be
+    /// started twice. Its window is waited for.
+    Wait,
+    /// Its desktop entry's `Exec` run again, which opens a window.
+    Run,
+}
+
+/// What asking an app for a window does (R2.4), given its windows (each, whether it is minimized),
+/// the HUDs' windows, which it never shows, and whether it is a copy HudKata started.
+fn ask(windows: &[(XWindow, bool)], taken: &[XWindow], launched: bool) -> Ask {
+    if let Some((w, _)) = windows
+        .iter()
+        .find(|(w, hidden)| *hidden && !taken.contains(w))
+    {
+        return Ask::Show(*w);
+    }
+    if launched && windows.is_empty() {
+        return Ask::Wait;
+    }
+    Ask::Run
+}
+
+/// Whether process `pid` runs: there, and not ended waiting to be reaped.
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+        })
+        .is_some_and(|zombie| !zombie)
+}
+
+/// When `pid` started, in seconds since the boot: its start in clock ticks, `/proc/PID/stat`'s 22nd
+/// field, at 100 a second (`USER_HZ`). Not added to the boot's time of day (`/proc/stat`'s `btime`),
+/// which the kernel works out from the clock as it is now, so that NTP stepping the clock moves it.
 fn read_proc_start(pid: Pid) -> Option<f64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    start_of(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The start in a process's `stat` line, in seconds since the boot. Its name, in parentheses, may
+/// hold spaces and parentheses itself, so the fields are counted from the last `)`.
+fn start_of(stat: &str) -> Option<f64> {
     let after = stat.rsplit_once(')')?.1;
-    let ticks: f64 = after.split_whitespace().nth(19)?.parse().ok()?;
-    let boot = std::fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("btime ")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-        })?;
-    Some(boot + ticks / 100.0)
+    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    Some(ticks as f64 / 100.0)
+}
+
+/// This boot's id, which the starts count from; empty, none to be read.
+fn read_boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 impl Driver for LinuxDriver {
@@ -1062,19 +1270,54 @@ impl Driver for LinuxDriver {
         self.clients_of(app).first().and_then(|w| self.class(*w))
     }
     fn apps_with(&self, bundle: &str) -> Vec<Pid> {
+        // A `WM_CLASS`, or a desktop entry's id, whose windows' `WM_CLASS` it names (R2.3, R2.4).
+        let entry = self.entry(bundle);
         let mut out: Vec<Pid> = self
             .x
             .clients()
             .into_iter()
-            .filter(|w| self.class(*w).as_deref() == Some(bundle))
+            .filter(|w| self.is_of(*w, bundle, entry.as_ref()))
             .filter_map(|w| self.x.pid(w).map(|p| p as Pid))
             .collect();
+        // With the copies HudKata started that show no window yet, while they run.
+        out.extend(
+            self.launched
+                .iter()
+                .filter(|(key, pid)| key == bundle && running(*pid))
+                .map(|(_, pid)| *pid as Pid),
+        );
         out.sort();
         out.dedup();
         out
     }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        self.launched.retain(|(_, pid)| running(*pid));
+        self.start_entry(bundle)
+    }
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]) {
+        let windows: Vec<(XWindow, bool)> = self
+            .clients_of(app)
+            .into_iter()
+            .map(|w| (w, self.x.hidden(w)))
+            .collect();
+        let taken: Vec<XWindow> = taken.iter().filter_map(|w| self.client(*w)).collect();
+        let launched = self.launched.iter().any(|(_, p)| *p as Pid == app);
+        match ask(&windows, &taken, launched) {
+            Ask::Show(w) => {
+                let _ = self.x.activate(w);
+                let _ = self.x.conn.flush();
+            }
+            Ask::Wait => println!("HudKata: {bundle} ({app}), started, shows no window yet"),
+            Ask::Run => {
+                self.start_entry(bundle);
+            }
+        }
+    }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)
+    }
+    fn boot(&self) -> String {
+        read_boot_id()
     }
 
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
@@ -1096,6 +1339,16 @@ impl Driver for LinuxDriver {
             .map(Self::reference)
             .collect()
     }
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef> {
+        // An entry that names its windows' `WM_CLASS` has only those: a process can show another
+        // app's windows too (a browser, its web apps'), or its own of no class.
+        let named = self.entry(bundle).filter(|e| e.wm_class.is_some());
+        self.clients_of(app)
+            .into_iter()
+            .filter(|w| named.is_none() || self.is_of(*w, bundle, named.as_ref()))
+            .map(Self::reference)
+            .collect()
+    }
     fn window(&self, w: WindowRef) -> Option<Window> {
         let c = self.client(w)?;
         if !self.x.clients().contains(&c) {
@@ -1107,6 +1360,7 @@ impl Driver for LinuxDriver {
             title: self.x.title(c),
             document: None,
             minimized: self.x.hidden(c),
+            secondary: self.x.secondary(c),
         })
     }
     fn number(&self, w: WindowRef) -> Option<u32> {
@@ -1340,8 +1594,9 @@ impl Driver for LinuxDriver {
         self.hints = sectors.iter().map(|s| (s.id, s.hint.clone())).collect();
         let mut views = Vec::with_capacity(sectors.len());
         for s in &sectors {
-            // Kept by its app's class too, for the rolodex once its window has gone (R10.7).
-            let icon = s.app.and_then(|a| self.icon_for(Some(a), None));
+            // Kept by its app's class too, for the rolodex once its window has gone (R10.7); a
+            // launcher's, or one whose window has gone, by its app as kept, as on macOS (R2.4).
+            let icon = self.icon_for(s.app, s.bundle.as_deref());
             views.push(hudwindow::SectorView {
                 id: s.id,
                 sector: s.sector,
@@ -1585,7 +1840,9 @@ impl Driver for LinuxDriver {
         });
     }
     fn status_menu(&mut self, entries: Vec<MenuEntry>) {
-        let _ = entries;
+        if let Some(t) = &self.tray {
+            t.set_menu(entries);
+        }
     }
 
     fn save(&mut self, text: &str) {
@@ -1600,7 +1857,13 @@ impl Driver for LinuxDriver {
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
     }
-    fn open_settings(&mut self) {
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String> {
+        write_whole(&self.out_of_sight, text).map_err(|e| e.to_string())
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        std::fs::read_to_string(&self.out_of_sight).ok()
+    }
+    fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: its window to the front, as a pager would ask.
         if let Some(child) = self.settings.as_mut()
             && matches!(child.try_wait(), Ok(None))
@@ -1617,10 +1880,15 @@ impl Driver for LinuxDriver {
             }
             return;
         }
-        // The Settings window: this program again, as `settings` (R7.2).
-        self.settings = std::env::current_exe()
-            .ok()
-            .and_then(|me| std::process::Command::new(me).arg("settings").spawn().ok());
+        // The Settings window: this program again, as `settings` (R7.2), on the focused HUD.
+        self.settings = std::env::current_exe().ok().and_then(|me| {
+            let mut c = std::process::Command::new(me);
+            c.arg("settings");
+            if let Some(id) = focused {
+                c.args(["--hud", &id.to_string()]);
+            }
+            c.spawn().ok()
+        });
     }
     fn set_solo(&mut self, key: Option<hudkata_core::prefix::Solo>) {
         use x11rb::protocol::xproto::ModMask;
@@ -1660,4 +1928,56 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
     let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R2.4: asked for a window, an app shows its minimized one; a copy HudKata started that shows
+    /// none yet isn't started again; else its entry runs again.
+    #[test]
+    fn asking_for_a_window_never_starts_a_started_copy_again() {
+        assert_eq!(ask(&[(7, false), (8, true)], &[], false), Ask::Show(8));
+        assert_eq!(ask(&[(8, true)], &[], true), Ask::Show(8));
+        assert_eq!(ask(&[], &[], true), Ask::Wait, "started, no window yet");
+        assert_eq!(
+            ask(&[(7, false)], &[], true),
+            Ask::Run,
+            "started, a window shown"
+        );
+        assert_eq!(ask(&[], &[], false), Ask::Run);
+        assert_eq!(ask(&[(7, false)], &[], false), Ask::Run);
+    }
+
+    /// R2.4: asking for a window never shows another HUD's minimized window.
+    #[test]
+    fn asking_for_a_window_never_shows_a_huds() {
+        assert_eq!(ask(&[(7, true)], &[7], false), Ask::Run);
+        assert_eq!(ask(&[(7, true), (8, true)], &[7], false), Ask::Show(8));
+        assert_eq!(ask(&[(7, true)], &[7], true), Ask::Run, "it has a window");
+    }
+
+    /// R2.3, R2.7: a process's start is counted from the boot, in its own ticks, never from the boot's
+    /// time of day, which moves as the clock is stepped: this process started before now, since the
+    /// boot, and this boot has an id.
+    #[test]
+    fn a_start_is_counted_from_the_boot() {
+        let line = "4242 (a (b) c) S 1 4242 4242 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 123456 0 0";
+        assert_eq!(start_of(line), Some(1234.56));
+        assert_eq!(start_of("4242 (short) S 1"), None);
+        let up: f64 = std::fs::read_to_string("/proc/uptime")
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mine = read_proc_start(std::process::id() as Pid).unwrap();
+        assert!(
+            mine > 0.0 && mine <= up + 0.01,
+            "{mine} since the boot, up {up}"
+        );
+        assert!(!read_boot_id().is_empty());
+    }
 }

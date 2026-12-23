@@ -1,12 +1,12 @@
 //! The X11 calls of A4.1, end to end (#54's proof of concept), in an X11 session with KWin
-//! (`scripts/linux-session.sh`): run by the ci workflow's linux job and `scripts/linux.sh`. It
-//! opens KWrite and asks of its window what HudKata will: its frame; whether KWin lets it go where
-//! it's moved, beyond the display's edges too; hidden as minimizing does and shown again; the focus
-//! given to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture,
-//! and made smaller on the X server through XRender, as the rolodex's cards are; its slide out of
-//! the top edge and back in HudKata's overlay; staying docked when moved; and HudKata's own HUD
-//! window, idle and in HUD mode, drawn in Rust (kept as pictures in the results). Each check prints
-//! `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
+//! (`scripts/linux-session.sh`): run by the ci workflow's linux job and `scripts/linux.sh`. It opens
+//! KWrite and asks of its window what HudKata will: its frame; whether KWin lets it go where it's
+//! moved, beyond the display's edges too; hidden as minimizing does and shown again; the focus given
+//! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture, and made
+//! smaller on the X server through XRender, as the rolodex's cards are; its slide out of the top edge
+//! and back in HudKata's overlay; staying docked when moved; and HudKata's own HUD window, idle and
+//! in HUD mode, drawn in Rust (kept as pictures in the results), with KWrite's icon. Each check
+//! prints `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
 //! `x11-calls.json`. Give it a full path: `cargo test` runs it from `crates/linux`. Exits with 1 if
 //! a check failed.
 
@@ -492,8 +492,15 @@ mod linux {
         }
 
         // HudKata's own windows (A4.1): the HUD window, idle and in HUD mode, drawn in Rust.
+        // Its icon for HUD mode (R10.3): its own (`_NET_WM_ICON`, KDE Plasma 5's apps), or its
+        // desktop file's (Plasma 6's offer none).
         let icon = x.icon(w);
-        run.measure("KWrite's icon", json!(icon.as_ref().map(|i| [i.w, i.h])));
+        run.check(
+            "KWrite's icon, its window's or its desktop file's",
+            icon.as_ref()
+                .is_some_and(|i| i.w > 0 && i.argb.len() == (i.w * i.h) as usize),
+            json!(icon.as_ref().map(|i| [i.w, i.h])),
+        );
         let spot = Rect::new(sw - 64.0, sh - 108.0, 64.0, 108.0);
         match HudWindow::new(&x, spot, true) {
             Err(e) => run.check("the HUD window", false, json!(e.to_string())),

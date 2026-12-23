@@ -117,8 +117,12 @@ its `ci` job is the one check the master branch requires.
   it, or an empty commit, changes nothing they would test. Any doubt answers `false`, and a push to
   master always runs in full.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
-  warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
-- **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
+  warnings failing) and the unit tests; on Linux, the coverage, the scripts' own tests and the
+  requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
+- **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
+  same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
+  real Intel Mac shows is on #48's checklist); each packages its own `.dmg` (`-arm64`, `-x86_64`)
+  for the `dev` draft. The Apple silicon image grants Accessibility and
   Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
   They check what came of what they did (the window moved, the still's size, HudKata refusing
   to start beside HudKata-POC and stepping aside when it starts); what they measured
@@ -127,8 +131,13 @@ its `ci` job is the one check the master branch requires.
   pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
-  panicked. It ends with the Settings window (`hudkata settings`): it opens, Discard closes it with
-  nothing written, and Save writes the settings and closes it. Then it packages HudKata's `.dmg`
+  panicked. A HUD's window closed, TextEdit still running, its id asks TextEdit for a window and
+  slides the one it makes in (R2.4). Killed with SIGKILL, as a crash would end it, with HUD 5 out of
+  sight, HudKata leaves TextEdit hidden and written down; started again, it shows TextEdit first,
+  then HUD 5 takes it out of sight again (R2.7, R2.8). It ends with the Settings window
+  (`hudkata settings`): it opens, Discard closes it with nothing written, and Save writes the
+  settings and closes it; and a launcher for TextEdit, saved as the Settings window saves one,
+  TextEdit quit, its id starting TextEdit and sliding its window in. Then it packages HudKata's `.dmg`
   (`packaging/package.sh`), so a change that breaks the packaging fails before it merges, and checks
   Start at login on the app as installed, in Applications: turned on, read back from the system
   (`SMAppService`), and turned off (`hudkata --login`).
@@ -143,22 +152,49 @@ its `ci` job is the one check the master branch requires.
   and staying docked when moved), and keep what KWin did and how
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
-  and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
+  and ↑ bind it, its title its title pattern, its id slides it out (parked past the display, out of the taskbar) and back, a click
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
   drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD
   selected, Esc and a click outside close it, and a click on a card chooses it;
-  Settings… in the HUD window's menu opens the Settings window, drawn, and again brings the same one
-  to the front, Discard closes it with nothing written, Save writes and closes it, and Start at login
-  stays on as the autostart entry made elsewhere says; the settings saved, the requests' file is
+  Settings… in the HUD window's menu opens the Settings window, drawn, on its Settings tab and on the
+  HUD whose window had the focus, and again brings the same one to the front, Discard closes it with
+  nothing written; its HUDs tab draws the id picker (HUD 1's id in its color, an id no HUD has dim),
+  HUD 1's slide is set there to 0 ms and to stay when the focus leaves, Save writes it all and closes
+  it, HudKata takes it, and its id then hides and shows the window at once; Start at login stays on
+  as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; a tray
+  started after HudKata (the test plays KDE's StatusNotifierWatcher on D-Bus) hears it register, with
+  HudKata's icon and title, and its menu lists HUD 1, Settings… and Quit HudKata, HUD 1's row sliding
+  it out and in; the settings saved, the requests' file is
   taken and made once, and at the bottom its tab dragged up makes it taller, still docked; Alt, Alt
   and then Scroll Lock, tapped once, become the prefix; with the
-  keyboard held by another client no menu opens, and with a panel along the bottom the HUD window's
-  menu stays above it; Quit HudKata in the HUD window's menu brings the window back, and so does
-  SIGTERM, as at logout.
+  keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
+  leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the
+  HUD window's menu brings the window back, and so does SIGTERM, as at logout. Killed with SIGKILL,
+  as a crash would end it, with HUD 1 out of sight, the window stays out of sight and written down
+  (R2.7); started again, HudKata brings it back first, then HUD 1 takes it out of sight again (R2.8);
+  killed again, with its HUDs' file gone too, the list alone brings KWrite's window back into view,
+  in the taskbar, and is left empty; started again, a launcher for KWrite saved as the Settings
+  window saves one (R2.4), KWrite closed, its id starts KWrite from its desktop entry and slides its
+  window in, docked at the top.
+  Then it builds HudKata's AppImage (`packaging/appimage.sh`), so a change that breaks the
+  packaging fails before it merges, and starts it once in the session (`packaging/appimage-check.sh`:
+  it answers whether it starts at login, puts up its HUD window, and quits on SIGTERM), keeping it
+  as `hudkata-appimage`, which the `dev` job puts in the `dev` draft on a push to master.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
-- **`ci`** passes only when every job before it did, or when `tested` answered `true`. On a pull
+- **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
+  Plasma 6.6's KWin on X11, in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
+  (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run
+  by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
+  measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
+  through its desktop file, as KDE Frameworks 6's apps set none on their window (A4.1).
+- **`ci`** passes only when every job before it did, or when `tested` answered `true`
+  (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
+  On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
+  are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
+  Dec 22). If master's Mac job gets no runner, its run is started again by hand
+  (`workflow_dispatch`). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.
 

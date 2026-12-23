@@ -78,6 +78,8 @@ pub struct Fake {
     pub timers: Vec<(Duration, Timer)>,
     /// Every call that changes something, in words.
     pub calls: Vec<String>,
+    /// Each slide's duration, in order.
+    pub durations: Vec<Duration>,
     /// What was logged.
     pub logs: Vec<String>,
     /// How many pictures to fail before one is had.
@@ -116,6 +118,15 @@ pub struct Fake {
     pub saved: Option<String>,
     /// How many times it was written.
     pub saves: usize,
+    /// The boot that apps' starts count from.
+    pub boot: String,
+    /// The file of the windows out of sight (R2.7).
+    pub away_file: Option<String>,
+    /// Each time it was written, what it said, in order: each write is also a call, "out of sight
+    /// written N", N its place here.
+    pub away_writes: Vec<String>,
+    /// Why the file of the windows out of sight can't be written; none, it can.
+    pub away_fails: Option<String>,
     /// Quit.
     pub quit: bool,
     /// The mouse is down.
@@ -133,6 +144,27 @@ pub struct Fake {
     pub solo: Option<crate::prefix::Solo>,
     /// Sizes as many apps do: no taller than fits on the display below where the window is.
     pub holds_to_display: bool,
+    /// The apps that can be started, by bundle id: what each is once started.
+    pub installed: BTreeMap<String, Installed>,
+    /// The window each running app shows when asked for one, by its process.
+    pub on_reopen: BTreeMap<Pid, (String, Rect)>,
+    /// The apps started, by their processes.
+    pub launched: Vec<Pid>,
+    /// The app a window says it is, where that isn't its process's (a browser's web app's window).
+    pub window_apps: BTreeMap<WindowRef, String>,
+}
+
+/// An app that can be started, in the fake.
+#[derive(Clone, Debug, Default)]
+pub struct Installed {
+    /// Its process, once started.
+    pub pid: Pid,
+    /// Its name.
+    pub name: String,
+    /// The window it shows as it starts; none, it shows none until asked.
+    pub window: Option<(String, Rect)>,
+    /// The window it shows when asked for one.
+    pub reopen: Option<(String, Rect)>,
 }
 
 impl Fake {
@@ -205,6 +237,7 @@ impl Fake {
             title: title.into(),
             document: None,
             minimized: false,
+            secondary: false,
         };
         self.windows.insert(
             0,
@@ -361,8 +394,51 @@ impl Driver for Fake {
             .map(|(p, _)| *p)
             .collect()
     }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        self.call(format!("start {bundle}"));
+        let Some(i) = self.installed.get(bundle).cloned() else {
+            return false;
+        };
+        self.app(i.pid, &i.name);
+        self.apps.get_mut(&i.pid).expect("just added").bundle = bundle.into();
+        self.launched.push(i.pid);
+        if let Some((title, frame)) = i.window {
+            self.add_window(i.pid, &title, frame);
+        }
+        if let Some(w) = i.reopen {
+            self.on_reopen.insert(i.pid, w);
+        }
+        true
+    }
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]) {
+        self.call(format!("reopen {app} {bundle}"));
+        if self.plays_linux {
+            // Its minimized window shown, one no HUD holds; else its entry run again, a start, but
+            // not for a copy started that shows no window yet.
+            if let Some(w) = self
+                .windows(app)
+                .into_iter()
+                .find(|w| self.win(*w).w.minimized && !taken.contains(w))
+            {
+                return self.win_mut(w).w.minimized = false;
+            }
+            if self.launched.contains(&app) && self.windows(app).is_empty() {
+                return;
+            }
+            self.call(format!("start {bundle}"));
+        } else {
+            // Activated, as the reopen event makes it, the app is shown.
+            self.set_app_hidden(app, false);
+        }
+        if let Some((title, frame)) = self.on_reopen.remove(&app) {
+            self.add_window(app, &title, frame);
+        }
+    }
     fn started(&self, app: Pid) -> Option<f64> {
         self.apps.get(&app).map(|a| a.started)
+    }
+    fn boot(&self) -> String {
+        self.boot.clone()
     }
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
         self.apps
@@ -375,6 +451,12 @@ impl Driver for Fake {
             .iter()
             .filter(|(_, w)| w.w.app == app && w.here && !w.closed)
             .map(|(r, _)| *r)
+            .collect()
+    }
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef> {
+        self.windows(app)
+            .into_iter()
+            .filter(|w| self.window_apps.get(w).is_none_or(|a| a == bundle))
             .collect()
     }
     fn window(&self, w: WindowRef) -> Option<Window> {
@@ -448,7 +530,8 @@ impl Driver for Fake {
     fn press_target(&self, _at: (f64, f64), _app: Pid, _w: WindowRef) -> PressTarget {
         self.press.unwrap_or(PressTarget::Other)
     }
-    fn wait_on_screen(&mut self, _w: WindowRef, _on: bool, _seconds: f64) -> f64 {
+    fn wait_on_screen(&mut self, w: WindowRef, on: bool, _seconds: f64) -> f64 {
+        self.call(format!("wait {} on screen {on}", w.0));
         0.0
     }
     fn wait_moved(
@@ -504,6 +587,7 @@ impl Driver for Fake {
         duration: Duration,
     ) {
         self.call(format!("slide {direction:?} to {to:?} beyond {beyond:?}"));
+        self.durations.push(duration);
         self.now += duration;
     }
     fn overlay_hide(&mut self) {
@@ -567,8 +651,24 @@ impl Driver for Fake {
     fn load(&self) -> Option<String> {
         self.saved.clone()
     }
-    fn open_settings(&mut self) {
-        self.call("settings".into());
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String> {
+        if let Some(why) = self.away_fails.clone() {
+            self.call("out of sight not written".into());
+            return Err(why);
+        }
+        self.call(format!("out of sight written {}", self.away_writes.len()));
+        self.away_writes.push(text.into());
+        self.away_file = Some(text.into());
+        Ok(())
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        self.away_file.clone()
+    }
+    fn open_settings(&mut self, focused: Option<HudId>) {
+        self.call(match focused {
+            Some(id) => format!("settings on HUD {id}"),
+            None => "settings".into(),
+        });
     }
     fn set_solo(&mut self, key: Option<crate::prefix::Solo>) {
         self.solo = key;
