@@ -1275,8 +1275,11 @@ fn put_away_is_written_down_and_a_closed_window_crossed_off() {
     bind(&mut m);
     wait(&mut m, 700);
     m.driver_mut().win_mut(note).here = false;
+    m.driver_mut().calls.clear();
     m.handle(Event::SpaceChanged);
     wait(&mut m, 300);
+    let before = written_before(&m, &format!("move {} to", note.0)).expect("written before");
+    assert!(before.len() == 1 && before[0].parked && !before[0].app_hidden);
     assert!(away(&m)[0].parked);
     m.driver_mut().win_mut(note).closed = true;
     m.handle(Event::Closed(note));

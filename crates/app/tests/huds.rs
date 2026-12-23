@@ -857,6 +857,17 @@ mod mac {
             json!({ "killed": killed, "list": std::fs::read_to_string(&list).ok() }),
         );
         run.start_app();
+        // TextEdit shown again, as Accessibility has it, before HUD 5 takes it back: watched closely,
+        // as HUD 5 hides it again soon after (R2.8).
+        let shown_again = {
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            let mut seen = false;
+            while !seen && Instant::now() < end && run.shown("5") != Some(false) {
+                seen = !windows::app_hidden(text);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            seen
+        };
         let taken = run.until(|r| r.hud("5")["bound"] == true && r.shown("5") == Some(false));
         let events: Vec<String> = run.state()["events"]
             .as_array()
@@ -871,9 +882,14 @@ mod mac {
             .iter()
             .position(|e| e.starts_with("HUD 5 as HudKata starts"));
         run.check(
-            "started again, TextEdit is brought back first, then HUD 5 takes it out of sight",
-            taken && back.is_some() && back < hud && windows::app_hidden(text) && written(),
-            json!({ "taken": taken, "events": events }),
+            "started again, TextEdit is shown again first, then HUD 5 takes it out of sight",
+            shown_again
+                && taken
+                && back.is_some()
+                && back < hud
+                && windows::app_hidden(text)
+                && written(),
+            json!({ "shownAgain": shown_again, "taken": taken, "events": events }),
         );
         synth::prefix();
         synth::key(code::Q, CGEventFlags::MaskCommand);
