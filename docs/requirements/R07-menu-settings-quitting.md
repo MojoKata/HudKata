@@ -30,16 +30,21 @@ are kept or dropped together.
   the window opens, the taps can't be seen and a click on the HUD window still opens HUD mode);
   **Start at login**; and on macOS the permissions (R8.1), Accessibility and Screen Recording, each
   with whether HudKata has it and a button to its place in System Settings.
-- **HUDs:** the id picker, drawn as R10.6's, to choose a HUD: ids no HUD has are dim and can't be
-  chosen, the chosen HUD's id has the picker's own-id border and pulse, a HUD with changes not yet
-  saved is lit, as on hover, and hover lights a piece. It opens on the HUD whose window had the focus
-  when Settings was opened, else the lowest id. Beside it, the chosen HUD's window's title, edge,
-  display (with more than one), pin, duration (R4.3: a slider, 0 to 1000 ms in steps of 50),
-  **Slide out when the focus leaves** (R4.7), and title pattern (R2.3).
+- **HUDs:** the id picker, drawn as R10.6's, to choose a HUD: ids no HUD has are dim, the chosen
+  HUD's id has the picker's own-id border and pulse, a HUD with changes not yet saved is lit, as on
+  hover, and hover lights a piece. It opens on the HUD whose window had the focus when Settings was
+  opened, else the lowest id. Beside it, the chosen HUD's app, its window's title, edge, display
+  (with more than one), pin, duration (R4.3: a slider, 0 to 1000 ms in steps of 50), **Slide out
+  when the focus leaves** (R4.7), title pattern (R2.3), and **Start the app when it isn't running**
+  (R2.4), kept with the HUD.
+- **Launchers** (R2.4): a dim id, chosen, sets up a launcher there, its fields those above, with
+  Start the app on. Its **App**'s **Choose…** lists the user's apps: on macOS the system's open
+  panel, on Applications and limited to apps; on Linux the apps' desktop entries, from the XDG data
+  folders, but those run in a terminal (`Terminal=true`), with a field to find one by name. Once its app is chosen its id is no longer dim, and
+  Save makes it. A HUD with no window can be given another app the same way.
 
-The rest come with their features: **Start the app when it isn't running** (R2.4), the way it slides
-(R5.5), the prefix's side, and **Reduce motion** (R9.1). A HUD's id is changed in the id picker
-(R10.6).
+The rest come with their features: the way it slides (R5.5), the prefix's side, and **Reduce
+motion** (R9.1). A HUD's id is changed in the id picker (R10.6).
 
 R7.3. **Quitting** brings every HUD that is out of sight back into view, at its shown frame, before
 HudKata ends. So does logging out, or shutting down, when the system lets HudKata see it coming.

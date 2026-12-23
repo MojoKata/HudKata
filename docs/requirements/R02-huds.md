@@ -43,15 +43,37 @@ R2.3. **Knowing the window again.** A HUD knows its window in two ways:
   or `\` of the title's own is written `\*`, `\?` or `\\` in the pattern, as it is learned and as it
   may be typed; a `\` before any other character is itself.
 
-R2.4. **A window that has gone.** When a HUD's id (R10.4) finds no window:
+R2.4. **A window that has gone, and launchers.** When a HUD's id (R10.4) finds no window:
 
 - if its app runs and has a window that matches its fingerprint (R2.3), the HUD binds the best one
-  and slides it in from its edge, as its id slides any HUD in: its picture taken where it stands,
-  the window put out of sight, then slid in;
-- else, if the user turned on **Start the app when it isn't running** for this HUD, HudKata starts
-  the app and binds its first window that matches, sliding it in once it shows;
-- else HudKata shows a short notice saying the window has gone, near the edge it would have come
-  from.
+  (the front-most that matches its title pattern, else its front-most; never a splash screen, a
+  dialog or a utility window, on Linux by its `_NET_WM_WINDOW_TYPE`, nor one transient for
+  another, so a window the app shows as it starts isn't the one bound) and slides it in from its
+  edge, as its id slides any HUD in: its picture taken where it stands, the window put out of
+  sight, then slid in;
+- else, if its app runs, HudKata asks it for a window, as a click on its Dock icon does (on macOS
+  the reopen event; on Linux its minimized window shown, else its desktop entry's `Exec` run
+  again, but not for a copy HudKata started that hasn't shown a window yet, which that would start
+  twice: its window is waited for), and binds the one that comes, sliding it in once it shows.
+  Asking never brings up another HUD's window: on Linux a HUD's minimized window isn't the one
+  shown, and on macOS a HUD's window out of sight by its app hidden (R5.2) is parked first, as
+  asking shows the app;
+- else, if **Start the app when it isn't running** is on for this HUD (R7.2), HudKata starts the
+  app (on macOS by its bundle id; on Linux its desktop entry's `Exec`, without its field codes, nor
+  the variables HudKata's AppImage is given, `APPIMAGE`, `APPDIR`, `ARGV0` and `OWD`) and
+  binds its first window that matches, sliding it in once it shows; an app that starts but has
+  shown no window after 3 seconds is asked for one, as above;
+- a window asked for, or an app started, is waited for up to 10 seconds from the last of those;
+  with none then, or with the app neither running nor to be started, HudKata shows a short notice
+  saying the window has gone, near the edge it would have come from.
+
+A **launcher** is a HUD with no window yet (the owner, Dec 22): set up in Settings (R7.2) at an id
+no HUD has, by choosing its app, with Start the app when it isn't running on. Its fingerprint is its
+app and its title pattern, and its id goes the way above, as a HUD's whose window has gone does. On
+Linux an app is known by its desktop entry, its id (`org.kde.kwrite.desktop`), and matched to a
+window by its `WM_CLASS`, its instance or its class: the entry's `StartupWMClass`, else its id, its
+program or its name. An entry that names a `StartupWMClass` has only the windows of that class,
+even of a process HudKata started (a browser's process shows its web apps' windows too).
 
 R2.5. **Unbinding.** **⌫** in HUD mode on a HUD's window (R10.4), or **Remove from HUD** in the HUD's
 menu (R10.3):

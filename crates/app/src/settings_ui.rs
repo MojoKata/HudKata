@@ -5,9 +5,12 @@
 //!   Dictation's; secure input on hides the taps), starting at login, and on macOS the permissions
 //!   HudKata uses (R8.1), each with whether it has it and a button to its place in System Settings.
 //! - **HUDs:** the id picker, drawn as the real one is (`hudkata_core::picker`), to choose a HUD, and
-//!   that HUD's fields: its window's title, edge, display (when there is more than one), pin, its
-//!   slide's duration (R4.3), whether it slides out when the focus leaves (R4.7), and its title
-//!   pattern (R2.3). It opens on `--hud`'s HUD, the one whose window had the focus, else the lowest.
+//!   that HUD's fields: its app, its window's title, edge, display (when there is more than one),
+//!   pin, its slide's duration (R4.3), whether it slides out when the focus leaves (R4.7), its title
+//!   pattern (R2.3), and whether its id starts its app when it isn't running (R2.4). It opens on
+//!   `--hud`'s HUD, the one whose window had the focus, else the lowest. An id no HUD has, chosen,
+//!   sets up a launcher (R2.4): a HUD with no window yet, its app chosen with "Choose…" (on macOS
+//!   an open panel of the applications; on Linux the apps' desktop entries), which Save makes.
 //!
 //! Save writes the settings (`settings.json`), the HUDs' changes as requests (a file of their own),
 //! and starting at login to the system, tells the running HudKata to read them (SIGHUP), and closes;
@@ -161,6 +164,46 @@ fn permissions() -> Vec<Permission> {
     Vec::new()
 }
 
+/// An app chosen from the Applications, in the system's open panel limited to apps (R2.4): its
+/// bundle id and its name; none, if none was chosen or it has no bundle id.
+#[cfg(target_os = "macos")]
+fn choose_app() -> Option<(String, String)> {
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSBundle, NSFileManager, NSString, NSURL};
+    let mtm = objc2::MainThreadMarker::new()?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    // Apps only: their bundles, `.app`. (`allowedContentTypes` would need the UTType crate.)
+    #[allow(deprecated)]
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
+        "app",
+    )])));
+    panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(
+        "/Applications",
+    ))));
+    panel.setPrompt(Some(&NSString::from_str("Choose")));
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    let url = panel.URL()?;
+    let id = NSBundle::bundleWithURL(&url)?
+        .bundleIdentifier()?
+        .to_string();
+    let path = url.path()?;
+    let name = NSFileManager::defaultManager()
+        .displayNameAtPath(&path)
+        .to_string();
+    Some((id, name.trim_end_matches(".app").to_string()))
+}
+
+/// The apps the user can choose from (R2.4), by their desktop entries: their ids and names.
+#[cfg(target_os = "linux")]
+fn apps() -> Vec<(String, String)> {
+    hudkata_linux::apps::Apps::of_session().listed()
+}
+
 /// The tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -180,6 +223,14 @@ struct Row {
     pattern: String,
     /// Whether the pattern's field was edited: only then is the pattern asked for.
     pattern_edited: bool,
+    /// Whether its id starts its app when it isn't running (R2.4).
+    start_app: bool,
+    /// Its app: its bundle id on macOS, its desktop entry's id on Linux; and its name.
+    app: Option<(String, String)>,
+    /// Whether it has its window: one that hasn't can be given another app.
+    bound: bool,
+    /// A launcher being set up, at an id no HUD has: made once its app is chosen (R2.4).
+    new: bool,
 }
 
 impl Row {
@@ -195,8 +246,36 @@ impl Row {
             slide_out: h.slide_out_when_focus_leaves,
             pattern: h.pattern_or_title(),
             pattern_edited: false,
+            start_app: h.start_app,
+            app: h.bundle_id.clone().map(|b| {
+                let name = h.app_name.clone().unwrap_or_else(|| b.clone());
+                (b, name)
+            }),
+            bound: h.window_number != 0,
+            new: false,
             kept: h,
         })
+    }
+
+    /// A launcher to set up at `id`, no app chosen yet: as the core makes one, on the top edge of
+    /// the main display, starting its app (R2.4).
+    fn launcher(id: HudId, main: &str) -> Self {
+        let kept = SavedHud {
+            id: id.to_string(),
+            edge: "top".into(),
+            display: Some(main.to_string()),
+            start_app: true,
+            ..SavedHud::default()
+        };
+        Self {
+            new: true,
+            ..Self::new(kept, main).expect("an id")
+        }
+    }
+
+    /// Whether the picker shows it as a HUD: one there is, or a launcher with its app chosen.
+    fn is_hud(&self) -> bool {
+        !self.new || self.app.is_some()
     }
 
     /// What it is to be, where it differs from what's kept, as requests. The title pattern, only when
@@ -205,6 +284,25 @@ impl Row {
     fn requests(&self, main: &str) -> Vec<Request> {
         let id = self.kept.id.clone();
         let mut out = Vec::new();
+        // A launcher first, so the rest are for it (R2.4): made, or, with no window, given another
+        // app.
+        let kept_app = self.kept.bundle_id.as_deref();
+        match &self.app {
+            Some((app, name)) if self.new || !self.bound && kept_app != Some(app.as_str()) => out
+                .push(Request::Launcher {
+                    id: id.clone(),
+                    app: app.clone(),
+                    name: Some(name.clone()),
+                }),
+            None if self.new => return out,
+            _ => {}
+        }
+        if self.start_app != self.kept.start_app {
+            out.push(Request::StartApp {
+                id: id.clone(),
+                on: self.start_app,
+            });
+        }
         if self.edge != self.kept.edge {
             out.push(Request::Edge {
                 id: id.clone(),
@@ -300,9 +398,11 @@ struct Look {
 /// and lit is both.
 fn look(color: Color32, has_hud: bool, chosen: bool, lit: bool, t: f64) -> Look {
     if !has_hud {
+        // Chosen, to set up a launcher (R2.4): bordered, as a HUD's own id.
+        let fill = muted(color);
         return Look {
-            fill: muted(color),
-            border: None,
+            fill: if lit { lighter(fill, LIT) } else { fill },
+            border: chosen.then(|| lighter(color, 0.6 + 0.3 * t as f32)),
             ink: DIM_INK,
         };
     }
@@ -415,6 +515,9 @@ struct Window {
     reported: String,
     /// Where its controls are, this frame, for the report.
     places: Vec<(&'static str, Rect)>,
+    /// The apps to choose from, and the text they're filtered by, while they're listed (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    choosing: Option<(Vec<(String, String)>, String)>,
 }
 
 impl Window {
@@ -448,6 +551,7 @@ impl Window {
             report: std::env::var_os("HUDKATA_SETTINGS_REPORT").map(Into::into),
             reported: String::new(),
             places: Vec::new(),
+            choosing: None,
         }
     }
 
@@ -607,24 +711,24 @@ impl Window {
 
     // MARK: The HUDs tab
 
-    /// The id picker: the HUDs' ids in their colors, the rest dim; a click on a HUD's chooses it.
+    /// The id picker: the HUDs' ids in their colors, the rest dim; a click on a HUD's chooses it, and
+    /// one on a dim id sets up a launcher there (R2.4).
     fn picker(&mut self, ui: &mut egui::Ui) {
         let (rect, response) = ui.allocate_exact_size(vec2(SIDE, SIDE), egui::Sense::click());
         self.places.push(("picker", rect));
         let c = rect.center();
         let pieces = idpicker::layout();
-        let has = |id: HudId| self.rows.iter().any(|r| r.id == id);
         let under = |p: Pos2| idpicker::hit(&pieces, (p.x - c.x) as f64, (c.y - p.y) as f64);
-        self.hovered = response.hover_pos().and_then(under).filter(|id| has(*id));
+        self.hovered = response.hover_pos().and_then(under);
         if self.hovered.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if response.clicked()
             && let Some(id) = response.interact_pointer_pos().and_then(under)
-            && has(id)
         {
-            self.chosen = Some(id);
+            self.choose(id);
         }
+        let has = |id: HudId| self.rows.iter().any(|r| r.id == id && r.is_hud());
         let painter = ui.painter_at(rect.expand(2.0));
         painter.circle_filled(c, idpicker::RADIUS as f32, DEEP);
         let t = pulse(self.opened.elapsed().as_secs_f64());
@@ -645,13 +749,87 @@ impl Window {
         }
     }
 
+    /// Chooses `id`: a HUD's, or, no HUD having it, a launcher's to set up there (R2.4). One set up
+    /// with no app chosen goes when another is chosen.
+    fn choose(&mut self, id: HudId) {
+        if self.chosen == Some(id) {
+            return;
+        }
+        self.rows.retain(|r| r.is_hud() || r.id == id);
+        if !self.rows.iter().any(|r| r.id == id) {
+            let main = self.main_display().to_string();
+            self.rows.push(Row::launcher(id, &main));
+            self.rows.sort_by_key(|r| r.id);
+        }
+        self.chosen = Some(id);
+        self.choosing = None;
+    }
+
+    /// The chosen HUD's app chosen (R2.4): on macOS from the open panel at once; on Linux from the
+    /// list of apps, shown below the fields until one is clicked.
+    fn choose_app(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(app) = choose_app()
+            && let Some(r) = self.rows.iter_mut().find(|r| Some(r.id) == self.chosen)
+        {
+            r.app = Some(app);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.choosing = Some((apps(), String::new()));
+        }
+    }
+
+    /// The apps to choose from, filtered by what's typed (Linux): a click on one is the chosen
+    /// HUD's app.
+    #[cfg(target_os = "linux")]
+    fn app_list(&mut self, ui: &mut egui::Ui) {
+        let Some((list, filter)) = self.choosing.as_mut() else {
+            return;
+        };
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Find");
+            let e = ui.add(egui::TextEdit::singleline(filter).desired_width(200.0));
+            self.places.push(("findApp", e.rect));
+        });
+        let needle = filter.to_lowercase();
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .max_height(180.0)
+            .show(ui, |ui| {
+                for (id, name) in list.iter() {
+                    if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                        continue;
+                    }
+                    if ui.selectable_label(false, name).clicked() {
+                        picked = Some((id.clone(), name.clone()));
+                    }
+                }
+                if list.is_empty() {
+                    ui.label(RichText::new("No apps found.").weak());
+                }
+            });
+        if let Some(app) = picked {
+            if let Some(r) = self.rows.iter_mut().find(|r| Some(r.id) == self.chosen) {
+                r.app = Some(app);
+            }
+            self.choosing = None;
+        }
+    }
+
     /// The chosen HUD's fields.
     fn fields(&mut self, ui: &mut egui::Ui) {
         let several = self.displays.len() > 1;
         let displays = self.displays.clone();
+        let mut choose = false;
         let Some(r) = self.rows.iter_mut().find(|r| Some(r.id) == self.chosen) else {
             ui.label(
-                RichText::new("No HUDs yet: focus a window, then the prefix and an arrow.").weak(),
+                RichText::new(
+                    "No HUDs yet: focus a window, then the prefix and an arrow; or choose an id \
+                     to set up a launcher.",
+                )
+                .weak(),
             );
             return;
         };
@@ -668,8 +846,23 @@ impl Window {
             .num_columns(2)
             .spacing([16.0, 10.0])
             .show(ui, |ui| {
+                // R2.4: its app; with no window, chosen here.
+                ui.label("App");
+                ui.horizontal(|ui| {
+                    let name = r.app.as_ref().map(|a| a.1.as_str());
+                    ui.label(name.unwrap_or("(none chosen)"));
+                    if !r.bound {
+                        let b = ui.button("Choose…");
+                        places.push(("app", b.rect));
+                        choose |= b.clicked();
+                    }
+                });
+                ui.end_row();
+
                 ui.label("Window");
-                let title = if r.kept.title.is_empty() {
+                let title = if r.new || !r.bound && r.kept.title.is_empty() {
+                    "(none yet)"
+                } else if r.kept.title.is_empty() {
                     "(no title)"
                 } else {
                     &r.kept.title
@@ -753,8 +946,19 @@ impl Window {
                     );
                 });
                 ui.end_row();
+
+                // R2.4.
+                ui.label("Start the app");
+                let b = ui.checkbox(&mut r.start_app, "when it isn't running");
+                places.push(("startApp", b.rect));
+                ui.end_row();
             });
         self.places.extend(places);
+        if choose {
+            self.choose_app();
+        }
+        #[cfg(target_os = "linux")]
+        self.app_list(ui);
     }
 
     fn huds_tab(&mut self, ui: &mut egui::Ui) {
@@ -978,6 +1182,85 @@ mod tests {
         }));
     }
 
+    /// R2.4, R7.2: a launcher set up at a dim id asks for nothing until its app is chosen; then it
+    /// is made first, and the fields that differ from a launcher's own follow it.
+    #[test]
+    fn a_launcher_is_made_once_its_app_is_chosen() {
+        let mut r = Row::launcher(id('2'), "main");
+        assert!(r.new && !r.bound && r.start_app);
+        assert!(!r.is_hud(), "dim until its app is chosen");
+        r.edge = "left".into();
+        assert!(r.requests("main").is_empty());
+        r.app = Some(("org.kde.kwrite.desktop".into(), "KWrite".into()));
+        assert!(r.is_hud());
+        r.pattern = "*.txt — KWrite".into();
+        r.pattern_edited = true;
+        assert_eq!(
+            r.requests("main"),
+            vec![
+                Request::Launcher {
+                    id: "2".into(),
+                    app: "org.kde.kwrite.desktop".into(),
+                    name: Some("KWrite".into())
+                },
+                Request::Edge {
+                    id: "2".into(),
+                    edge: "left".into()
+                },
+                Request::Pattern {
+                    id: "2".into(),
+                    pattern: Some("*.txt — KWrite".into())
+                },
+            ]
+        );
+        r.start_app = false;
+        assert!(r.requests("main").contains(&Request::StartApp {
+            id: "2".into(),
+            on: false
+        }));
+    }
+
+    /// R2.4: any HUD's Start the app is a request; a HUD with no window can be given another app,
+    /// one with its window can't.
+    #[test]
+    fn start_the_app_and_another_app_are_requests() {
+        let mut bound = kept("1");
+        bound.window_number = 42;
+        bound.bundle_id = Some("kwrite".into());
+        let mut r = Row::new(bound, "main").unwrap();
+        assert!(r.bound && !r.new && r.is_hud());
+        assert_eq!(
+            r.app,
+            Some(("kwrite".into(), "kwrite".into())),
+            "by its key"
+        );
+        r.start_app = true;
+        r.app = Some(("org.kde.kate.desktop".into(), "Kate".into()));
+        assert_eq!(
+            r.requests("main"),
+            vec![Request::StartApp {
+                id: "1".into(),
+                on: true
+            }]
+        );
+        let mut gone = kept("3");
+        gone.bundle_id = Some("kwrite".into());
+        gone.app_name = Some("KWrite".into());
+        let mut r = Row::new(gone, "main").unwrap();
+        assert!(!r.bound);
+        assert_eq!(r.app, Some(("kwrite".into(), "KWrite".into())));
+        assert!(r.requests("main").is_empty());
+        r.app = Some(("org.kde.kate.desktop".into(), "Kate".into()));
+        assert_eq!(
+            r.requests("main"),
+            vec![Request::Launcher {
+                id: "3".into(),
+                app: "org.kde.kate.desktop".into(),
+                name: Some("Kate".into())
+            }]
+        );
+    }
+
     /// R2.3: an emptied pattern goes back to being learned if it was set by hand; a learned one
     /// emptied asks for nothing.
     #[test]
@@ -1046,15 +1329,23 @@ mod tests {
         }
     }
 
-    /// R10.6, R7.2: ids no HUD has are dim; the chosen one bordered and pulsing; a changed one lit;
-    /// one both, both.
+    /// R10.6, R7.2, R2.4: ids no HUD has are dim, lit under the mouse, and chosen, bordered, to set
+    /// up a launcher; the chosen one bordered and pulsing; a changed one lit; one both, both.
     #[test]
     fn a_piece_looks_as_its_hud_is() {
         let blue = Color32::from_rgb(0x5F, 0x94, 0xD5);
-        let none = look(blue, false, false, true, 0.5);
+        let none = look(blue, false, false, false, 0.5);
         assert_eq!(
             (none.fill, none.border, none.ink),
             (muted(blue), None, DIM_INK)
+        );
+        assert_eq!(
+            look(blue, false, false, true, 0.5).fill,
+            lighter(muted(blue), LIT)
+        );
+        assert_eq!(
+            look(blue, false, true, false, 0.0).border,
+            Some(lighter(blue, 0.6))
         );
         let plain = look(blue, true, false, false, 0.5);
         assert_eq!((plain.fill, plain.border, plain.ink), (blue, None, NAVY));

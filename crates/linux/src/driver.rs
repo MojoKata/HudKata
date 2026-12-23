@@ -248,6 +248,12 @@ pub struct LinuxDriver {
     tray: Option<crate::tray::Tray>,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
+    /// The user's apps, by their desktop entries (R2.4).
+    apps: crate::apps::Apps,
+    /// The desktop entries looked up, by id.
+    entries: std::cell::RefCell<HashMap<String, Option<crate::apps::Entry>>>,
+    /// The apps HudKata started (R2.4): the app each was started as, and its process.
+    launched: Vec<(String, u32)>,
     quit: bool,
 }
 
@@ -324,6 +330,9 @@ impl LinuxDriver {
             )
             .ok(),
             solo: None,
+            apps: crate::apps::Apps::of_session(),
+            entries: Default::default(),
+            launched: Vec::new(),
             quit: false,
         })
     }
@@ -385,8 +394,48 @@ impl LinuxDriver {
         self.x.stacking()
     }
 
+    /// `w`'s `WM_CLASS`'s class, its app as a HUD keeps it.
     fn class(&self, w: XWindow) -> Option<String> {
         self.x.wm_class(w).map(|(_, class)| class)
+    }
+
+    /// Whether `w` is the app `bundle` names (R2.3, R2.4): a `WM_CLASS`'s class, or a desktop
+    /// entry's id, matched against its instance and its class.
+    fn is_of(&self, w: XWindow, bundle: &str, entry: Option<&crate::apps::Entry>) -> bool {
+        self.x.wm_class(w).is_some_and(|(instance, class)| {
+            class == bundle || entry.is_some_and(|e| crate::apps::matches(e, &[&instance, &class]))
+        })
+    }
+
+    /// The desktop entry `key` names, if it is one's id (`….desktop`), looked up once.
+    fn entry(&self, key: &str) -> Option<crate::apps::Entry> {
+        if !key.ends_with(".desktop") {
+            return None;
+        }
+        self.entries
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_insert_with(|| self.apps.by_id(key))
+            .clone()
+    }
+
+    /// Starts the app `key` names, as its desktop entry's `Exec` (R2.4), and notes its process.
+    fn start_entry(&mut self, key: &str) -> bool {
+        let Some(e) = self.entry(key).or_else(|| self.apps.find(key)) else {
+            println!("HudKata: no desktop entry for {key}");
+            return false;
+        };
+        match crate::apps::start(&e) {
+            Ok(pid) => {
+                println!("HudKata: started {} ({}), process {pid}", e.id, e.exec);
+                self.launched.push((key.to_owned(), pid));
+                true
+            }
+            Err(err) => {
+                println!("HudKata: {} couldn't be started: {err}", e.id);
+                false
+            }
+        }
     }
 
     fn area(&self) -> Rect {
@@ -1015,6 +1064,44 @@ impl LinuxDriver {
     }
 }
 
+/// What asking an app for a window does on Linux (R2.4).
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    /// Its minimized window shown, as a click on its taskbar entry would.
+    Show(XWindow),
+    /// Nothing: a copy HudKata started that hasn't shown a window yet, which run again would be
+    /// started twice. Its window is waited for.
+    Wait,
+    /// Its desktop entry's `Exec` run again, which opens a window.
+    Run,
+}
+
+/// What asking an app for a window does (R2.4), given its windows (each, whether it is minimized),
+/// the HUDs' windows, which it never shows, and whether it is a copy HudKata started.
+fn ask(windows: &[(XWindow, bool)], taken: &[XWindow], launched: bool) -> Ask {
+    if let Some((w, _)) = windows
+        .iter()
+        .find(|(w, hidden)| *hidden && !taken.contains(w))
+    {
+        return Ask::Show(*w);
+    }
+    if launched && windows.is_empty() {
+        return Ask::Wait;
+    }
+    Ask::Run
+}
+
+/// Whether process `pid` runs: there, and not ended waiting to be reaped.
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+        })
+        .is_some_and(|zombie| !zombie)
+}
+
 /// When `pid` started, in seconds since the boot: its start in clock ticks, `/proc/PID/stat`'s 22nd
 /// field, at 100 a second (`USER_HZ`). Not added to the boot's time of day (`/proc/stat`'s `btime`),
 /// which the kernel works out from the clock as it is now, so that NTP stepping the clock moves it.
@@ -1108,16 +1195,48 @@ impl Driver for LinuxDriver {
         self.clients_of(app).first().and_then(|w| self.class(*w))
     }
     fn apps_with(&self, bundle: &str) -> Vec<Pid> {
+        // A `WM_CLASS`, or a desktop entry's id, whose windows' `WM_CLASS` it names (R2.3, R2.4).
+        let entry = self.entry(bundle);
         let mut out: Vec<Pid> = self
             .x
             .clients()
             .into_iter()
-            .filter(|w| self.class(*w).as_deref() == Some(bundle))
+            .filter(|w| self.is_of(*w, bundle, entry.as_ref()))
             .filter_map(|w| self.x.pid(w).map(|p| p as Pid))
             .collect();
+        // With the copies HudKata started that show no window yet, while they run.
+        out.extend(
+            self.launched
+                .iter()
+                .filter(|(key, pid)| key == bundle && running(*pid))
+                .map(|(_, pid)| *pid as Pid),
+        );
         out.sort();
         out.dedup();
         out
+    }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        self.launched.retain(|(_, pid)| running(*pid));
+        self.start_entry(bundle)
+    }
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]) {
+        let windows: Vec<(XWindow, bool)> = self
+            .clients_of(app)
+            .into_iter()
+            .map(|w| (w, self.x.hidden(w)))
+            .collect();
+        let taken: Vec<XWindow> = taken.iter().filter_map(|w| self.client(*w)).collect();
+        let launched = self.launched.iter().any(|(_, p)| *p as Pid == app);
+        match ask(&windows, &taken, launched) {
+            Ask::Show(w) => {
+                let _ = self.x.activate(w);
+                let _ = self.x.conn.flush();
+            }
+            Ask::Wait => println!("HudKata: {bundle} ({app}), started, shows no window yet"),
+            Ask::Run => {
+                self.start_entry(bundle);
+            }
+        }
     }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)
@@ -1145,6 +1264,16 @@ impl Driver for LinuxDriver {
             .map(Self::reference)
             .collect()
     }
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef> {
+        // An entry that names its windows' `WM_CLASS` has only those: a process can show another
+        // app's windows too (a browser, its web apps'), or its own of no class.
+        let named = self.entry(bundle).filter(|e| e.wm_class.is_some());
+        self.clients_of(app)
+            .into_iter()
+            .filter(|w| named.is_none() || self.is_of(*w, bundle, named.as_ref()))
+            .map(Self::reference)
+            .collect()
+    }
     fn window(&self, w: WindowRef) -> Option<Window> {
         let c = self.client(w)?;
         if !self.x.clients().contains(&c) {
@@ -1156,6 +1285,7 @@ impl Driver for LinuxDriver {
             title: self.x.title(c),
             document: None,
             minimized: self.x.hidden(c),
+            secondary: self.x.secondary(c),
         })
     }
     fn number(&self, w: WindowRef) -> Option<u32> {
@@ -1638,6 +1768,30 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R2.4: asked for a window, an app shows its minimized one; a copy HudKata started that shows
+    /// none yet isn't started again; else its entry runs again.
+    #[test]
+    fn asking_for_a_window_never_starts_a_started_copy_again() {
+        assert_eq!(ask(&[(7, false), (8, true)], &[], false), Ask::Show(8));
+        assert_eq!(ask(&[(8, true)], &[], true), Ask::Show(8));
+        assert_eq!(ask(&[], &[], true), Ask::Wait, "started, no window yet");
+        assert_eq!(
+            ask(&[(7, false)], &[], true),
+            Ask::Run,
+            "started, a window shown"
+        );
+        assert_eq!(ask(&[], &[], false), Ask::Run);
+        assert_eq!(ask(&[(7, false)], &[], false), Ask::Run);
+    }
+
+    /// R2.4: asking for a window never shows another HUD's minimized window.
+    #[test]
+    fn asking_for_a_window_never_shows_a_huds() {
+        assert_eq!(ask(&[(7, true)], &[7], false), Ask::Run);
+        assert_eq!(ask(&[(7, true), (8, true)], &[7], false), Ask::Show(8));
+        assert_eq!(ask(&[(7, true)], &[7], true), Ask::Run, "it has a window");
+    }
 
     /// R2.3, R2.7: a process's start is counted from the boot, in its own ticks, never from the boot's
     /// time of day, which moves as the clock is stepped: this process started before now, since the

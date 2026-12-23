@@ -31,6 +31,7 @@ mod linux {
     const UP: u32 = 0xff52;
     const RETURN: u32 = 0xff0d;
     const ONE: u32 = 0x31;
+    const TWO: u32 = 0x32;
     const ALT_L: u32 = 0xffe9;
     const SCROLL_LOCK: u32 = 0xff14;
     const SETTINGS: &str = "HudKata Settings";
@@ -1236,8 +1237,81 @@ mod linux {
         if !ends(&mut fifth) {
             let _ = fifth.kill();
         }
+
+        // R2.4: a launcher for KWrite, set up by a saved request (as Settings saves one); KWrite
+        // closed; the launcher's id starts KWrite, from its desktop entry, and slides its window in,
+        // docked at the top. HUD 1 went with the HUDs' file above, so KWrite's window is only closed.
+        let _ = std::fs::remove_file(&report);
+        let mut sixth = start(&dir, &report, 5);
+        let up = run.until(|r| r.state()["hudWindow"].is_array());
+        let first_kwrite = kwrite.id();
+        let _ = kwrite.kill();
+        let _ = kwrite.wait();
+        let lost = run.until(|_| frame(&x, w).is_none());
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([{
+                "kind": "launcher",
+                "id": "2",
+                "app": "org.kde.kwrite.desktop",
+                "name": "KWrite"
+            }])),
+            sixth.id(),
+        );
+        let made = run.until(|r| {
+            r.hud("2")["bound"] == false
+                && r.hud("2")["startApp"] == true
+                && r.hud("2")["app"] == "org.kde.kwrite.desktop"
+        });
+        run.check(
+            "a launcher for KWrite, saved, is a HUD with no window that starts its app",
+            up && lost && made,
+            json!({ "up": up, "lost": lost, "hud2": run.hud("2") }),
+        );
+        let running_before = x
+            .clients()
+            .into_iter()
+            .any(|c| x.title(c).contains("KWrite"));
+        prefix(&x);
+        tap(&x, TWO);
+        let bound = run.until(|r| r.hud("2")["bound"] == true && r.hud("2")["shown"] == true);
+        let started = x.clients().into_iter().find(|c| {
+            x.title(*c).contains("KWrite") && x.pid(*c).is_some_and(|p| p != first_kwrite)
+        });
+        let docked = run.until(|_| {
+            started
+                .and_then(|w| frame(&x, w))
+                .is_some_and(|f| f.y.abs() < 2.0 && f.x >= 0.0 && f.x < sw)
+        });
+        let events = run.state()["events"].clone();
+        let said_started = events.as_array().is_some_and(|e| {
+            e.iter().any(|v| {
+                v.as_str()
+                    .is_some_and(|s| s == "HUD 2: its app, org.kde.kwrite.desktop, started")
+            })
+        });
+        run.check(
+            "its id starts KWrite and slides its window in, docked at the top",
+            !running_before && bound && started.is_some() && docked && said_started,
+            json!({
+                "hud": run.hud("2"),
+                "frame": format!("{:?}", started.and_then(|w| frame(&x, w))),
+                "events": events,
+            }),
+        );
+        let second_kwrite = started.and_then(|w| x.pid(w));
+        terminate(sixth.id());
+        if !ends(&mut sixth) {
+            let _ = sixth.kill();
+        }
+        // The KWrite HudKata started, by its process id.
+        if let Some(pid) = second_kwrite {
+            terminate(pid);
+        }
+
         let mut errors = String::new();
-        for n in 0..5 {
+        for n in 0..6 {
             errors +=
                 &std::fs::read_to_string(dir.join(format!("hudkata-{n}.err"))).unwrap_or_default();
         }

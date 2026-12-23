@@ -5,7 +5,7 @@ R1.4    the HUDs kept (crates/core/src/store.rs, manager.rs)
 R2.1    a HUD: a window, its id, edge and display
 R2.2    binding, a HUD's id and its color
 R2.3    knowing the window again (crates/core/src/fingerprint.rs, manager.rs), its title pattern learned (pattern.rs)
-R2.4    a window that has gone; starting its app comes with Settings (step 4)
+R2.4    a window that has gone, starting its app, and launchers (crates/core/src/manager.rs)
 R2.5    giving it back
 R2.6    staying docked, resized by its tab
 R2.7    out of sight is remembered (crates/core/src/store.rs, manager.rs)

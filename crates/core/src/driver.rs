@@ -38,6 +38,10 @@ pub struct Window {
     pub document: Option<String>,
     /// Whether it is minimized.
     pub minimized: bool,
+    /// Whether it is a splash screen, a dialog or a utility window, or one transient for another: on
+    /// Linux, by its `_NET_WM_WINDOW_TYPE` and `WM_TRANSIENT_FOR`; never on macOS. Not one a HUD
+    /// binds as its app's window (R2.4).
+    pub secondary: bool,
 }
 
 /// A key pressed while one of HudKata's own windows has the keyboard.
@@ -153,6 +157,9 @@ pub enum Timer {
     Repark(HudId),
     /// A look at which app has the keyboard, while a HUD is shown (R4.7).
     Keyboard,
+    /// A look for the window of the HUD whose app HudKata started, or asked for a window (R2.4): the
+    /// wait's number, which stays with the HUD if its id changes.
+    Launch(u64),
     /// The HUDs written, if they changed (R1.4).
     Save,
     /// A look at where the Dock is (R10.1).
@@ -321,8 +328,18 @@ pub trait Driver {
     fn app_name(&self, app: Pid) -> Option<String>;
     /// `app`'s bundle id.
     fn bundle(&self, app: Pid) -> Option<String>;
-    /// The running apps with bundle id `bundle`.
+    /// The running apps with bundle id `bundle`: on Linux, a `WM_CLASS`, or a desktop entry's id,
+    /// whose windows' `WM_CLASS` it names; with the copies HudKata started that show no window yet.
     fn apps_with(&self, bundle: &str) -> Vec<Pid>;
+    /// Starts the app `bundle` (R2.4): on macOS by its bundle id; on Linux its desktop entry's
+    /// `Exec`, without its field codes, the entry found by its id or by the `WM_CLASS` it names.
+    /// Whether it could be.
+    fn start_app(&mut self, bundle: &str) -> bool;
+    /// Asks `app`, a running copy of `bundle`, for a window, as a click on its Dock icon does
+    /// (R2.4): on macOS the reopen event; on Linux its minimized window shown, one not in `taken`
+    /// (the HUDs' windows), else its desktop entry's `Exec` run again, but not for a copy HudKata
+    /// started that shows no window yet.
+    fn reopen(&mut self, app: Pid, bundle: &str, taken: &[WindowRef]);
     /// When `app` started, in seconds, as a time that a change to the clock (NTP stepping it, the user
     /// setting it) doesn't move: on macOS since 1970, as the system noted it at the start; on Linux
     /// since the boot named by [`Driver::boot`]. None, no such process. Only kept and compared, to
@@ -336,6 +353,10 @@ pub trait Driver {
     fn focused_window(&self, app: Pid) -> Option<WindowRef>;
     /// `app`'s windows that the platform lists on the Space the user is on.
     fn windows(&self, app: Pid) -> Vec<WindowRef>;
+    /// `app`'s windows that are the app `bundle`'s (R2.3, R2.4): on macOS all its windows; on
+    /// Linux, when `bundle` is a desktop entry that names its windows' `WM_CLASS`
+    /// (`StartupWMClass`), only those it names.
+    fn windows_of(&self, app: Pid, bundle: &str) -> Vec<WindowRef>;
     /// A window as it is now; none, it has gone.
     fn window(&self, w: WindowRef) -> Option<Window>;
     /// The window server's number for `w` while it is on the screen here; none, it isn't.
