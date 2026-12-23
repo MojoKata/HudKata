@@ -148,6 +148,25 @@ impl Scaler {
         Ok(Self { formats, argb })
     }
 
+    /// The 32-bit ARGB format.
+    pub fn argb(&self) -> x11rb::protocol::render::Pictformat {
+        self.argb
+    }
+
+    /// The format of a window of `visual`, if the X server has one.
+    pub fn format_of(
+        &self,
+        visual: x11rb::protocol::xproto::Visualid,
+    ) -> Option<x11rb::protocol::render::Pictformat> {
+        self.formats
+            .screens
+            .iter()
+            .flat_map(|s| s.depths.iter())
+            .flat_map(|d| d.visuals.iter())
+            .find(|v| v.visual == visual)
+            .map(|v| v.format)
+    }
+
     /// The picture in `pixmap` (`size` pixels, a window's of `visual`) made `to` pixels on the X
     /// server, smoothed with a [`tent`] as wide as making it smaller needs, and read back: 32 bits,
     /// premultiplied, its alpha whole where the window has none. Only the smaller picture crosses the
@@ -166,15 +185,7 @@ impl Scaler {
         if size.0 == 0 || size.1 == 0 || to.0 == 0 || to.1 == 0 {
             return Err("no size".into());
         }
-        let format = self
-            .formats
-            .screens
-            .iter()
-            .flat_map(|s| s.depths.iter())
-            .flat_map(|d| d.visuals.iter())
-            .find(|v| v.visual == visual)
-            .map(|v| v.format)
-            .ok_or("no format for its visual")?;
+        let format = self.format_of(visual).ok_or("no format for its visual")?;
         let (kx, ky) = (
             f64::from(to.0) / f64::from(size.0),
             f64::from(to.1) / f64::from(size.1),

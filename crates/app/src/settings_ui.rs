@@ -2,7 +2,8 @@
 //! (`egui`) runs its own event loop beside HudKata's. Two tabs:
 //!
 //! - **Settings:** the prefix (or none), with R3.6's notes on macOS (Ctrl's double tap is also
-//!   Dictation's; secure input on hides the taps), starting at login, and on macOS the permissions
+//!   Dictation's; secure input on hides the taps), starting at login, Reduce motion (R9.1), and on
+//!   macOS the permissions
 //!   HudKata uses (R8.1), each with whether it has it and a button to its place in System Settings.
 //! - **HUDs:** the id picker, drawn as the real one is (`hudkata_core::picker`), to choose a HUD, and
 //!   that HUD's fields: its app, its window's title, edge, display (when there is more than one),
@@ -666,6 +667,25 @@ impl Window {
         }
     }
 
+    /// R9.1: HudKata's own Reduce motion: on, HUDs fade where they are whatever the system says; off,
+    /// as the system's own setting says.
+    fn motion(&mut self, ui: &mut egui::Ui) {
+        let b = ui.checkbox(&mut self.settings.reduce_motion, "Reduce motion");
+        self.places.push(("reduceMotion", b.rect));
+        let system = if cfg!(target_os = "macos") {
+            "Reduce motion in System Settings › Accessibility › Display"
+        } else {
+            "the desktop's own setting (KDE's animation speed at Instant, or GNOME's animations off)"
+        };
+        ui.label(
+            RichText::new(format!(
+                "HUDs fade in and out where they are instead of sliding, and the rolodex doesn't \
+                 turn. Off, HudKata follows {system}."
+            ))
+            .weak(),
+        );
+    }
+
     /// R8.1: each permission, whether HudKata has it, and a button to its place in System Settings;
     /// read again every few seconds, as the user turns them on there.
     fn permissions(&mut self, ui: &mut egui::Ui) {
@@ -705,6 +725,8 @@ impl Window {
         self.prefix(ui);
         ui.add_space(12.0);
         self.login(ui);
+        ui.add_space(12.0);
+        self.motion(ui);
         ui.add_space(12.0);
         self.permissions(ui);
     }

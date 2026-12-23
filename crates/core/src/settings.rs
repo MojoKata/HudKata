@@ -1,6 +1,6 @@
 //! HudKata's own settings (R7.2), as the Settings window writes them, each file with one writer:
-//! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix, written by
-//! the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
+//! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix and Reduce
+//! motion, written by the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
 //! window, each save's in a file of its own in `requests/`, which HudKata takes (renames, reads and
 //! removes) and makes once: a launcher made (a HUD with no window yet, R2.4), the edge, the display
 //! and the pin as if chosen from a HUD's menu (R10.3), the rest (a slide's duration, sliding out when
@@ -23,6 +23,10 @@ pub struct Settings {
     /// platform's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
+    /// HudKata's own **Reduce motion** (R9.1): on, a HUD fades where it is instead of sliding,
+    /// whatever the system says; off, as the system's own setting says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reduce_motion: bool,
 }
 
 /// A change to a HUD asked for in the Settings window. Each says what the HUD is to be, not what
@@ -250,8 +254,17 @@ mod tests {
     fn it_reads_back_what_it_writes_and_survives_a_bad_file() {
         let s = Settings {
             prefix: Some("pause".into()),
+            reduce_motion: false,
         };
         assert_eq!(read(&write(&s)), s);
+        assert!(!write(&s).contains("reduceMotion"), "off is the default");
+        // R9.1: HudKata's own Reduce motion, kept on.
+        let on = Settings {
+            reduce_motion: true,
+            ..s.clone()
+        };
+        assert!(write(&on).contains(r#""reduceMotion": true"#));
+        assert_eq!(read(&write(&on)), on);
         assert_eq!(read("not json"), Settings::default());
         // The first Settings' file, with what is no longer kept here.
         let old = r#"{"prefix":"off","startAtLogin":true,"requests":[]}"#;

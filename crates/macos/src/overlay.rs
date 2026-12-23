@@ -1,8 +1,10 @@
 //! The overlay (A1.4, A2.5): a panel per display, below the menu bar, that takes no clicks or focus,
-//! holding a window's picture in a layer that Core Animation slides (R4, R5.3).
+//! holding a window's picture in a layer that Core Animation slides (R4, R5.3), or, under reduced
+//! motion, fades where the window is (R9.1).
 
 use std::time::Duration;
 
+use hudkata_core::driver::Start;
 use hudkata_core::geometry::Rect;
 use hudkata_core::places::Display;
 use hudkata_core::slide::{Direction, Edge};
@@ -143,15 +145,15 @@ impl Overlay {
         self.window_in = window_in;
     }
 
-    /// Shows `image` with the window in it at `window_in`, the window at `at`, or past `beyond`; with
-    /// its shadow or not; just above window `above` (its number), or above every window.
-    #[allow(clippy::too_many_arguments)]
+    /// Shows `image` with the window in it at `window_in`, the window at `at`: over it, past one of
+    /// its edges, or over it but clear (`start`); with its shadow or not; just above window `above`
+    /// (its number), or above every window.
     pub fn show(
         &mut self,
         image: &CFRetained<CGImage>,
         window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         shadow: bool,
         above: Option<u32>,
     ) {
@@ -166,11 +168,13 @@ impl Overlay {
         transaction(true, || {
             self.picture.setContentsScale(s);
             self.apply(shadow);
-            let p = match beyond {
-                Some(e) => self.beyond(e, at),
-                None => self.position(at),
+            let p = match start {
+                Start::Beyond(e) => self.beyond(e, at),
+                Start::Over | Start::Clear => self.position(at),
             };
             self.picture.setPosition(p);
+            self.picture
+                .setOpacity(if start == Start::Clear { 0.0 } else { 1.0 });
             self.picture.setHidden(false);
         });
         match above {
@@ -237,10 +241,36 @@ impl Overlay {
         ax::run_until(duration.as_secs_f64() + 0.05, || false);
     }
 
+    /// Fades the picture where it is, in to whole or out to clear, over `duration`, easing as
+    /// `direction` does, letting the system run until it has (R9.1): the compositor runs it, as it
+    /// does a slide (A1.4).
+    pub fn fade(&mut self, direction: Direction, duration: Duration) {
+        // SAFETY: constants Core Animation defines.
+        let name = unsafe {
+            match direction {
+                Direction::In => kCAMediaTimingFunctionEaseOut,
+                Direction::Out => kCAMediaTimingFunctionEaseIn,
+            }
+        };
+        CATransaction::begin();
+        CATransaction::setAnimationDuration(duration.as_secs_f64());
+        CATransaction::setAnimationTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
+            name,
+        )));
+        self.picture.setOpacity(match direction {
+            Direction::In => 1.0,
+            Direction::Out => 0.0,
+        });
+        CATransaction::commit();
+        CATransaction::flush();
+        ax::run_until(duration.as_secs_f64() + 0.05, || false);
+    }
+
     /// Hides it.
     pub fn hide(&mut self) {
         transaction(true, || {
             self.picture.setHidden(true);
+            self.picture.setOpacity(1.0);
             // SAFETY: no contents.
             unsafe { self.picture.setContents(None) };
         });

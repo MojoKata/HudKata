@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
     Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -403,7 +403,7 @@ impl Driver for MacDriver {
         p: PictureRef,
         window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         shadow: bool,
         above: Option<WindowRef>,
     ) {
@@ -424,7 +424,7 @@ impl Driver for MacDriver {
                 .or_else(|| self.listed(w).map(|l| l.number))
         });
         if let Some(o) = self.overlay.as_mut() {
-            o.show(&image, window_in, at, beyond, shadow, above);
+            o.show(&image, window_in, at, start, shadow, above);
         }
     }
     fn overlay_shadow(&mut self, on: bool) {
@@ -441,6 +441,11 @@ impl Driver for MacDriver {
     ) {
         if let Some(o) = self.overlay.as_mut() {
             o.slide(to, beyond, direction, duration);
+        }
+    }
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+        if let Some(o) = self.overlay.as_mut() {
+            o.fade(direction, duration);
         }
     }
     fn overlay_hide(&mut self) {
@@ -500,8 +505,8 @@ impl Driver for MacDriver {
         self.rolodex
             .open(view.display.frame, view.display.scale, cards, view.selected);
     }
-    fn roll_rolodex(&mut self, by: i32) {
-        self.rolodex.roll(by);
+    fn roll_rolodex(&mut self, by: i32, animated: bool) {
+        self.rolodex.roll(by, animated);
     }
     fn close_rolodex(&mut self) {
         self.rolodex.close();

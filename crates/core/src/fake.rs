@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::driver::{
     Driver, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    SectorView, Start, Timer, Window, WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
@@ -80,6 +80,8 @@ pub struct Fake {
     pub calls: Vec<String>,
     /// Each slide's duration, in order.
     pub durations: Vec<Duration>,
+    /// Each fade, which way and its duration, in order (R9.1).
+    pub fades: Vec<(Direction, Duration)>,
     /// What was logged.
     pub logs: Vec<String>,
     /// How many pictures to fail before one is had.
@@ -97,8 +99,10 @@ pub struct Fake {
     pub picker: Option<PickerView>,
     /// The rolodex, if open.
     pub rolodex: Option<RolodexView>,
-    /// The rolls asked of the rolodex, each by how many cards.
+    /// The rolls asked of the rolodex, each by how many cards, animated.
     pub rolls: Vec<i32>,
+    /// The rolls asked of the rolodex at once, under reduced motion (R9.1).
+    pub jumps: Vec<i32>,
     /// Where the mouse is.
     pub pointer: (f64, f64),
     /// What holds the keyboard: the last of HudKata's windows to take it, and, as one closes, what
@@ -566,12 +570,12 @@ impl Driver for Fake {
         p: PictureRef,
         _window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         shadow: bool,
         _above: Option<WindowRef>,
     ) {
         self.call(format!(
-            "overlay {} at {at:?} beyond {beyond:?} shadow {shadow}",
+            "overlay {} at {at:?} {start:?} shadow {shadow}",
             p.0
         ));
         self.overlay = Some(p);
@@ -588,6 +592,11 @@ impl Driver for Fake {
     ) {
         self.call(format!("slide {direction:?} to {to:?} beyond {beyond:?}"));
         self.durations.push(duration);
+        self.now += duration;
+    }
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+        self.call(format!("fade {direction:?}"));
+        self.fades.push((direction, duration));
         self.now += duration;
     }
     fn overlay_hide(&mut self) {
@@ -618,11 +627,16 @@ impl Driver for Fake {
     }
     fn open_rolodex(&mut self, view: RolodexView) {
         self.rolls.clear();
+        self.jumps.clear();
         self.rolodex = Some(view);
         self.grab = Some(Holder::Rolodex);
     }
-    fn roll_rolodex(&mut self, by: i32) {
-        self.rolls.push(by);
+    fn roll_rolodex(&mut self, by: i32, animated: bool) {
+        if animated {
+            self.rolls.push(by);
+        } else {
+            self.jumps.push(by);
+        }
     }
     fn close_rolodex(&mut self) {
         self.rolodex = None;

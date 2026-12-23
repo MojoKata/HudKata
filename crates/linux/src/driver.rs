@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
     Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -255,6 +255,8 @@ pub struct LinuxDriver {
     settings: Option<std::process::Child>,
     /// The tray icon (R7.1), when there is a session bus.
     tray: Option<crate::tray::Tray>,
+    /// The system's reduce-motion setting, watched (R9.1).
+    motion: crate::motion::Watch,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
     /// The user's apps, by their desktop entries (R2.4).
@@ -341,6 +343,7 @@ impl LinuxDriver {
                 [22, 44].into_iter().filter_map(views::tray_icon).collect(),
             )
             .ok(),
+            motion: crate::motion::Watch::of_session(),
             solo: None,
             apps: crate::apps::Apps::of_session(),
             entries: Default::default(),
@@ -651,6 +654,11 @@ impl LinuxDriver {
                 .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         }
         let _ = self.x.conn.flush();
+    }
+
+    /// The system's reduce-motion setting (R9.1): as it is first, then each time it changes.
+    pub fn motion_event(&mut self) -> Option<Event> {
+        self.motion.changed().map(Event::ReduceMotion)
     }
 
     /// The rows chosen in the tray icon's menu since last asked, as the core takes them.
@@ -1527,7 +1535,7 @@ impl Driver for LinuxDriver {
         p: PictureRef,
         _window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         _shadow: bool,
         _above: Option<WindowRef>,
     ) {
@@ -1544,13 +1552,17 @@ impl Driver for LinuxDriver {
             }
             self.overlay = Overlay::new(&self.x, display.frame).ok();
         }
-        let start = match beyond {
-            Some(edge) => edge.beyond(at, display.usable),
-            None => at,
+        let Some(o) = self.overlay.as_mut() else {
+            return;
         };
-        if let Some(o) = self.overlay.as_mut() {
-            let _ = o.show_held(&self.x, &held, start);
-        }
+        // Over the window or clear there, painted, so it can fade (R9.1); a slide in's, as it was.
+        let _ = match start {
+            Start::Beyond(edge) => o.show_held(&self.x, &held, edge.beyond(at, display.usable)),
+            Start::Over => o
+                .show_painted(&self.x, &held, at, 1.0)
+                .or_else(|_| o.show_held(&self.x, &held, at)),
+            Start::Clear => o.show_painted(&self.x, &held, at, 0.0),
+        };
     }
     fn overlay_shadow(&mut self, _on: bool) {}
     fn overlay_slide(
@@ -1574,6 +1586,31 @@ impl Driver for LinuxDriver {
             _ => to,
         };
         self.slide_overlay(from, end, direction, duration);
+    }
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+        let Some(overlay) = self.overlay.as_ref() else {
+            return;
+        };
+        // The alpha follows the core's clock and easing from the start, a frame at a time, as a
+        // slide's place does (R4.5).
+        let Some(d) = SlideDuration::new(duration) else {
+            let _ = overlay.set_alpha(&self.x, direction.target());
+            return;
+        };
+        let fade = Slide::new(direction, Duration::ZERO, d);
+        let start = Instant::now();
+        let mut next = start;
+        loop {
+            let now = start.elapsed();
+            let _ = overlay.set_alpha(&self.x, fade.progress(now));
+            if fade.finished(now) {
+                break;
+            }
+            next += FRAME;
+            if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            }
+        }
     }
     fn overlay_hide(&mut self) {
         if let Some(o) = self.overlay.as_mut() {
@@ -1739,11 +1776,11 @@ impl Driver for LinuxDriver {
             }
         }
     }
-    fn roll_rolodex(&mut self, by: i32) {
+    fn roll_rolodex(&mut self, by: i32, animated: bool) {
         if let Some(r) = self.rolodex.as_mut() {
-            r.roll(by);
+            r.roll(by, animated);
             let _ = r.show(&self.x, &mut self.fonts);
-            if self.roll_frames.start() {
+            if animated && self.roll_frames.start() {
                 after(FRAME, Due::Roll);
             }
         }

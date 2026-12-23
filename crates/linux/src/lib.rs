@@ -5,8 +5,9 @@
 //! HudKata's overlay ([`overlay`], [`slide`]), staying docked ([`docked`]), and HudKata's own windows,
 //! drawn in Rust ([`draw`], [`panel`]): the HUD window ([`hudwindow`]), a HUD's frame, the id picker
 //! and a sector's label ([`views`]); the rolodex ([`rolodex`]); the user's apps, by their desktop
-//! entries, for launchers ([`apps`]); and an app's icon when its window carries none ([`icons`]),
-//! both found in the XDG data folders ([`xdg`]).
+//! entries, for launchers ([`apps`]); an app's icon when its window carries none ([`icons`]),
+//! both found in the XDG data folders ([`xdg`]); and the system's reduce-motion setting
+//! ([`motion`]).
 #![cfg(target_os = "linux")]
 
 pub mod apps;
@@ -16,6 +17,7 @@ pub mod driver;
 pub mod hudwindow;
 pub mod icons;
 pub mod keys;
+pub mod motion;
 pub mod overlay;
 pub mod panel;
 pub mod picture;
