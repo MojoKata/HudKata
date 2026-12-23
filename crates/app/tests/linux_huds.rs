@@ -511,9 +511,17 @@ mod linux {
         let report = dir.join("report.json");
         let _ = std::fs::remove_file(&report);
         // A run before this one's HUDs and settings gone: HudKata starts afresh.
+        // The windows out of sight are listed for the display (R2.7): `out-of-sight_99.json` for `:99`.
+        let list = dir.join(format!(
+            "out-of-sight{}.json",
+            std::env::var("DISPLAY")
+                .unwrap_or_default()
+                .replace([':', '/'], "_")
+        ));
         for f in ["kept.json", "settings.json", "settings-report.json"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
+        let _ = std::fs::remove_file(&list);
         for d in ["requests", "config"] {
             let _ = std::fs::remove_dir_all(dir.join(d));
         }
@@ -1149,16 +1157,97 @@ mod linux {
             let _ = again.kill();
         }
 
+        // R2.7, R2.8: started again, HUD 1 takes KWrite's window out of sight, written down first;
+        // killed with SIGKILL, it stays out of sight, and so does the list.
+        let listed = |number: Window| {
+            std::fs::read_to_string(&list)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.as_array().cloned())
+                .is_some_and(|a| a.iter().any(|e| e["windowNumber"] == number))
+        };
+        let _ = std::fs::remove_file(&report);
+        let mut third = start(&dir, &report, 2);
+        let out = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false)
+            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let written = listed(w);
+        kill_hard(third.id());
+        let ended = ends(&mut third);
+        sleep(600);
+        let still = frame(&x, w).is_some_and(|f| f.x >= sw) && listed(w);
+        run.check(
+            "HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, written down",
+            out && written && ended && still,
+            json!({ "out": out, "written": written, "ended": ended, "frame": format!("{:?}", frame(&x, w)), "list": std::fs::read_to_string(&list).ok() }),
+        );
+        if !ended {
+            let _ = third.kill();
+        }
+
+        // R2.7: started again, KWrite's window is brought back into view first; then HUD 1 takes it
+        // back out of sight, as after any restart (R2.8), written down again.
+        let _ = std::fs::remove_file(&report);
+        let mut fourth = start(&dir, &report, 3);
+        let taken = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false);
+        let events: Vec<String> = run.state()["events"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| e.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let back = events.iter().position(|e| e.contains("back into view"));
+        let hud = events
+            .iter()
+            .position(|e| e.starts_with("HUD 1 as HudKata starts"));
+        run.check(
+            "started again, it brings KWrite's window back first, then HUD 1 takes it out of sight",
+            taken && back.is_some() && back < hud && listed(w),
+            json!({ "taken": taken, "events": events, "list": std::fs::read_to_string(&list).ok() }),
+        );
+
+        // R2.7: killed again, its HUDs' file gone too: the list alone brings KWrite's window back into
+        // view, in the taskbar again, and is left empty.
+        kill_hard(fourth.id());
+        let ended = ends(&mut fourth);
+        if !ended {
+            let _ = fourth.kill();
+        }
+        let _ = std::fs::remove_file(dir.join("kept.json"));
+        let _ = std::fs::remove_file(&report);
+        let mut fifth = start(&dir, &report, 4);
+        let up = run.until(|r| r.state()["hudWindow"].is_array());
+        let visible = run.until(|_| {
+            frame(&x, w).is_some_and(|f| f.x < sw)
+                && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR)
+        });
+        let emptied = run.until(|_| {
+            std::fs::read_to_string(&list)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .is_some_and(|v| v.as_array().is_some_and(|a| a.is_empty()))
+        });
+        run.check(
+            "killed again, its HUDs gone too: started again, KWrite's window is back in view, in the taskbar, the list empty",
+            ended && up && visible && emptied,
+            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)), "states": x.states(w), "list": std::fs::read_to_string(&list).ok() }),
+        );
+        terminate(fifth.id());
+        if !ends(&mut fifth) {
+            let _ = fifth.kill();
+        }
+
         // R2.4: a launcher for KWrite, set up by a saved request (as Settings saves one); KWrite
         // closed; the launcher's id starts KWrite, from its desktop entry, and slides its window in,
-        // docked at the top.
-        let mut third = start(&dir, &report, 2);
+        // docked at the top. HUD 1 went with the HUDs' file above, so KWrite's window is only closed.
         let _ = std::fs::remove_file(&report);
+        let mut sixth = start(&dir, &report, 5);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
         let first_kwrite = kwrite.id();
         let _ = kwrite.kill();
         let _ = kwrite.wait();
-        let lost = run.until(|r| r.hud("1")["bound"] == false);
+        let lost = run.until(|_| frame(&x, w).is_none());
         save_settings(
             &dir,
             json!({}),
@@ -1168,7 +1257,7 @@ mod linux {
                 "app": "org.kde.kwrite.desktop",
                 "name": "KWrite"
             }])),
-            third.id(),
+            sixth.id(),
         );
         let made = run.until(|r| {
             r.hud("2")["bound"] == false
@@ -1178,7 +1267,7 @@ mod linux {
         run.check(
             "a launcher for KWrite, saved, is a HUD with no window that starts its app",
             up && lost && made,
-            json!({ "up": up, "lost": lost, "hud1": run.hud("1"), "hud2": run.hud("2") }),
+            json!({ "up": up, "lost": lost, "hud2": run.hud("2") }),
         );
         let running_before = x
             .clients()
@@ -1212,9 +1301,9 @@ mod linux {
             }),
         );
         let second_kwrite = started.and_then(|w| x.pid(w));
-        terminate(third.id());
-        if !ends(&mut third) {
-            let _ = third.kill();
+        terminate(sixth.id());
+        if !ends(&mut sixth) {
+            let _ = sixth.kill();
         }
         // The KWrite HudKata started, by its process id.
         if let Some(pid) = second_kwrite {
@@ -1222,7 +1311,7 @@ mod linux {
         }
 
         let mut errors = String::new();
-        for n in 0..3 {
+        for n in 0..6 {
             errors +=
                 &std::fs::read_to_string(dir.join(format!("hudkata-{n}.err"))).unwrap_or_default();
         }
@@ -1236,6 +1325,13 @@ mod linux {
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-huds.json"), out);
         if run.passed { 0 } else { 1 }
+    }
+
+    /// Ends `pid` at once, as a crash would (SIGKILL): it brings nothing back.
+    fn kill_hard(pid: u32) {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
     }
 
     /// Asks `pid` to quit, as logging out does (SIGTERM).

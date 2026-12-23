@@ -12,8 +12,8 @@ later ([`LICENSE`](LICENSE)).
 | Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
 | The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
-| Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS driver, and the app, HudKata, in the `dev` draft; HudKata-POC in `poc/` |
-| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms, in two tabs: the prefix (a modifier's double tap, Scroll Lock, Pause or None, with R3.6's notes on macOS), starting at login (the system's own), and on macOS the permissions; and the HUDs, chosen in the id picker, each with its edge, display, pin, duration, sliding out when the focus leaves, and title pattern, which HudKata learns, and whether its id starts its app; launchers ([#33](https://github.com/MojoKata/HudKata/issues/33)), HUDs set up there for an app, with no window yet, whose id starts the app and slides its window in (R2.4); the tray icon (StatusNotifierItem) |
+| Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS and Linux drivers, and the app, HudKata, in the `dev` draft as a `.dmg` for each Mac and an x86_64 AppImage (`packaging/appimage.sh`); HudKata-POC in `poc/` |
+| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms, in two tabs: the prefix (a modifier's double tap, Scroll Lock, Pause or None, with R3.6's notes on macOS), starting at login (the system's own), and on macOS the permissions; and the HUDs, chosen in the id picker, each with its edge, display, pin, duration, sliding out when the focus leaves, and title pattern, which HudKata learns, and whether its id starts its app; launchers ([#33](https://github.com/MojoKata/HudKata/issues/33)), HUDs set up there for an app, with no window yet, whose id starts the app and slides its window in (R2.4); the tray icon (StatusNotifierItem); the same driver on Linux Mint 27 with KDE Plasma 6.6's KWin on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)), its tests on CI's `linux-mint` job |
 
 ## The plan of attack
 
@@ -85,7 +85,8 @@ Next, installed beside the proof of concept; the proof of concept is now **HudKa
 **Built:** all the proof of concept does, as the requirements have it since the owner settled where
 the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in, parking and hiding,
 staying docked, the frame and its tab, the id picker, the focus, each HUD on its own display, the
-HUDs kept across a restart, the menus, quitting at logout and shutdown, and one at a time beside
+HUDs kept across a restart, the windows out of sight written down and brought back after a crash
+(R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), the menus, quitting at logout and shutdown, and one at a time beside
 HudKata-POC; and since, HUD mode waiting when clicked open, and hover and labels on its rings. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
@@ -121,11 +122,13 @@ cargo test --package hudkata-app --test one_at_a_time   # HudKata beside a HudKa
 ```
 
 On any machine with Docker, the Linux tests run in a container like CI's Ubuntu 22.04 runner, KWin
-on a virtual display (`tests/linux/Dockerfile`):
+on a virtual display (`tests/linux/Dockerfile`), or like its `linux-mint` job, Linux Mint 27 with KDE
+Plasma 6.6's KWin (`tests/linux/mint27.Dockerfile`):
 
 ```sh
 scripts/linux.sh                       # the unit tests, then the X11 calls, results in linux-results/
 scripts/linux.sh bash                  # a shell in its X11 session
+HUDKATA_DISTRO=mint27 scripts/linux.sh # the same on Linux Mint 27, its build in target/mint27
 ```
 
 HudKata itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI

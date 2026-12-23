@@ -4,6 +4,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::Window;
 use x11rb::rust_connection::RustConnection;
 
+use crate::hudwindow::Icon;
+
 /// The atoms HudKata uses (EWMH and ICCCM), each named as the X server has it.
 #[allow(missing_docs, reason = "the macro's own items: each atom is its name")]
 mod atoms {
@@ -30,6 +32,8 @@ mod atoms {
             _NET_WM_STATE_SKIP_PAGER,
             _KDE_NET_WM_STATE_SKIP_SWITCHER,
             _NET_SUPPORTING_WM_CHECK,
+            _KDE_NET_WM_DESKTOP_FILE,
+            _GTK_APPLICATION_ID,
             WM_CHANGE_STATE,
             WM_STATE,
             UTF8_STRING,
@@ -48,6 +52,9 @@ pub struct X {
     pub size: (u16, u16),
     /// The atoms.
     pub atoms: Atoms,
+    /// The apps' icons found through their desktop files (`crate::icons`), by the names looked up,
+    /// so each is read once.
+    pub(crate) icons: std::sync::Mutex<std::collections::HashMap<Vec<String>, Option<Icon>>>,
 }
 
 /// Why an X call failed.
@@ -82,6 +89,7 @@ impl X {
             root,
             size,
             atoms,
+            icons: Default::default(),
         })
     }
 }

@@ -7,10 +7,12 @@
 # whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent, so each
 # is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
-# run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`, on
-# a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
+# run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`,
+# on a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
 # (packaging/release-dev.sh). `linux`: the X11 calls of A4.1 on Ubuntu 22.04, with KWin on a virtual
-# display (scripts/linux-session.sh). `ci` is the one check the branch requires, and passes only when every
+# display (scripts/linux-session.sh). `linux-mint`: the same on Linux Mint 27 with KDE Plasma 6.6's
+# KWin on X11, in a container (scripts/linux.sh, HUDKATA_DISTRO=mint27). `ci` is the one check the
+# branch requires, and passes only when every
 # job before it did (scripts/ci_gate.py). HudKata supports the newest macOS, 26, on Apple silicon and
 # Intel (R1.1): each Mac job runs on both (`macos-26`, `macos-26-intel`); on Intel, `macos` builds,
 # packages and checks the login item but runs no end-to-end test, as GitHub's Intel image doesn't
@@ -48,6 +50,9 @@ env:
 
 jobs:
   tested:
+    # Not on a push to a fork's own master: those runs test nothing a pull request hasn't, and on a
+    # free account they hold the runners the fork's lane runs need (Dec 22)
+    if: github.repository == 'MojoKata/HudKata' || github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -251,7 +256,7 @@ jobs:
   # repository
   dev:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.repository.fork
-    needs: [unit, macos]
+    needs: [unit, macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -282,6 +287,11 @@ jobs:
           pattern: hudkata-dmg-*
           merge-multiple: true
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.changed.outputs.app == 'true'
+        with:
+          name: hudkata-appimage
+          path: dist
       - name: The dev draft
         if: steps.changed.outputs.app == 'true'
         env:
@@ -297,7 +307,7 @@ jobs:
     needs: tested
     if: needs.tested.outputs.tested != 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,10 +340,65 @@ jobs:
           name: linux-results
           path: linux-results
           if-no-files-found: ignore
+      # HudKata as an AppImage (packaging/appimage.sh), on every run, so a change that breaks it fails
+      # before it merges, and started once in the session (packaging/appimage-check.sh); the `dev` job
+      # puts it in the `dev` draft on a push to master
+      - name: The release build
+        run: cargo build --release --package hudkata-app
+      # Pillow 12.3, the newest for Ubuntu 22.04's Python 3.10 (13 needs 3.11); it draws the icon as
+      # the Mac's 13.0 does, pixel for pixel
+      - name: Packaging tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pack"
+          "$RUNNER_TEMP/pack/bin/pip" install --quiet pillow==12.3.0
+      - name: Package the app
+        env:
+          PACK_PYTHON: ${{ runner.temp }}/pack/bin/python
+        run: sh packaging/appimage.sh "$GITHUB_SHA" dist
+      - name: The AppImage runs
+        run: scripts/linux-session.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
+      - name: Keep the AppImage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hudkata-appimage
+          path: dist
+
+  # The same tests on Linux Mint 27, the second Linux set-up (#59): KDE Plasma 6.6's KWin on X11,
+  # installed on Mint (tests/linux/mint27.Dockerfile, with scripts/linux-packages-mint27.txt's
+  # packages), in a container on the runner, as scripts/linux.sh runs it anywhere
+  # (HUDKATA_DISTRO=mint27); what they measured kept as the run's `linux-mint-results`.
+  linux-mint:
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HUDKATA_DISTRO: mint27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/mint27
+          key: cargo-linux-mint27-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tests/linux/mint27.Dockerfile', 'scripts/linux-packages-mint27.txt') }}
+      - name: The test machine, and its X11 session
+        run: scripts/linux.sh sh -c 'cat /etc/linuxmint/info /etc/os-release 2>/dev/null; dpkg-query -W kwin-x11 kwrite xvfb'
+      - name: The X11 calls of A4.1
+        run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
+      - name: HudKata's HUDs, end to end
+        run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-mint-results
+          path: linux-results
+          if-no-files-found: ignore
 
   ci:
-    if: always()
-    needs: [tested, unit, macos, linux]
+    if: always() && (github.repository == 'MojoKata/HudKata' || github.event_name != 'push')
+    needs: [tested, unit, macos, linux, linux-mint]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

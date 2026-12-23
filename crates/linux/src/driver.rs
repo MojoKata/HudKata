@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
@@ -23,7 +23,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
+    ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
 };
 
 use crate::draw::Fonts;
@@ -44,6 +44,24 @@ enum Due {
     Label(HudId, u64),
     /// The next frame of the picker's pulse (R10.6).
     Pulse,
+}
+
+/// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
+/// so a crash or a power loss leaves the old file or the new one, never part of one (R2.7).
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("json.new");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // The rename itself to the disk too, where the system lets a folder be synced.
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 /// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
@@ -199,6 +217,8 @@ pub struct LinuxDriver {
     keys: Keys,
     start: Instant,
     store: PathBuf,
+    /// The windows out of sight, written down (R2.7).
+    out_of_sight: PathBuf,
     /// Watched windows, by their top-level (frame) window.
     watched: HashMap<XWindow, WindowRef>,
     pictures: HashMap<u64, Held>,
@@ -238,8 +258,9 @@ pub struct LinuxDriver {
 }
 
 impl LinuxDriver {
-    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`.
-    pub fn new(store: PathBuf) -> Result<Self, crate::x::Error> {
+    /// The driver, connected to `$DISPLAY`, its HUDs kept in `store`, the windows it has out of sight
+    /// written down in `out_of_sight` (R2.7).
+    pub fn new(store: PathBuf, out_of_sight: PathBuf) -> Result<Self, crate::x::Error> {
         let x = X::connect()?;
         let keys = Keys::listen(&x)?;
         // A key held repeats as presses alone, then one release, not as press and release pairs that
@@ -280,6 +301,7 @@ impl LinuxDriver {
             keys,
             start: Instant::now(),
             store,
+            out_of_sight,
             watched: HashMap::new(),
             pictures: HashMap::new(),
             next_picture: 0,
@@ -372,27 +394,15 @@ impl LinuxDriver {
         self.x.stacking()
     }
 
-    /// `w`'s `WM_CLASS`: its instance and its class.
-    fn wm_class(&self, w: XWindow) -> Option<(String, String)> {
-        let r = self
-            .x
-            .conn
-            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-            .ok()?
-            .reply()
-            .ok()?;
-        crate::apps::wm_class(&r.value)
-    }
-
     /// `w`'s `WM_CLASS`'s class, its app as a HUD keeps it.
     fn class(&self, w: XWindow) -> Option<String> {
-        self.wm_class(w).map(|(_, class)| class)
+        self.x.wm_class(w).map(|(_, class)| class)
     }
 
     /// Whether `w` is the app `bundle` names (R2.3, R2.4): a `WM_CLASS`'s class, or a desktop
     /// entry's id, matched against its instance and its class.
     fn is_of(&self, w: XWindow, bundle: &str, entry: Option<&crate::apps::Entry>) -> bool {
-        self.wm_class(w).is_some_and(|(instance, class)| {
+        self.x.wm_class(w).is_some_and(|(instance, class)| {
             class == bundle || entry.is_some_and(|e| crate::apps::matches(e, &[&instance, &class]))
         })
     }
@@ -1092,18 +1102,26 @@ fn running(pid: u32) -> bool {
         .is_some_and(|zombie| !zombie)
 }
 
+/// When `pid` started, in seconds since the boot: its start in clock ticks, `/proc/PID/stat`'s 22nd
+/// field, at 100 a second (`USER_HZ`). Not added to the boot's time of day (`/proc/stat`'s `btime`),
+/// which the kernel works out from the clock as it is now, so that NTP stepping the clock moves it.
 fn read_proc_start(pid: Pid) -> Option<f64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    start_of(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The start in a process's `stat` line, in seconds since the boot. Its name, in parentheses, may
+/// hold spaces and parentheses itself, so the fields are counted from the last `)`.
+fn start_of(stat: &str) -> Option<f64> {
     let after = stat.rsplit_once(')')?.1;
-    let ticks: f64 = after.split_whitespace().nth(19)?.parse().ok()?;
-    let boot = std::fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("btime ")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-        })?;
-    Some(boot + ticks / 100.0)
+    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    Some(ticks as f64 / 100.0)
+}
+
+/// This boot's id, which the starts count from; empty, none to be read.
+fn read_boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 impl Driver for LinuxDriver {
@@ -1222,6 +1240,9 @@ impl Driver for LinuxDriver {
     }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)
+    }
+    fn boot(&self) -> String {
+        read_boot_id()
     }
 
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
@@ -1671,6 +1692,12 @@ impl Driver for LinuxDriver {
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
     }
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String> {
+        write_whole(&self.out_of_sight, text).map_err(|e| e.to_string())
+    }
+    fn load_out_of_sight(&self) -> Option<String> {
+        std::fs::read_to_string(&self.out_of_sight).ok()
+    }
     fn open_settings(&mut self, focused: Option<HudId>) {
         // The one it opened, still running: its window to the front, as a pager would ask.
         if let Some(child) = self.settings.as_mut()
@@ -1764,5 +1791,28 @@ mod tests {
         assert_eq!(ask(&[(7, true)], &[7], false), Ask::Run);
         assert_eq!(ask(&[(7, true), (8, true)], &[7], false), Ask::Show(8));
         assert_eq!(ask(&[(7, true)], &[7], true), Ask::Run, "it has a window");
+    }
+
+    /// R2.3, R2.7: a process's start is counted from the boot, in its own ticks, never from the boot's
+    /// time of day, which moves as the clock is stepped: this process started before now, since the
+    /// boot, and this boot has an id.
+    #[test]
+    fn a_start_is_counted_from_the_boot() {
+        let line = "4242 (a (b) c) S 1 4242 4242 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 123456 0 0";
+        assert_eq!(start_of(line), Some(1234.56));
+        assert_eq!(start_of("4242 (short) S 1"), None);
+        let up: f64 = std::fs::read_to_string("/proc/uptime")
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mine = read_proc_start(std::process::id() as Pid).unwrap();
+        assert!(
+            mine > 0.0 && mine <= up + 0.01,
+            "{mine} since the boot, up {up}"
+        );
+        assert!(!read_boot_id().is_empty());
     }
 }

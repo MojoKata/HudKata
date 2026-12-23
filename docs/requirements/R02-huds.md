@@ -101,6 +101,24 @@ to bring it back, before it does so, and crosses it off once the window is back.
 starts and finds the list not empty (it crashed, or the computer lost power) brings each window
 still there back into view first.
 
+- **The list** is a file beside the HUDs' (R1.4), `out-of-sight.json`, on Linux one for each X
+  display (`out-of-sight_0.json` for `:0`), as a HudKata runs on each, written whole and to the
+  disk each time it changes, before the window it adds goes. Each window in it has its process (its
+  id, and when it started), the system's id for the window (R2.3), its title, and how to bring it
+  back: its app shown again, where HudKata hid the app; moved back to the frame it showed and listed
+  again (A4.1), where HudKata parked it; or both, where its app was hidden while it was parked
+  (R5.2). A window whose app the user hid isn't in it: HudKata didn't put it out of sight. A window
+  the list can't be written for (the disk full, its folder read-only) isn't put out of sight: it
+  stays in view, with no slide, and HudKata says why, in a short notice by its edge ("HUD 1: can't
+  remember it out of sight: ...").
+- **Crossed off** once the window is back: slid in, brought back as HudKata quits (R7.3), given
+  back (R2.5); or gone, closed or its app quit.
+- **As HudKata starts,** each window in the list whose process still runs is brought back, at the
+  frame it showed, or, that frame's display gone, centered on the main display; an app that runs
+  still is shown again though its window has gone; what has gone is skipped. The list is then empty,
+  and the HUDs are taken back as after any restart (R2.8), each that goes out of sight again
+  written down again.
+
 R2.8. **After a restart.** When HudKata starts, each HUD in its settings (R1.4) takes back its window
 (R2.3): by the system's id while the window lives; by its fingerprint only on a strong match, the
 hint or the last shown frame. A weaker match waits for the HUD's id (R2.4), so a wrong guess never

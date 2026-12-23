@@ -8,6 +8,7 @@ R2.3    knowing the window again (crates/core/src/fingerprint.rs, manager.rs), i
 R2.4    a window that has gone, starting its app, and launchers (crates/core/src/manager.rs)
 R2.5    giving it back
 R2.6    staying docked, resized by its tab
+R2.7    out of sight is remembered (crates/core/src/store.rs, manager.rs)
 R2.8    after a restart
 R3.1    one prefix
 R3.2    the toggle

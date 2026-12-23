@@ -1811,12 +1811,56 @@ fn asking_for_a_window_leaves_another_huds_hidden_window_out_of_sight() {
             .iter()
             .any(|e| e == "HUD 1: parked, its app shown for another HUD")
     );
+    // R2.7: written down before it moves, parked with its app hidden, so that a crash at any step
+    // brings it back; then, its app shown, parked only.
+    let before = written_before(&m, &format!("move {} to", note.0)).expect("written before");
+    assert!(before.len() == 1 && before[0].parked && before[0].app_hidden);
+    assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
     press(&mut m, Key::Char('1'));
     assert!(hud(&m, '1').shown);
     assert_eq!(
         frame(&m, note),
         Rect::new(420.0, 25.0, 600.0, 400.0),
         "docked"
+    );
+}
+
+/// R2.4, R2.7: the list not written as another HUD's hidden window would be parked, that window
+/// isn't moved out of sight unwritten: it is brought back into view, as its app shown shows it.
+#[test]
+fn asking_for_a_window_with_the_list_not_written_brings_another_huds_window_back() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::AppHidden);
+    m.handle(Event::Requested(vec![crate::settings::Request::Launcher {
+        id: "2".into(),
+        app: "com.example.TextEdit".into(),
+        name: None,
+    }]));
+    m.driver_mut().away_fails = Some("the disk is full".into());
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('2'));
+    let calls = m.driver().calls.clone();
+    assert!(
+        !m.driver().unlisted.contains(&note),
+        "not parked: {calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == &format!("reopen {TEXT} com.example.TextEdit"))
+    );
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(m.events.iter().any(
+        |e| e == "HUD 1: not written down, so brought back as its app is shown for another HUD"
+    ));
+    assert!(
+        m.driver()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("HUD 1: can't remember it out of sight"))
     );
 }
 
@@ -2088,4 +2132,413 @@ fn a_launchers_wait_follows_its_id() {
     );
     // A wait whose HUD has gone does nothing.
     m.handle(Event::Timer(Timer::Launch(999)));
+}
+/// The windows out of sight, as last written down (R2.7).
+fn away(m: &Manager<Fake>) -> Vec<crate::store::OutOfSight> {
+    crate::store::read_out_of_sight(m.driver().away_file.as_deref().unwrap_or("[]"))
+}
+
+/// What the list said as last written before the first call that starts with `call`; none, it wasn't
+/// written before it, or there was no such call.
+fn written_before(m: &Manager<Fake>, call: &str) -> Option<Vec<crate::store::OutOfSight>> {
+    let calls = &m.driver().calls;
+    let at = calls.iter().position(|c| c.starts_with(call))?;
+    let n: usize = calls[..at]
+        .iter()
+        .rev()
+        .find_map(|c| c.strip_prefix("out of sight written "))?
+        .parse()
+        .ok()?;
+    Some(crate::store::read_out_of_sight(&m.driver().away_writes[n]))
+}
+
+/// HudKata crashes, its driver as it left it; another starts on it.
+fn crash(m: &mut Manager<Fake>) -> Manager<Fake> {
+    let mut f = std::mem::take(m.driver_mut());
+    f.calls.clear();
+    let mut m = Manager::new(f);
+    m.start();
+    m
+}
+
+/// R2.7: an only window is written down, its app to show again, before its app is hidden; crossed
+/// off once it is back.
+#[test]
+fn a_window_is_written_down_before_it_goes_and_crossed_off_once_back() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    let before = written_before(&m, &format!("hide {TEXT}")).expect("written before");
+    assert_eq!(before.len(), 1);
+    let e = &before[0];
+    assert_eq!((e.pid, e.started, e.title.as_str()), (TEXT, 110.0, "note"));
+    assert_eq!(e.window_number, m.driver().win(note).number);
+    assert!(e.app_hidden && !e.parked);
+    assert_eq!(crate::store::frame_of(&e.frame), Some(docked));
+    assert_eq!(away(&m).len(), 1);
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert!(away(&m).is_empty(), "crossed off");
+}
+
+/// R2.7, A4.1: a parked window is written down, to move back and list again, before it moves.
+#[test]
+fn a_parked_window_is_written_down_before_it_moves() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    let parked = format!("move {} to 1540", note.0);
+    let before = written_before(&m, &parked).expect("written before");
+    assert!(before[0].parked && !before[0].app_hidden);
+    assert_eq!(crate::store::frame_of(&before[0].frame), Some(docked));
+    // Quitting brings it back: crossed off.
+    m.handle(Event::Quit);
+    assert!(away(&m).is_empty());
+}
+
+/// R2.7: parked while a panel held the keyboard, then its app hidden: both written down first.
+#[test]
+fn an_app_hidden_while_parked_is_written_down_first() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    let before = written_before(&m, &format!("hide {TEXT}")).expect("written before");
+    assert!(before[0].parked && before[0].app_hidden);
+}
+
+/// R2.7, R6.3.2: put away on another Space, parked: written down; a window that closes out of sight
+/// is crossed off.
+#[test]
+fn put_away_is_written_down_and_a_closed_window_crossed_off() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().win_mut(note).here = false;
+    m.driver_mut().calls.clear();
+    m.handle(Event::SpaceChanged);
+    wait(&mut m, 300);
+    let before = written_before(&m, &format!("move {} to", note.0)).expect("written before");
+    assert!(before.len() == 1 && before[0].parked && !before[0].app_hidden);
+    assert!(away(&m)[0].parked);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    assert!(away(&m).is_empty());
+}
+
+/// R2.7: HudKata crashed with HUD 1 out of sight; started again, its window is brought back into view
+/// first, then HUD 1 takes it back (R2.8), out of sight again with no slide, written down again.
+#[test]
+fn a_crash_leaves_a_list_and_the_next_start_brings_the_windows_back_first() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().out_of_sight(note) && away(&m).len() == 1);
+    let m = crash(&mut m);
+    let calls = &m.driver().calls;
+    let shown = calls.iter().position(|c| *c == format!("show {TEXT}"));
+    let hidden = calls.iter().position(|c| *c == format!("hide {TEXT}"));
+    assert!(shown.is_some() && shown < hidden, "back first: {calls:?}");
+    let back = m.events.iter().position(|e| e.contains("back into view"));
+    let taken = m
+        .events
+        .iter()
+        .position(|e| e.starts_with("HUD 1 as HudKata starts"));
+    assert!(back.is_some() && back < taken, "{:?}", m.events);
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(away(&m).len(), 1, "written down again");
+}
+
+/// R2.7, A4.1: HudKata crashed with a window parked; started again with no HUDs kept, the list alone
+/// brings it back where it showed, listed again, and the list is empty.
+#[test]
+fn after_a_crash_the_list_alone_brings_a_parked_window_back() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().unlisted.contains(&note));
+    m.driver_mut().saved = None;
+    let m = crash(&mut m);
+    assert_eq!(frame(&m, note), docked);
+    assert!(!m.driver().unlisted.contains(&note));
+    assert!(m.huds().is_empty() && away(&m).is_empty());
+}
+
+/// R2.7: of the windows left out of sight, one whose window has gone, or whose app has, is skipped; an
+/// app hidden is shown again though its window has gone.
+#[test]
+fn after_a_crash_what_has_gone_is_skipped() {
+    let (mut m, note, other) = setup();
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().focus(OTHER, Some(other));
+    bind(&mut m);
+    press(&mut m, Key::Char('2'));
+    assert_eq!(away(&m).len(), 2);
+    m.driver_mut().saved = None;
+    // TextEdit's parked window closed; Finder quit and started again, a new process, its window gone.
+    m.driver_mut().win_mut(note).closed = true;
+    m.driver_mut().apps.get_mut(&OTHER).unwrap().started = 999.0;
+    m.driver_mut().win_mut(other).closed = true;
+    let m = crash(&mut m);
+    assert!(m.events.iter().any(|e| e.contains("its window has gone")));
+    assert!(m.events.iter().any(|e| e.contains("its app has gone")));
+    assert!(m.driver().app_hidden(OTHER), "not HudKata's to show");
+    assert!(away(&m).is_empty());
+    // An app hidden, its window gone: the app shown again.
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().saved = None;
+    m.driver_mut().win_mut(note).closed = true;
+    let m = crash(&mut m);
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(m.events.iter().any(|e| e.contains("back into view")));
+}
+
+/// R2.7, R2.8: a window found parked as HudKata starts, with nothing written down (a HudKata before
+/// the list), is written down as HudKata takes it back out of sight.
+#[test]
+fn a_window_found_parked_at_start_is_written_down() {
+    let (mut m, note, _) = setup();
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().away_file = None;
+    let m = crash(&mut m);
+    assert_eq!(hud(&m, '1').away, Away::Parked);
+    assert!(away(&m)[0].parked);
+}
+
+/// R2.7: an empty list, or none, brings nothing back and writes nothing as HudKata starts.
+#[test]
+fn an_empty_list_brings_nothing_back() {
+    let (mut m, _, _) = setup();
+    assert!(m.driver().away_writes.is_empty());
+    m.driver_mut().away_file = Some("[]".into());
+    let m = crash(&mut m);
+    assert!(m.driver().away_writes.is_empty());
+}
+
+/// R2.7, R2.3: the clock stepped (NTP), so the start the driver gives no longer matches what was
+/// written down; the process still owns the window by its number, with its title: it is brought back.
+#[test]
+fn after_a_crash_a_window_its_process_still_owns_is_brought_back_though_its_start_moved() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().app_hidden(TEXT));
+    m.driver_mut().saved = None;
+    m.driver_mut().apps.get_mut(&TEXT).unwrap().started += 3600.0;
+    let m = crash(&mut m);
+    assert!(!m.driver().app_hidden(TEXT), "{:?}", m.events);
+    assert!(m.events.iter().any(|e| e.contains("back into view")));
+    assert!(!m.driver().out_of_sight(note) && away(&m).is_empty());
+}
+
+/// R2.7, R2.3: a start of another boot is another process's, though the pid and the start match.
+#[test]
+fn after_a_crash_a_process_of_another_boot_is_another() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().boot = "first".into();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(away(&m)[0].boot, "first");
+    m.driver_mut().saved = None;
+    m.driver_mut().win_mut(note).closed = true;
+    m.driver_mut().boot = "second".into();
+    let m = crash(&mut m);
+    assert!(m.driver().app_hidden(TEXT), "not HudKata's to show");
+    assert!(m.events.iter().any(|e| e.contains("its app has gone")));
+}
+
+/// R2.7: the list can't be written: the window isn't put out of sight (it isn't written down), and
+/// HudKata says why, in its short notice and its log; once it can be, the window goes.
+#[test]
+fn a_window_that_cant_be_written_down_stays_in_view() {
+    let why = "No space left on device";
+    let say = format!("HUD 1: can't remember it out of sight: {why}");
+    for linux in [false, true] {
+        let (mut m, note, _) = setup();
+        m.driver_mut().plays_linux = linux;
+        bind(&mut m);
+        let docked = frame(&m, note);
+        m.driver_mut().away_fails = Some(why.into());
+        m.driver_mut().calls.clear();
+        press(&mut m, Key::Char('1'));
+        assert!(hud(&m, '1').shown, "linux {linux}: {:?}", m.events);
+        assert!(!m.driver().out_of_sight(note) && !m.driver().app_hidden(TEXT));
+        assert_eq!(frame(&m, note), docked);
+        let calls = &m.driver().calls;
+        assert!(
+            !calls.iter().any(|c| c.starts_with("overlay")),
+            "no slide: {calls:?}"
+        );
+        assert_eq!(m.driver().notices, vec![say.clone()]);
+        assert!(m.events.contains(&say));
+        assert!(away(&m).is_empty() && m.driver().away_writes.is_empty());
+        m.driver_mut().away_fails = None;
+        press(&mut m, Key::Char('1'));
+        assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+        assert_eq!(away(&m).len(), 1);
+    }
+}
+
+/// R2.7: as HudKata starts, a HUD's window that can't be written down isn't put out of sight (R2.8):
+/// it is shown, docked; nor is one found parked kept out of sight; nor, the list not written, is an
+/// app hidden once a panel lets the keyboard go.
+#[test]
+fn a_window_not_written_down_isnt_put_out_of_sight_as_hudkata_starts_or_by_a_panel() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::Quit);
+    m.driver_mut().quit = false;
+    m.driver_mut().away_fails = Some("Read-only file system".into());
+    let m = crash(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().notices.len(), 1, "{:?}", m.events);
+    // Found parked (a HudKata before the list left it so).
+    let (mut m, note, _) = setup();
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().away_file = None;
+    m.driver_mut().away_fails = Some("Read-only file system".into());
+    let m = crash(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    // Parked while a panel held the keyboard; the panel lets it go, the list not written.
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
+    m.driver_mut().away_fails = Some("Read-only file system".into());
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
+}
+
+/// R2.7, R2.8: an app shown again as HudKata starts is waited for, its window on the screen, before
+/// the HUD that takes it back has its picture taken and the app hidden again.
+#[test]
+fn after_a_crash_a_window_shown_again_is_waited_for_on_the_screen() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let m = crash(&mut m);
+    let calls = &m.driver().calls;
+    let at = |c: &str| calls.iter().position(|x| x == c);
+    let shown = at(&format!("show {TEXT}"));
+    let on = at(&format!("wait {} on screen true", note.0));
+    let hidden = at(&format!("hide {TEXT}"));
+    assert!(shown.is_some() && shown < on && on < hidden, "{calls:?}");
+}
+
+/// R2.7, R5.2: a window parked, then its app hidden once a panel let the keyboard go, closes: the app
+/// is shown again as the window is crossed off.
+#[test]
+fn closing_a_window_parked_with_its_app_hidden_shows_the_app() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert!(m.driver().app_hidden(TEXT) && away(&m)[0].parked && away(&m)[0].app_hidden);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    assert!(hud(&m, '1').window.is_none());
+    assert!(!m.driver().app_hidden(TEXT), "shown again");
+    assert!(away(&m).is_empty());
+}
+
+/// R2.7, R2.8: a window found parked as HudKata starts, its app hidden, with nothing written down, is
+/// written down to move back only: the app hidden may be the user's doing, not HudKata's to show.
+#[test]
+fn a_window_found_parked_with_its_app_hidden_is_written_down_parked_only() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert!(m.driver().app_hidden(TEXT));
+    m.driver_mut().away_file = None;
+    let m = crash(&mut m);
+    assert_eq!(hud(&m, '1').away, Away::AppHidden);
+    let e = &away(&m)[0];
+    assert!(e.parked && !e.app_hidden, "{e:?}");
+}
+
+/// R2.7, A4.1: where the platform doesn't hide apps, an only window parked while a panel held the
+/// keyboard has nothing done once the panel lets it go: nothing hidden, the list not written again.
+#[test]
+fn where_apps_arent_hidden_a_panel_letting_go_writes_nothing() {
+    let (mut m, _, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    assert!(!hud(&m, '1').shown && away(&m)[0].parked);
+    let writes = m.driver().away_writes.len();
+    m.driver_mut().calls.clear();
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert_eq!(m.driver().away_writes.len(), writes);
+    let calls = &m.driver().calls;
+    assert!(!calls.iter().any(|c| c.starts_with("hide")), "{calls:?}");
+    assert!(!away(&m)[0].app_hidden);
+}
+
+/// R2.7, R6.3.2: the list can't be written as a HUD left on another Space would be put away: it isn't
+/// parked; a window back in view with the list not written is in view all the same, and noted.
+#[test]
+fn not_written_down_a_window_isnt_put_away_and_one_back_is_noted() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    let docked = frame(&m, note);
+    m.driver_mut().away_fails = Some("Input/output error".into());
+    m.driver_mut().win_mut(note).here = false;
+    m.handle(Event::SpaceChanged);
+    wait(&mut m, 300);
+    assert!(hud(&m, '1').shown && frame(&m, note) == docked);
+    assert_eq!(
+        m.driver().notices,
+        vec!["HUD 1: can't remember it out of sight: Input/output error".to_string()]
+    );
+    // Back on its Space: out, then, the list not written, in again.
+    m.driver_mut().win_mut(note).here = true;
+    m.driver_mut().away_fails = None;
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && away(&m).len() == 1);
+    m.driver_mut().away_fails = Some("Input/output error".into());
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "the windows out of sight couldn't be written: Input/output error")
+    );
 }

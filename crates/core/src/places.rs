@@ -84,6 +84,29 @@ pub fn looks_parked(frame: Rect, corner: (f64, f64)) -> bool {
     frame.x >= corner.0 - 60.0 && frame.x + frame.w > corner.0
 }
 
+/// A window's frame where it can be seen (R2.7): as it is while a display holds its middle; else,
+/// its display gone, made to fit the main display's usable area and centered there.
+pub fn in_sight(displays: &[Display], frame: Rect) -> Rect {
+    let (mx, my) = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
+    let held = displays.iter().any(|d| {
+        let f = d.frame;
+        mx >= f.x && mx < f.x + f.w && my >= f.y && my < f.y + f.h
+    });
+    match displays.first() {
+        Some(d) if !held => {
+            let u = d.usable;
+            let (w, h) = fitted((frame.w, frame.h), u);
+            Rect::new(
+                (u.x + (u.w - w) / 2.0).round(),
+                (u.y + (u.h - h) / 2.0).round(),
+                w,
+                h,
+            )
+        }
+        _ => frame,
+    }
+}
+
 /// A window's size, no more than 90% of `display` either way; never larger (R4.1).
 pub fn capped(size: (f64, f64), display: &Display) -> (f64, f64) {
     (
@@ -144,6 +167,18 @@ mod tests {
         let off = Rect::new(9000.0, 9000.0, 10.0, 10.0);
         assert_eq!(display_holding(&d, off).unwrap().key, "main");
         assert!(display_holding(&[], frame).is_none());
+    }
+
+    /// R2.7: a window brought back stays where it showed while a display holds it; its display gone,
+    /// it is fitted and centered on the main display.
+    #[test]
+    fn a_window_brought_back_is_in_sight() {
+        let d = three();
+        let on_right = Rect::new(1600.0, 100.0, 600.0, 400.0);
+        assert_eq!(in_sight(&d, on_right), on_right);
+        let gone = Rect::new(3000.0, 100.0, 600.0, 1200.0);
+        assert_eq!(in_sight(&d, gone), Rect::new(420.0, 25.0, 600.0, 875.0));
+        assert_eq!(in_sight(&[], gone), gone);
     }
 
     /// R6.5: a HUD whose display has gone goes to the main display.

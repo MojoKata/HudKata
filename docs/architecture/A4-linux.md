@@ -58,9 +58,29 @@ slide.
   frame keeps its one panel, moved and drawn again, so a tab being dragged keeps the pointer, and of
   a run of the pointer's moves only the last is taken, as a drag asks for the whole drag so far.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
-  X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
-  a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a
-  real desktop shows (the feel, the slide on real hardware) is checked on the owner's machine.
+  X11; #54). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on a virtual display,
+  here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a real desktop shows
+  (the feel, the slide on real hardware) is checked on the owner's machine.
+- **The second set-up** is Linux Mint's current release, Mint 27 "Adrien" (on Ubuntu 26.04.1 LTS),
+  with the latest KDE Plasma it can run on X11, Plasma 6.6's KWin (`kwin-x11` 6.6.4; #59). Mint has
+  no KDE edition: KWin is installed on top, and its archive has KWin and the frameworks it needs but
+  not the Plasma desktop (`plasma-desktop`), nor a window decoration (Breeze's or Aurorae), so
+  KWin draws no title bars there (`_NET_FRAME_EXTENTS` all 0). It is the same driver, tested by the
+  same tests in a container of Mint's own image (`tests/linux/mint27.Dockerfile`), on CI's
+  `linux-mint` job and with `HUDKATA_DISTRO=mint27 scripts/linux.sh`.
+- **What KWin 6.6 does differently** (Mint 27, the X11 calls, Dec 22): what A4.1 relies on is
+  as on 5.24: a window goes wherever it's asked, past every edge; minimizing and activating, the
+  focus away and back, XInput 2's raw keys, the picture through Composite (about 11 ms in the
+  container), the slide (16 frames 16.7 ms apart, the longest 16.8 ms), parking past the display
+  and leaving the taskbar, and staying docked. What differs is the apps: KDE Frameworks 6's
+  (KWrite) set no `_NET_WM_ICON`, naming their desktop file instead (`_KDE_NET_WM_DESKTOP_FILE`,
+  `_GTK_APPLICATION_ID`), from which Plasma 6's taskbar finds the icon. So HUD mode, which shows a
+  HUD's app's icon (R10.3), finds it the same way when the window carries none
+  (`crates/linux/src/icons.rs`): the desktop file the window names, or its `WM_CLASS`; its `Icon=`;
+  that icon's PNG in the user's icon theme (KDE's `kdeglobals`), Breeze or hicolor, or among the
+  `pixmaps`, the largest up to 256 pixels. An icon a theme has only as SVG isn't found: drawing SVG
+  needs a library HudKata doesn't carry. KWrite also opens larger (1152 by 648, 60% of the display,
+  against 648 by 515 on 5.24), which changes nothing HudKata does.
 
 A4.2. **Wayland.** A Wayland client can't move another client's window or see it, and has no global
 hotkeys of its own. So:
@@ -79,7 +99,11 @@ hotkeys of its own. So:
   none of it is there, HudKata says so when a HUD is bound.
 
 A4.3. **Knowing a window again** (R2.3). While it lives: on X11 its XID, with `_NET_WM_PID` and the
-process's start time; under KWin the script's `window.internalId`, a UUID, and under GNOME
+process's start, as clock ticks since the boot (`/proc/PID/stat`) with the boot's id
+(`/proc/sys/kernel/random/boot_id`), never as a time of day: the boot's time of day (`btime`) is
+worked out from the clock as it is now, so NTP stepping the clock would move it, and a live process
+would look gone. A window left out of sight (R2.7) whose process still owns its XID, with its title,
+is that process's though the start should not match. Under KWin the script's `window.internalId`, a UUID, and under GNOME
 `Meta.Window.get_id()`, both kept by the compositor, which outlives HudKata. Once it has gone: the app
 id or `WM_CLASS`, then `WM_WINDOW_ROLE`, which ICCCM's session management defines for knowing a
 window again, then the title, then the last shown frame.

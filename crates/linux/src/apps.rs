@@ -1,8 +1,8 @@
 //! The user's apps on Linux, as their desktop entries (the freedesktop.org Desktop Entry
-//! specification), for launchers (R2.4): the apps the Settings window lists, an app known by its
-//! entry's id, matched to a window by its `WM_CLASS`, its instance or its class (the entry's
-//! `StartupWMClass`, else its id, its program or its name), and started by its `Exec`, without its
-//! field codes.
+//! specification) in the XDG data folders ([`crate::xdg`]), for launchers (R2.4): the apps the
+//! Settings window lists, an app known by its entry's id, matched to a window by its `WM_CLASS`, its
+//! instance or its class (the entry's `StartupWMClass`, else its id, its program or its name), and
+//! started by its `Exec`, without its field codes.
 //!
 //! What is decided from names and text is plain functions here, tested; [`Apps`] reads the files.
 
@@ -23,22 +23,6 @@ pub struct Entry {
     pub wm_class: Option<String>,
     /// Whether it is listed among the apps: not `NoDisplay`.
     pub listed: bool,
-}
-
-/// The folders XDG data is in, most preferred first: `$XDG_DATA_HOME` (by default
-/// `~/.local/share`), then `$XDG_DATA_DIRS` (by default `/usr/local/share:/usr/share`).
-pub fn data_dirs(home: Option<&str>, data_home: Option<&str>, dirs: Option<&str>) -> Vec<PathBuf> {
-    let mut all = Vec::new();
-    match (data_home.filter(|d| !d.is_empty()), home) {
-        (Some(d), _) => all.push(PathBuf::from(d)),
-        (None, Some(h)) => all.push(Path::new(h).join(".local/share")),
-        (None, None) => {}
-    }
-    let dirs = dirs
-        .filter(|d| !d.is_empty())
-        .unwrap_or("/usr/local/share:/usr/share");
-    all.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
-    all
 }
 
 /// A desktop entry's string value unescaped: `\s`, `\n`, `\t`, `\r` and `\\`.
@@ -221,14 +205,11 @@ pub struct Apps {
 impl Apps {
     /// This session's, from its environment.
     pub fn of_session() -> Self {
-        let env = |k: &str| std::env::var(k).ok();
-        let dirs = data_dirs(
-            env("HOME").as_deref(),
-            env("XDG_DATA_HOME").as_deref(),
-            env("XDG_DATA_DIRS").as_deref(),
-        );
         Self {
-            folders: dirs.into_iter().map(|d| d.join("applications")).collect(),
+            folders: crate::xdg::session_data_dirs()
+                .into_iter()
+                .map(|d| d.join("applications"))
+                .collect(),
         }
     }
 
@@ -490,24 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn the_data_folders_and_ids() {
-        assert_eq!(
-            data_dirs(Some("/home/u"), None, None),
-            vec![
-                PathBuf::from("/home/u/.local/share"),
-                PathBuf::from("/usr/local/share"),
-                PathBuf::from("/usr/share")
-            ]
-        );
-        assert_eq!(
-            data_dirs(None, Some("/d"), Some("/a::/b")),
-            vec![
-                PathBuf::from("/d"),
-                PathBuf::from("/a"),
-                PathBuf::from("/b")
-            ]
-        );
-        assert_eq!(data_dirs(None, Some(""), Some("")).len(), 2);
+    fn an_entrys_id_is_its_path_under_applications() {
         assert_eq!(id_of(Path::new("kde4/kate.desktop")), "kde4-kate.desktop");
     }
 

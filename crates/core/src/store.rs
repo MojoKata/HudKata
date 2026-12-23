@@ -4,8 +4,9 @@
 //! window lives, the window's number and its process
 //! (the pid, and when that process started, as a pid may be another's after a restart); once it has
 //! gone, its fingerprint: the app, the document, the title and its title pattern (learned, or set by
-//! hand), the frame it had shown; and the frame it
-//! had before it was bound (R2.2). The core makes and reads the text; the driver writes the file.
+//! hand), the frame it had shown; and the frame it had before it was bound (R2.2). And, in a file
+//! of its own, the windows HudKata has out of sight, with how to bring each back (R2.7). The core
+//! makes and reads the text; the driver writes the file.
 
 use serde::{Deserialize, Serialize};
 
@@ -41,8 +42,11 @@ pub struct SavedHud {
     pub pinned: bool,
     /// Its window's process.
     pub pid: i32,
-    /// When that process started, in seconds since 1970.
+    /// When that process started, in seconds, as the driver gives it (`Driver::started`).
     pub started: f64,
+    /// The boot it counts from (`Driver::boot`); none where the platform has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub boot: String,
     /// Its window's number in the window server; 0, not known.
     pub window_number: u32,
     /// Its app's bundle id.
@@ -87,6 +91,7 @@ impl Default for SavedHud {
             pinned: false,
             pid: 0,
             started: 0.0,
+            boot: String::new(),
             window_number: 0,
             bundle_id: None,
             title: String::new(),
@@ -136,6 +141,40 @@ pub fn read(text: &str) -> Vec<SavedHud> {
     serde_json::from_str(text).unwrap_or_default()
 }
 
+/// A window HudKata put out of sight, and how to bring it back (R2.7).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutOfSight {
+    /// Its process.
+    pub pid: i32,
+    /// When that process started, in seconds, as the driver gives it (`Driver::started`): a pid may
+    /// be another's after a restart.
+    pub started: f64,
+    /// The boot it counts from (`Driver::boot`); none where the platform has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub boot: String,
+    /// Its number in the window server.
+    pub window_number: u32,
+    /// Its title, for whoever reads the file.
+    pub title: String,
+    /// Parked: moved back to `frame`, and listed again (A4.1).
+    pub parked: bool,
+    /// Its app hidden: shown again.
+    pub app_hidden: bool,
+    /// Where it showed: x, y, width, height.
+    pub frame: Vec<f64>,
+}
+
+/// The windows out of sight, as their file's text.
+pub fn write_out_of_sight(list: &[OutOfSight]) -> String {
+    serde_json::to_string_pretty(list).expect("plain data")
+}
+
+/// The windows out of sight a file's text holds; none if it can't be read.
+pub fn read_out_of_sight(text: &str) -> Vec<OutOfSight> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +187,7 @@ mod tests {
             pinned: false,
             pid: 42,
             started: 1_700_000_000.5,
+            boot: String::new(),
             window_number: 1234,
             bundle_id: Some("com.apple.TextEdit".into()),
             title: "note.txt".into(),
@@ -171,6 +211,7 @@ mod tests {
             SavedHud {
                 id: "2".into(),
                 display: None,
+                boot: "a1b2".into(),
                 original: None,
                 ..hud()
             },
@@ -220,5 +261,31 @@ mod tests {
         assert!(read("not json").is_empty());
         assert!(read("").is_empty());
         assert_eq!(frame_of(&[1.0, 2.0]), None);
+    }
+
+    /// R2.7: the windows out of sight written and read back are the same; a file that can't be read
+    /// holds none.
+    #[test]
+    fn the_windows_out_of_sight_read_back_as_written() {
+        let list = vec![
+            OutOfSight {
+                pid: 42,
+                started: 1_700_000_000.5,
+                boot: "a1b2".into(),
+                window_number: 1234,
+                title: "note.txt".into(),
+                parked: true,
+                app_hidden: false,
+                frame: kept(Rect::new(420.0, 25.0, 600.0, 400.0)),
+            },
+            OutOfSight {
+                pid: 7,
+                app_hidden: true,
+                ..OutOfSight::default()
+            },
+        ];
+        assert_eq!(read_out_of_sight(&write_out_of_sight(&list)), list);
+        assert_eq!(read_out_of_sight(&write_out_of_sight(&[])), vec![]);
+        assert!(read_out_of_sight("not json").is_empty());
     }
 }

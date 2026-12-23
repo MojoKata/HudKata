@@ -4,8 +4,9 @@
 //! events ([`keys`]), a window's picture from the Composite extension ([`picture`]), the slide in
 //! HudKata's overlay ([`overlay`], [`slide`]), staying docked ([`docked`]), and HudKata's own windows,
 //! drawn in Rust ([`draw`], [`panel`]): the HUD window ([`hudwindow`]), a HUD's frame, the id picker
-//! and a sector's label ([`views`]); and the user's apps, by their desktop entries, for launchers
-//! ([`apps`]).
+//! and a sector's label ([`views`]); the user's apps, by their desktop entries, for launchers
+//! ([`apps`]); and an app's icon when its window carries none ([`icons`]), both found in the XDG
+//! data folders ([`xdg`]).
 #![cfg(target_os = "linux")]
 
 pub mod apps;
@@ -13,6 +14,7 @@ pub mod docked;
 pub mod draw;
 pub mod driver;
 pub mod hudwindow;
+pub mod icons;
 pub mod keys;
 pub mod overlay;
 pub mod panel;
@@ -22,3 +24,4 @@ pub mod tray;
 pub mod views;
 pub mod windows;
 pub mod x;
+pub mod xdg;
