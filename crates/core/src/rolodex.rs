@@ -403,6 +403,28 @@ impl Roll {
     }
 }
 
+/// A roll's frames, drawn one at a time while it lasts (R10.7): one chain of them, however many rolls
+/// come meanwhile, so a run of keys doesn't draw each frame once a key. A driver asks
+/// [`Frames::start`] as a roll begins, arming its frame timer only when told to, and [`Frames::next`]
+/// as that timer fires.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frames {
+    armed: bool,
+}
+
+impl Frames {
+    /// A roll begun: whether to arm the frame timer, none being armed.
+    pub fn start(&mut self) -> bool {
+        !std::mem::replace(&mut self.armed, true)
+    }
+
+    /// The frame timer fired and a frame drawn: whether to arm it again, the roll `rolling` still.
+    pub fn next(&mut self, rolling: bool) -> bool {
+        self.armed = rolling;
+        rolling
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,6 +694,19 @@ mod tests {
         assert_eq!(r.target(), 4.0);
         assert_eq!(r.at(t0 + ROLL * 3), 4.0);
         assert!(r.done(t0 + ROLL * 3));
+    }
+
+    /// R10.7: rolls begun while a roll's frames run join that chain; once it ends, the next roll
+    /// starts one.
+    #[test]
+    fn rolls_share_one_chain_of_frames() {
+        let mut f = Frames::default();
+        assert!(f.start(), "the first roll arms the timer");
+        assert!(!f.start(), "a second, mid-roll, doesn't");
+        assert!(f.next(true));
+        assert!(!f.start());
+        assert!(!f.next(false), "the roll over: no more frames");
+        assert!(f.start(), "the next roll arms it again");
     }
 
     proptest! {

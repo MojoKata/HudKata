@@ -18,6 +18,7 @@ use hudkata_core::id::HudId;
 use hudkata_core::picker::{self, RADIUS};
 use hudkata_core::places::Display;
 use hudkata_core::rings::QUARTER;
+use hudkata_core::rolodex::Frames;
 use hudkata_core::slide::{Direction, Edge, Slide, SlideDuration};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
@@ -221,6 +222,8 @@ pub struct LinuxDriver {
     picker_since: Instant,
     frames: HashMap<HudId, Panel>,
     rolodex: Option<RolodexUi>,
+    /// The rolodex's frame timer: one chain of frames, however many rolls (R10.7).
+    roll_frames: Frames,
     /// Apps' icons as last seen, by their class: for a HUD whose window has gone (R10.7).
     icons: HashMap<String, hudwindow::Icon>,
     notice: Option<Panel>,
@@ -294,6 +297,7 @@ impl LinuxDriver {
             picker_since: Instant::now(),
             frames: HashMap::new(),
             rolodex: None,
+            roll_frames: Frames::default(),
             icons: HashMap::new(),
             notice: None,
             menu: None,
@@ -339,11 +343,12 @@ impl LinuxDriver {
                     }
                 }
                 Due::Roll => {
-                    if let Some(r) = self.rolodex.as_mut() {
+                    let rolling = self.rolodex.as_mut().is_some_and(|r| {
                         let _ = r.show(&self.x, &mut self.fonts);
-                        if r.rolling() {
-                            after(FRAME, Due::Roll);
-                        }
+                        r.rolling()
+                    });
+                    if self.roll_frames.next(rolling) {
+                        after(FRAME, Due::Roll);
                     }
                 }
             }
@@ -1471,7 +1476,9 @@ impl Driver for LinuxDriver {
         if let Some(r) = self.rolodex.as_mut() {
             r.roll(by);
             let _ = r.show(&self.x, &mut self.fonts);
-            after(FRAME, Due::Roll);
+            if self.roll_frames.start() {
+                after(FRAME, Due::Roll);
+            }
         }
     }
     fn close_rolodex(&mut self) {

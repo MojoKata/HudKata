@@ -13,7 +13,7 @@ use block2::RcBlock;
 use hudkata_core::driver::Event;
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
-use hudkata_core::rolodex::{BACKDROP, Roll, Stage, alpha, placed};
+use hudkata_core::rolodex::{BACKDROP, Frames, Roll, Stage, alpha, placed};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -68,6 +68,8 @@ struct Shown {
     tab: Tab,
     roll: Roll,
     start: Instant,
+    /// Its frame timer: one chain of frames, however many rolls.
+    frames: Frames,
 }
 
 impl Shown {
@@ -166,13 +168,15 @@ fn transform3d(m: [f64; 16]) -> CATransform3D {
     }
 }
 
-/// The next frame of a roll, while it lasts and the rolodex shows.
+/// The next frame of a roll, while it lasts and the rolodex shows: the one chain of them, armed by
+/// [`Frames`].
 fn tick(shown: Weak<RefCell<Shown>>) {
     timers::after(FRAME, move || {
         let Some(s) = shown.upgrade() else { return };
-        let s = s.borrow();
+        let mut s = s.borrow_mut();
         s.lay();
-        if !s.roll.done(s.start.elapsed()) {
+        let rolling = !s.roll.done(s.start.elapsed());
+        if s.frames.next(rolling) {
             tick(shown.clone());
         }
     });
@@ -323,6 +327,7 @@ impl Rolodex {
             tab,
             roll: Roll::still(selected as f64),
             start: Instant::now(),
+            frames: Frames::default(),
         }));
         shown.borrow().lay();
         *self.view.ivars().shown.borrow_mut() = Rc::downgrade(&shown);
@@ -335,13 +340,16 @@ impl Rolodex {
     /// Rolls on `by` cards from where it is, a frame at a time.
     pub fn roll(&mut self, by: i32) {
         let Some(s) = &self.shown else { return };
-        {
+        let arm = {
             let mut s = s.borrow_mut();
             let now = s.start.elapsed();
             s.roll.toward(now, f64::from(by));
-        }
+            s.frames.start()
+        };
         s.borrow().lay();
-        tick(Rc::downgrade(s));
+        if arm {
+            tick(Rc::downgrade(s));
+        }
     }
 
     /// Closes it.
