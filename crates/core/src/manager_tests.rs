@@ -1421,6 +1421,11 @@ fn the_rolodex_opens_on_the_display_under_the_mouse() {
     m.driver_mut().displays.clear();
     press(&mut m, Key::Tab);
     assert!(m.rolodex().is_none(), "no display: none");
+    assert!(
+        m.mode_open() && m.driver().mode.is_some(),
+        "HUD mode stays open"
+    );
+    assert_eq!(m.driver().grab, Some(Holder::Mode), "with the keyboard");
 }
 
 /// R10.7: anything else of HudKata's taking the keyboard or the mouse (a HUD's menu, from its tab or

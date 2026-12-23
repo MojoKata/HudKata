@@ -712,12 +712,12 @@ impl<D: Driver> Manager<D> {
     /// rolodex opens on the display under the mouse, every HUD a card in id order, the first selected,
     /// or, `from_last` (Shift+TAB), the last. Each card is its window's picture: the one it took as it
     /// slid out (R5.1), or, for a HUD in view, one taken now, kept only while the rolodex is open
-    /// (R8.4); none, its window gone, its app's icon. With no HUDs, HUD mode stays open.
+    /// (R8.4); none, its window gone, its app's icon. With no HUDs, or no display under the mouse,
+    /// HUD mode stays open.
     fn open_rolodex(&mut self, from_last: bool) {
         let Some(deck) = Deck::new(self.huds.iter().map(|h| h.id).collect(), from_last) else {
             return self.note("TAB: no HUDs".into());
         };
-        self.close_mode(false);
         let displays = self.driver.displays();
         let (mx, my) = self.driver.mouse_at();
         let Some(display) =
@@ -725,6 +725,7 @@ impl<D: Driver> Manager<D> {
         else {
             return self.note("TAB: no display".into());
         };
+        self.close_mode(false);
         let mut fresh = Vec::new();
         let mut cards = Vec::with_capacity(self.huds.len());
         for i in 0..self.huds.len() {
