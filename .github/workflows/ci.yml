@@ -4,8 +4,8 @@
 # the table of the areas that scripts/coverage_impact.py reads, and a note on each stretch of a pull
 # request's changed lines no test reaches) and the built requirement items no test names
 # (scripts/requirements.py, a report). `macos`: the end-to-end tests on an Apple silicon runner,
-# whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent, so each
-# is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
+# whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent (the
+# owner's VMs: as scripts/mac-runner.sh writes them, below), so each is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
 # run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`,
 # on a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
@@ -23,6 +23,22 @@
 # head's parents already tested, as when master is merged into a stacked pull request after the squash
 # below it, the other jobs are skipped and `ci` passes; each passing pull request run keeps its tree as
 # the artifact `tested-tree`, and a push to master always runs in full.
+# The Apple silicon Mac's runs of `unit` and `macos` (`macos-26`) go to the owner's own Mac, each to
+# a fresh macOS 26 VM there, cloned for the job from one no job runs in and deleted after it, with
+# a just-in-time runner for that one job and no reach into the Mac's local network (Tart's Softnet;
+# scripts/mac-runner.sh, DEVELOP.md's "A Mac of your own as CI's Mac runner"), when the
+# repository's variable HUDKATA_MAC_RUNNER is `self-hosted`, which that script's watchdog keeps set
+# while its loop of clones is healthy and `--stop` deletes; unset, or set to anything else, they run
+# on GitHub's `macos-26`.
+# `tested` chooses (its `mac` output), from MojoKata/HudKata only: a push to master, a run by hand by
+# a login the repository's variable HUDKATA_MAC_TRUSTED lists (a JSON array the script sets: the
+# owner and his agent's account), or a pull request by the owner (author association OWNER) or by a
+# listed login from a listed login's repository (the owner's come from his agent's fork). An admin's
+# approval before a fork's pull request runs is no barrier to count on: GitHub's default asks it only
+# of a first-time contributor (scripts/repo-admin.sh, of anyone outside the organization). The
+# barrier is the runner's own job-started hook, in the VM each clone starts from, which no job can
+# change, and which refuses any other job, as a pull request runs its own copy of this file.
+# Their job names stay `unit (macos-26)` and `macos (macos-26)`, which scripts/ci_gate.py groups.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
 name: ci
@@ -61,6 +77,17 @@ jobs:
     outputs:
       tree: ${{ steps.tested.outputs.tree }}
       tested: ${{ steps.tested.outputs.tested }}
+      # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26
+      mac: >-
+        ${{ vars.HUDKATA_MAC_RUNNER == 'self-hosted' && github.repository == 'MojoKata/HudKata'
+        && ((github.event_name == 'push' && github.ref == 'refs/heads/master')
+        || (github.event_name == 'workflow_dispatch'
+        && contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.triggering_actor))
+        || (github.event_name == 'pull_request'
+        && (github.event.pull_request.author_association == 'OWNER'
+        || (contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.event.pull_request.user.login)
+        && contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.event.pull_request.head.repo.owner.login)))))
+        && '["self-hosted","hudkata-mac"]' || '"macos-26"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,7 +112,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, macos-26-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(needs.tested.outputs.mac) || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +127,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-unit-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-unit-${{ matrix.os }}-${{ runner.environment }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Format
         run: cargo fmt --all --check
       - name: Lints
@@ -142,7 +169,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-26-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(needs.tested.outputs.mac) || matrix.os }}
     env:
       # each Mac's artifacts under names of their own: the app's by its architecture
       AS: ${{ matrix.os == 'macos-26-intel' && '-x86_64' || '-arm64' }}
@@ -159,7 +186,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-e2e-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-e2e-${{ matrix.os }}-${{ runner.environment }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Build the end-to-end tests
         if: matrix.os != 'macos-26-intel' # GitHub's Intel image doesn't grant Accessibility (Dec 22)
         id: build

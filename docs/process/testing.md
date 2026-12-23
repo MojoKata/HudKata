@@ -119,6 +119,9 @@ its `ci` job is the one check the master branch requires.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage, the scripts' own tests and the
   requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
+  The Apple silicon runs of `unit` and `macos` go to the owner's own Mac, a fresh macOS 26 VM for
+  each job with the same grants, when the repository's variable `HUDKATA_MAC_RUNNER` is
+  `self-hosted` (`scripts/mac-runner.sh`; DEVELOP.md, "A Mac of your own as CI's Mac runner").
 - **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
   same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
   real Intel Mac shows is on #48's checklist); each packages its own `.dmg` (`-arm64`, `-x86_64`)
@@ -194,7 +197,7 @@ its `ci` job is the one check the master branch requires.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
   Dec 22). If master's Mac job gets no runner, its run is started again by hand
-  (`workflow_dispatch`). On a pull
+  (`workflow_dispatch`), or the owner's Mac takes the Apple silicon jobs (above). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.
 
