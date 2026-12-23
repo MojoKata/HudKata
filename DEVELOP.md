@@ -153,20 +153,20 @@ scripts/mac-runner.sh --remove   # the same, then the runner deregistered and th
 
 Tart, the image (by its digest), GitHub's runner and rustup are pinned in the script and each
 download checked by its SHA-256. **The runner updates itself** past its pin: when GitHub releases a
-newer one, the runner downloads it from GitHub and restarts on it between jobs, a download the
+newer one, the runner downloads it from GitHub and restarts on it while idle, a download the
 script's SHA-256 doesn't check, so the pin is only the version it starts from. The script leaves
 that on: a runner kept back (`--disableupdate`) gets no jobs from GitHub once it is 30 days behind a
-release. A rerun of the script after an update sees the runner's new files and restarts the VM, its
-grants written again for the new runner's paths (its Node.js); it never takes the runner back to the
-pin. The VM grants Accessibility, Screen Recording and Apple Events as
-GitHub's image does, writing them to its TCC databases, which Cirrus Labs' image allows by having
-SIP off (if it ever doesn't, the script stops and says what to click, once, in the VM).
+release. A rerun of the script after an update writes the grants again for the new runner's paths
+(its Node.js), restarting the VM if they changed; it never takes the runner back to the pin. The VM
+grants Accessibility, Screen Recording and Apple Events as GitHub's image does, writing them to its
+TCC databases, which Cirrus Labs' image allows by having SIP off (if it ever doesn't, the script
+stops and says what to click, once, in the VM).
 
 **The switch** is the repository's variable `HUDKATA_MAC_RUNNER`: `self-hosted` sends the jobs to
 the runner, and anything else, or none, to GitHub's `macos-26` (`.github/workflows/ci.yml`; GitHub
 has no fallback of its own). The script sets it once the runner is online and `--stop` or `--remove`
 deletes it. **The watchdog**, a LaunchAgent of yours, `com.mojokata.hudkata.mac-runner.watchdog`,
-keeps it true: every minute, and on waking, it deletes the variable while the VM isn't running or
+keeps it in step with the runner: every minute, and on waking, it deletes the variable while the VM isn't running or
 GitHub doesn't show the runner online, and sets it again once both are (its log,
 `~/.hudkata-mac-runner/watchdog.log`), so a runner gone offline sends the jobs back to GitHub's Macs
 within a minute rather than leaving them to wait a day for it. Set by hand, the watchdog puts it
@@ -190,17 +190,17 @@ logins `dongryphon` and `donclaudio777`, his agent's account, whose fork his pul
 (one setting: the script's `HUDKATA_MAC_TRUSTED`, space separated, which it writes to the VM's guard
 and, as a JSON array, to the repository's variable of the same name, which `ci.yml` reads). The
 workflow sends a job to the runner only in MojoKata/HudKata: on a push to master, a run by hand by a
-listed login, or a pull request by the repository's owner (author association `OWNER`) or by a listed
-login from a listed login's repository; an organization's member or a collaborator is not enough.
-An admin's approval before a fork's pull request runs is no barrier to count on: GitHub's default
-asks it only of a first-time contributor (`scripts/repo-admin.sh`, of anyone outside the
-organization). As a pull request runs its own copy of the workflow, the barrier is the runner's own
-check: its job-started hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or `macos` of
-this repository under the same rule. A job runs as the VM's admin, with nothing of yours
-in it: no secrets but its runner's own registration, and only the network Tart gives it. The VM's
-SSH takes the script's own key alone (`~/.hudkata-mac-runner/id_ed25519`), its password and
-keyboard-interactive login turned off once that key is in, so the image's documented `admin`/`admin`
-gets no one in over the network.
+listed login, or a pull request by the repository's owner (author association `OWNER`) or by a
+listed login from a listed login's repository; an organization's member or a collaborator is not
+enough. An admin's approval before a fork's pull request runs is no barrier to count on: GitHub's
+default asks it only of a first-time contributor, and this repository's setting
+(`scripts/repo-admin.sh`) of anyone outside the organization. As a pull request runs its own copy of
+the workflow, the barrier is the runner's own check: its job-started hook, in the VM, fails any job
+that isn't `ci.yml`'s `unit` or `macos` of this repository under the same rule. A job runs as the
+VM's admin, with nothing of yours in it: no secrets but its runner's own registration, and only the
+network Tart gives it. The VM's SSH takes the script's own key alone
+(`~/.hudkata-mac-runner/id_ed25519`), its password and keyboard-interactive login turned off once
+that key is in, so the image's documented `admin`/`admin` gets no one in over the network.
 
 **Pending, the owner's choice (not built):** a fresh VM for each job (an ephemeral runner in a VM
 cloned for the job and deleted after it, so nothing one job leaves in the VM reaches the next), and
