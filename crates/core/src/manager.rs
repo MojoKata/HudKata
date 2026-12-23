@@ -838,10 +838,12 @@ impl<D: Driver> Manager<D> {
     fn place_hud_window(&mut self) {
         let displays = self.driver.displays();
         // A Dock that couldn't be read hasn't gone: it is where it was last seen, until read again
-        // (every few seconds, and as the displays change).
+        // (every few seconds, and as the displays change); unless the corner's display keeps no
+        // room for one, so none is there.
         match self.driver.dock() {
             DockSeen::Shown(r) => self.dock_seen = Some(r),
             DockSeen::Hidden => self.dock_seen = None,
+            DockSeen::Unread if !places::corner_keeps_dock_room(&displays) => self.dock_seen = None,
             DockSeen::Unread => {}
         }
         let spot = places::hud_window_spot(&displays, self.dock_seen);

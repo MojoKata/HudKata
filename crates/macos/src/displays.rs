@@ -94,7 +94,9 @@ pub fn captured(mtm: MainThreadMarker, d: &Display) -> bool {
 /// a display; hidden, its bar off them all. Unread when the Dock gives no bar: it isn't running (it
 /// restarts), it doesn't answer, or its bar is between layouts, as it may be while it changes (an
 /// app hidden, the Dock moved). Unread isn't hidden, so the HUD window doesn't go flush under a
-/// Dock that is there (R10.1).
+/// Dock that is there (R10.1): the core takes the Dock as last seen, unless the corner's display
+/// keeps no room for one in its visible frame (`places::corner_keeps_dock_room`; its threshold,
+/// and what an auto-hidden Dock keeps, need a real Mac's check, #48's checklist).
 pub fn dock(mtm: MainThreadMarker) -> DockSeen {
     let dock = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
         "com.apple.dock",
