@@ -1,6 +1,7 @@
 #!/bin/sh
 # package.sh COMMIT OUT: the app from the release build (cargo build --release --package hudkata-app),
-# signed, in OUT/<FILE>-<short commit>-arm64.dmg, and its .sha256 beside it. Run from the
+# signed, in OUT/<FILE>-<short commit>-<arch>.dmg (arm64 on Apple silicon, x86_64 on Intel: the Mac
+# it's built on), and its .sha256 beside it. Run from the
 # repository's top folder, on a Mac, with PACK_PYTHON a Python that has Pillow and dmgbuild (the
 # workflow's pinned ones). The app is HudKata (DEVELOP.md): NAME and FILE below, and Info.plist's
 # id and name.
@@ -70,7 +71,9 @@ cp LICENSE "$STAGE/LICENSE.txt"
 for f in "$STAGE/Fix Mac won't open.txt" "$STAGE/LICENSE.txt"; do
     "$APP/Contents/MacOS/hudkata" --set-icon "$ART/text-icon.png" "$f" || echo "no icon for $f" >&2
 done
-DMG="$OUT/$FILE-$SHORT-arm64.dmg"
+ARCH=$(uname -m)
+case $ARCH in arm64 | x86_64) ;; *) echo "package.sh: no app for $ARCH" >&2; exit 1 ;; esac
+DMG="$OUT/$FILE-$SHORT-$ARCH.dmg"
 rm -f "$DMG"
 # dmgbuild's hdiutil step fails now and then on CI's Macs: three tries
 tries=0

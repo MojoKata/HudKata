@@ -2,7 +2,8 @@
 
 R1.1. HudKata runs on:
 
-- macOS 14 and newer, as two apps: one for Apple silicon (arm64), one for Intel (x86_64).
+- macOS 26, the newest, as two apps: one for Apple silicon (arm64), one for Intel (x86_64). Only up
+  to date Macs are a concern (the owner, Dec 22): each new macOS becomes the one supported.
 - Windows 10 22H2 and Windows 11, x64.
 - Linux x86_64, in an X11 session under any window manager that follows EWMH, and in the Wayland
   sessions of GNOME 48 and newer and KDE Plasma 6 and newer. Other Wayland compositors get what
