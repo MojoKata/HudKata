@@ -23,7 +23,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
+    ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
 };
 
 use crate::draw::Fonts;
@@ -364,20 +364,7 @@ impl LinuxDriver {
     }
 
     fn class(&self, w: XWindow) -> Option<String> {
-        let r = self
-            .x
-            .conn
-            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-            .ok()?
-            .reply()
-            .ok()?;
-        // WM_CLASS is the instance, then the class, each ended by a zero.
-        let mut parts = r.value.split(|b| *b == 0).filter(|p| !p.is_empty());
-        let instance = parts.next();
-        parts
-            .next()
-            .or(instance)
-            .map(|p| String::from_utf8_lossy(p).into_owned())
+        self.x.wm_class(w).map(|(_, class)| class)
     }
 
     fn area(&self) -> Rect {

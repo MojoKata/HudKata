@@ -13,7 +13,7 @@ later ([`LICENSE`](LICENSE)).
 | The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
 | Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS and Linux drivers, and the app, HudKata, in the `dev` draft as a `.dmg` for each Mac and an x86_64 AppImage (`packaging/appimage.sh`); HudKata-POC in `poc/` |
-| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms: the prefix (a modifier's double tap, Scroll Lock, Pause or None), starting at login (the system's own), and each HUD's edge, display and pin; the tray icon (StatusNotifierItem) |
+| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms: the prefix (a modifier's double tap, Scroll Lock, Pause or None), starting at login (the system's own), and each HUD's edge, display and pin; the tray icon (StatusNotifierItem); the same driver on Linux Mint 27 with KDE Plasma 6.6's KWin on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)), its tests on CI's `linux-mint` job |
 
 ## The plan of attack
 
@@ -121,11 +121,13 @@ cargo test --package hudkata-app --test one_at_a_time   # HudKata beside a HudKa
 ```
 
 On any machine with Docker, the Linux tests run in a container like CI's Ubuntu 22.04 runner, KWin
-on a virtual display (`tests/linux/Dockerfile`):
+on a virtual display (`tests/linux/Dockerfile`), or like its `linux-mint` job, Linux Mint 27 with KDE
+Plasma 6.6's KWin (`tests/linux/mint27.Dockerfile`):
 
 ```sh
 scripts/linux.sh                       # the unit tests, then the X11 calls, results in linux-results/
 scripts/linux.sh bash                  # a shell in its X11 session
+HUDKATA_DISTRO=mint27 scripts/linux.sh # the same on Linux Mint 27, its build in target/mint27
 ```
 
 HudKata itself, from source: `cargo run --package hudkata-app`; packaged as its `.dmg`, as CI
