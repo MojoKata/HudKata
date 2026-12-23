@@ -819,14 +819,13 @@ mod linux {
         // R7.2: the HUDs tab: the id picker, HUD 1's piece in its color and chosen, the ids no HUD
         // has dim; its fields. Its slide set to 0 ms and to stay when the focus leaves: HUD 1 lit
         // as changed.
-        let mut huds_tab = false;
         let mut changed = false;
         if let Some(s) = window {
             let _ = shows_until(&dir, |v| v["places"]["tab.huds"].is_array());
             if let Some(at) = control(&x, s, &dir, "tab.huds", None) {
                 click(&x, at);
             }
-            huds_tab = shows_until(&dir, |v| {
+            let huds_tab = shows_until(&dir, |v| {
                 v["tab"] == "huds" && v["places"]["picker"].is_array()
             });
             sleep(800);
