@@ -4153,6 +4153,30 @@ fn on_macos_a_hud_goes_to_its_own_space_away_from_an_app_in_full_screen() {
     assert!(m.driver().calls.contains(&format!("raise {}", game.0)));
 }
 
+/// R6.4, R5.2: on macOS, a window parked out of sight, one of its app's several, goes to its Space
+/// as it is, its app shown already.
+#[test]
+fn on_macos_a_parked_hud_goes_to_its_space_as_it_is() {
+    let (mut m, note, _) = setup();
+    m.driver_mut()
+        .add_window(TEXT, "another", Rect::new(50.0, 500.0, 300.0, 200.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked);
+    let main = m.driver().displays[0].frame;
+    full_screen_app(&mut m, main);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    assert!(
+        m.driver()
+            .calls
+            .contains(&format!("to the Space of {}", note.0))
+    );
+    assert!(!m.driver().calls.contains(&format!("show {TEXT}")));
+}
+
 /// R6.4, R6.4.1: on macOS, where the HUD's Space can't be reached, its id shows the notice instead,
 /// the HUD staying out of sight and the app keeping the focus; a window above HudKata's own over
 /// the display, or the display captured, shows another, on every platform; out of it, the id
@@ -4386,4 +4410,61 @@ fn the_focus_goes_back_only_to_a_window_in_view() {
     assert_eq!(state(&m, '2'), State::Hidden);
     assert!(!m.driver().calls.iter().any(|c| c.starts_with("raise")));
     let _ = second;
+}
+
+/// R4.10, R6.3.2: a shown HUD on another Space, or whose window has just closed, given the
+/// suggestion to go as another HUD comes, stays as it is.
+#[test]
+fn a_hud_that_cant_go_out_stays_as_it_is() {
+    let (mut m, note, second, _) = two_out();
+    line(&mut m, '1');
+    finish(&mut m);
+    m.driver_mut().win_mut(note).here = false;
+    line(&mut m, '2');
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1, as HUD 2 comes: out: not on this Space"),
+        "{:?}",
+        m.events
+    );
+    finish(&mut m);
+    m.driver_mut().win_mut(note).here = true;
+    m.driver_mut().win_mut(note).closed = true;
+    line(&mut m, '2');
+    finish(&mut m);
+    wait(&mut m, 700);
+    line(&mut m, '2');
+    finish(&mut m);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1, as HUD 2 comes: out: no window"),
+        "{:?}",
+        m.events
+    );
+    let _ = second;
+}
+
+/// R3.3: with no HUD shown, nothing looks at the keyboard: a move nothing told of is seen as the
+/// one told of settles, and taken once it has settled in turn.
+#[test]
+fn a_move_seen_as_another_settles_is_waited_for_in_turn() {
+    let (mut m, _, other) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 1000);
+    const MAIL: i32 = 30;
+    m.driver_mut().app(MAIL, "Mail");
+    let mail = m
+        .driver_mut()
+        .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 100);
+    m.driver_mut().focus(MAIL, Some(mail));
+    wait(&mut m, 200);
+    assert_ne!(m.focus_globals().1, Some(mail), "not yet");
+    wait(&mut m, 300);
+    assert_eq!(m.focus_globals(), (Some(mail), Some(mail)));
 }

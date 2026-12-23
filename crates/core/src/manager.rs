@@ -1538,10 +1538,10 @@ impl<D: Driver> Manager<D> {
     /// slide of no time, out of sight at once (R4.3, R5.1). What comes of it is done as it arrives
     /// ([`Self::arrive_out`]): `back`, where the focus goes then, if the HUD has it now (R3.3).
     fn slide_out(&mut self, i: usize, back: Option<Back>) -> String {
-        let Some(w) = self.huds[i].window else {
-            return "out: no window".into();
-        };
-        let Some(win) = self.driver.window(w) else {
+        let Some((w, win)) = self.huds[i]
+            .window
+            .and_then(|w| Some((w, self.driver.window(w)?)))
+        else {
             return "out: no window".into();
         };
         let Some(number) = self.driver.number(w) else {
@@ -2530,10 +2530,15 @@ impl<D: Driver> Manager<D> {
                 // A window found again is a show (R4.10).
                 self.impulse(i, Impulse::Show)
             }
+            // In view where it stands, or on another Space: brought forward there, a show all the
+            // same, so the HUD asked for last (R4.10).
             _ => {
                 self.dock(i);
                 self.give_focus(w, app);
                 self.watch_keyboard();
+                self.asks += 1;
+                self.huds[i].asked = self.asks;
+                self.others_go(i);
                 "brought forward".into()
             }
         };
