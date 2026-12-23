@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
-    RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
+    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -14,11 +14,11 @@ use hudkata_core::places::Display;
 use hudkata_core::slide::{Direction, Edge};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSEvent, NSEventMask, NSRunningApplication,
-    NSWorkspace, NSWorkspaceOpenConfiguration,
+    NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
+    NSWorkspaceOpenConfiguration,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
+use objc2_foundation::NSString;
 
 use crate::cg::{self, Listed};
 use crate::dispatch::post;
@@ -49,6 +49,20 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The system's own processes whose windows lie over a display at a raised level and are no app's:
+/// the Dock draws itself in one display-sized window at its level (A2.10).
+const SYSTEM: [&str; 6] = [
+    "Dock",
+    "Window Server",
+    "WindowManager",
+    "Control Center",
+    "Notification Center",
+    "SystemUIServer",
+];
+
+/// How long a HUD's Space is waited for, once asked for (R6.4).
+const SPACE_WAIT: f64 = 1.5;
+
 /// The driver.
 pub struct MacDriver {
     mtm: MainThreadMarker,
@@ -61,7 +75,8 @@ pub struct MacDriver {
     /// Each picture's pixels a point, as it was taken.
     scales: HashMap<u64, f64>,
     next_picture: u64,
-    overlay: Option<Overlay>,
+    /// Each HUD's overlay, by its layer, kept while it lasts: so several move at once (R4.10).
+    overlays: HashMap<LayerRef, Overlay>,
     hud_window: HudWindow,
     picker: Picker,
     rolodex: Rolodex,
@@ -84,7 +99,7 @@ impl MacDriver {
             pictures: HashMap::new(),
             scales: HashMap::new(),
             next_picture: 0,
-            overlay: None,
+            overlays: HashMap::new(),
             hud_window: HudWindow::new(mtm),
             picker: Picker::new(mtm),
             rolodex: Rolodex::new(mtm),
@@ -235,28 +250,60 @@ impl Driver for MacDriver {
         let n = self.listed(w)?.number;
         Some(n)
     }
-    fn full_screen(&self, display: &Display) -> Option<FullScreen> {
-        // The window server's front-most app window filling the display, in full screen on a Space
-        // of its own as Accessibility says (A2.6).
+    fn cover(&self, display: &Display) -> Option<Cover> {
+        // The display captured, or a window above HudKata's own level covering it, as a game or a
+        // presentation may put up: nothing of HudKata's shows over it (A2.6).
+        if displays::captured(self.mtm, display) {
+            return Some(Cover::Above);
+        }
         let ours = std::process::id() as Pid;
-        cg::on_screen()
-            .into_iter()
-            .filter(|l| {
-                l.layer == 0
-                    && l.owner != ours
-                    && l.alpha > 0.0
-                    && hudkata_core::places::fills(display, l.frame)
-            })
-            .find(|l| windows::in_full_screen(l.owner, l.frame))
-            .map(|l| FullScreen {
-                app: l.owner,
-                number: l.number,
+        let on = cg::on_screen();
+        let above = on.iter().any(|l| {
+            l.owner != ours
+                && l.layer > crate::panels::top_level() as i64
+                && l.alpha > 0.0
+                && !SYSTEM.contains(&l.owner_name.as_str())
+                && l.frame.outset(1.0).contains(display.frame)
+        });
+        if above {
+            return Some(Cover::Above);
+        }
+        // The window server's front-most app window on the display, if its app says, through
+        // Accessibility, that it has a window there in full screen, on a Space of its own (A2.6).
+        let middle_on = |r: Rect| {
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let d = display.frame;
+            x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h
+        };
+        on.into_iter()
+            .find(|l| l.layer == 0 && l.owner != ours && l.alpha > 0.0 && middle_on(l.frame))
+            .filter(|l| windows::full_screen_on(l.owner, display.frame))
+            .map(|l| {
+                Cover::FullScreen(FullScreen {
+                    app: l.owner,
+                    number: l.number,
+                })
             })
     }
-    fn slides_over_full_screen(&self) -> bool {
-        // A2.6 is open: whether a HUD's window can show on a full-screen app's Space is for the
-        // final look to find, so its id there shows a notice (R6.4).
-        false
+    fn over_full_screen(&self) -> OverFullScreen {
+        // An app in full screen has a Space of its own, where no other app's window goes: a HUD
+        // shows on its own Space, the user taken there (A2.6).
+        OverFullScreen::ItsSpace
+    }
+    fn to_space_of(&mut self, w: WindowRef) -> bool {
+        // Its window raised and its app activated, macOS goes to the window's Space; the user is
+        // there once the window is on the screen (A2.6).
+        let Some(app) = windows::window(w).map(|win| win.app) else {
+            return false;
+        };
+        windows::raise(w);
+        self.activate(app);
+        let mut there = self.listed(w).is_some();
+        if !there {
+            ax::run_until(SPACE_WAIT, || self.listed(w).is_some());
+            there = self.listed(w).is_some();
+        }
+        there
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
         let listed = cg::all()
@@ -422,6 +469,7 @@ impl Driver for MacDriver {
     }
     fn overlay_show(
         &mut self,
+        layer: LayerRef,
         display: &Display,
         p: PictureRef,
         window_in: Rect,
@@ -434,11 +482,11 @@ impl Driver for MacDriver {
             return;
         };
         let image = image.0.clone();
-        if !self.overlay.as_ref().is_some_and(|o| o.is_for(display)) {
-            if let Some(mut o) = self.overlay.take() {
+        if !self.overlays.get(&layer).is_some_and(|o| o.is_for(display)) {
+            if let Some(mut o) = self.overlays.remove(&layer) {
                 o.hide();
             }
-            self.overlay = Some(Overlay::new(self.mtm, display));
+            self.overlays.insert(layer, Overlay::new(self.mtm, display));
         }
         let above = above.and_then(|w| {
             self.numbers
@@ -446,68 +494,34 @@ impl Driver for MacDriver {
                 .copied()
                 .or_else(|| self.listed(w).map(|l| l.number))
         });
-        if let Some(o) = self.overlay.as_mut() {
+        if let Some(o) = self.overlays.get_mut(&layer) {
             o.show(&image, window_in, at, start, shadow, above);
         }
     }
-    fn overlay_shadow(&mut self, on: bool) {
-        if let Some(o) = self.overlay.as_mut() {
+    fn overlay_shadow(&mut self, layer: LayerRef, on: bool) {
+        if let Some(o) = self.overlays.get_mut(&layer) {
             o.set_shadow(on);
         }
     }
     fn overlay_slide(
         &mut self,
+        layer: LayerRef,
         to: Rect,
         beyond: Option<Edge>,
         direction: Direction,
         duration: Duration,
     ) {
-        if let Some(o) = self.overlay.as_mut() {
+        if let Some(o) = self.overlays.get_mut(&layer) {
             o.slide(to, beyond, direction, duration);
         }
     }
-    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
-        if let Some(o) = self.overlay.as_mut() {
+    fn overlay_fade(&mut self, layer: LayerRef, direction: Direction, duration: Duration) {
+        if let Some(o) = self.overlays.get_mut(&layer) {
             o.fade(direction, duration);
         }
     }
-    fn overlay_wait(&mut self, max: Duration) -> bool {
-        let Some(left) = self.overlay.as_ref().and_then(Overlay::left) else {
-            return false;
-        };
-        // The app's own events handed on as well as the run loop run, as its event loop would: the
-        // keys in HUD mode and the rolodex, clicks on HudKata's windows, and the event monitors
-        // (the prefix's taps) post what a slide looks at (R4.6).
-        let end = Instant::now() + max.min(left);
-        let app = NSApplication::sharedApplication(self.mtm);
-        loop {
-            let wait = end.saturating_duration_since(Instant::now());
-            if wait.is_zero() {
-                break;
-            }
-            let until = NSDate::dateWithTimeIntervalSinceNow(wait.as_secs_f64());
-            // SAFETY: a constant Foundation defines.
-            let mode = unsafe { NSDefaultRunLoopMode };
-            match app.nextEventMatchingMask_untilDate_inMode_dequeue(
-                NSEventMask::Any,
-                Some(&until),
-                mode,
-                true,
-            ) {
-                Some(e) => app.sendEvent(&e),
-                None => break,
-            }
-        }
-        self.overlay.as_ref().and_then(Overlay::left).is_some()
-    }
-    fn take_posted(&mut self) -> Vec<Event> {
-        crate::dispatch::take()
-    }
-    fn put_back(&mut self, events: Vec<Event>) {
-        crate::dispatch::put_back(events);
-    }
-    fn overlay_hide(&mut self) {
-        if let Some(o) = self.overlay.as_mut() {
+    fn overlay_hide(&mut self, layer: LayerRef) {
+        if let Some(o) = self.overlays.get_mut(&layer) {
             o.hide();
         }
     }

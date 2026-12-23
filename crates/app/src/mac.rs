@@ -67,6 +67,15 @@ pub fn main(args: &[String]) -> i32 {
         store(),
         crate::paths::out_of_sight(),
     ))));
+    // A fade's length for the end-to-end tests, to watch one part way (R9.1).
+    if let Some(ms) = std::env::var("HUDKATA_TEST_FADE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        manager
+            .borrow_mut()
+            .set_fade(std::time::Duration::from_millis(ms));
+    }
     let report = std::env::var_os("HUDKATA_REPORT").map(PathBuf::from);
     {
         let manager = manager.clone();
