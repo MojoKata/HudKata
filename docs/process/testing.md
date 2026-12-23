@@ -135,7 +135,8 @@ its `ci` job is the one check the master branch requires.
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
   panicked. A HUD's window closed, TextEdit still running, its id asks TextEdit for a window and
-  slides the one it makes in (R2.4). Killed with SIGKILL, as a crash would end it, with HUD 5 out of
+  slides the one it makes in (R2.4). With Reduce motion on, saved as the Settings window saves it,
+  its id fades it out and in where it is (R9.1). Killed with SIGKILL, as a crash would end it, with HUD 5 out of
   sight, HudKata leaves TextEdit hidden and written down; started again, it shows TextEdit first,
   then HUD 5 takes it out of sight again (R2.7, R2.8). It ends with the Settings window
   (`hudkata settings`): it opens, Discard closes it with nothing written, and Save writes the
@@ -162,9 +163,13 @@ its `ci` job is the one check the master branch requires.
   selected, Esc and a click outside close it, and a click on a card chooses it;
   Settings… in the HUD window's menu opens the Settings window, drawn, on its Settings tab and on the
   HUD whose window had the focus, and again brings the same one to the front, Discard closes it with
-  nothing written; its HUDs tab draws the id picker (HUD 1's id in its color, an id no HUD has dim),
-  HUD 1's slide is set there to 0 ms and to stay when the focus leaves, Save writes it all and closes
-  it, HudKata takes it, and its id then hides and shows the window at once; Start at login stays on
+  nothing written; Reduce motion is turned on on its Settings tab; its HUDs tab draws the id picker
+  (HUD 1's id in its color, an id no HUD has dim), HUD 1's slide is set there to 0 ms and to stay
+  when the focus leaves, Save writes it all and closes it, HudKata takes it, and its id then hides
+  and shows the window at once; with Reduce motion on, and then with KDE's animations at Instant
+  (`kdeglobals`, as its System Settings writes it), HUD 1's id fades it out and in where it is, its
+  picture in the overlay, watched from a connection of the test's own, only ever over its frame and
+  seen part way faded (R9.1); Start at login stays on
   as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; a tray
   started after HudKata (the test plays KDE's StatusNotifierWatcher on D-Bus) hears it register, with
   HudKata's icon and title, and its menu lists HUD 1, Settings… and Quit HudKata, HUD 1's row sliding

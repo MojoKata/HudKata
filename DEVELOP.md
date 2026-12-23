@@ -89,7 +89,9 @@ HUDs kept across a restart, the windows out of sight written down and brought ba
 (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), the menus, quitting at logout and shutdown, and one at a time beside
 HudKata-POC; and since, HUD mode waiting when clicked open, hover and labels on its rings, and the
 rolodex (R10.7, [#38](https://github.com/MojoKata/HudKata/issues/38)): the prefix, then TAB, shows
-every HUD as a card in 3D, on macOS and on Linux. The
+every HUD as a card in 3D, on macOS and on Linux; and reduced motion (R9.1,
+[#57](https://github.com/MojoKata/HudKata/issues/57)): with the system's setting or HudKata's own on,
+a HUD fades where it is instead of sliding. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.

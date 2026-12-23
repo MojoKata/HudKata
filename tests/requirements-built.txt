@@ -35,6 +35,7 @@ R7.2    Settings: its two tabs and the fields built so far (crates/app/src/setti
 R7.3    quitting brings every window back
 R8.1    permissions on macOS
 R8.4    pictures dropped when a HUD is given back
+R9.1    reduced motion: the system's setting or HudKata's own, a HUD's fade, the rolodex at once
 R10.1   the HUD window
 R10.2   opening HUD mode
 R10.3   the HUDs on rings

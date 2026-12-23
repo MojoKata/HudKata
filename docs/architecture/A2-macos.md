@@ -127,6 +127,17 @@ runners' 60 Hz display.
 - **What the system changes:** the menu bar, as the hidden app's name gives way to the next app's,
   and the title bars of the windows that turn active or inactive with it. That is the system's, and
   not the HUD's to hide.
+- **Reduced motion** (R9.1): the same picture, fading instead of sliding. Accessibility can't set
+  another app's window's alpha (and the private call that can needs the Dock's connection, A2.3),
+  so what fades is HudKata's own picture of it, with the same handover as a slide: going out, the
+  picture over the window, the window out of sight under it, then the picture's layer's opacity
+  animated to clear where the window was; coming in, the picture clear where the window comes,
+  its opacity animated to whole, then the window back under it and the picture gone. Core Animation
+  runs it, 100 ms, easing as the slide would. The system's setting is
+  `NSWorkspace.accessibilityDisplayShouldReduceMotion`, read as HudKata starts and again at each
+  `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, and told to the core
+  (`crates/macos/src/monitors.rs`). The rolodex under reduced motion lays its cards out in their new
+  places at once, with no frames between.
 
 A2.6. **Spaces and full screen.** There is no public way to move another app's window to the Space
 the user is on, and the private one no longer works for apps other than the Dock. So a HUD's window
