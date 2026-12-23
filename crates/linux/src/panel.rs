@@ -13,11 +13,15 @@ use x11rb::protocol::xproto::{
 use crate::draw::Canvas;
 use crate::x::{Error, X};
 
-/// A window of HudKata's, and where it is.
+/// A window of HudKata's, and where it is; [`Panel::destroy`] lets it go, with its colormap and
+/// graphics context.
 pub struct Panel {
     /// Its window.
     pub window: Window,
-    gc: u32,
+    /// Its colormap, for its 32-bit visual.
+    pub colormap: u32,
+    /// Its graphics context, to put pixels with.
+    pub gc: u32,
     /// Where it is, in pixels from the screen's top left.
     pub frame: Rect,
 }
@@ -70,7 +74,12 @@ impl Panel {
         let gc = x.conn.generate_id()?;
         x.conn.create_gc(gc, window, &CreateGCAux::new())?;
         x.conn.flush()?;
-        Ok(Self { window, gc, frame })
+        Ok(Self {
+            window,
+            colormap,
+            gc,
+            frame,
+        })
     }
 
     /// Takes the mouse's presses only within `rects` (pixels, from its own top left): a frame takes
@@ -164,5 +173,15 @@ impl Panel {
         x.conn.unmap_window(self.window)?;
         x.conn.flush()?;
         Ok(())
+    }
+
+    /// Lets it go: off the screen, its window destroyed, and its graphics context and colormap freed,
+    /// which the X server keeps for as long as HudKata is connected otherwise.
+    pub fn destroy(self, x: &X) {
+        let _ = x.conn.unmap_window(self.window);
+        let _ = x.conn.destroy_window(self.window);
+        let _ = x.conn.free_gc(self.gc);
+        let _ = x.conn.free_colormap(self.colormap);
+        let _ = x.conn.flush();
     }
 }

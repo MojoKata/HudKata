@@ -360,29 +360,17 @@ impl RolodexUi {
             (b.y + b.h).min(display.y + display.h).ceil(),
         );
         let area = Rect::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0));
-        let backdrop = Panel::new(x, display, true)?;
-        let shade = (BACKDROP * 255.0).round() as u32;
-        x.conn.change_window_attributes(
-            backdrop.window,
-            &ChangeWindowAttributesAux::new().background_pixel(shade << 24),
-        )?;
-        x.conn.map_window(backdrop.window)?;
-        x.conn.configure_window(
-            backdrop.window,
-            &x11rb::protocol::xproto::ConfigureWindowAux::new()
-                .stack_mode(x11rb::protocol::xproto::StackMode::ABOVE),
-        )?;
-        let panel = Panel::new(x, area, true)?;
-        x.conn.change_property8(
-            PropMode::REPLACE,
-            panel.window,
-            AtomEnum::WM_NAME,
-            AtomEnum::STRING,
-            NAME.as_bytes(),
-        )?;
         let canvas = Canvas::new(area.w as u32, area.h as u32).ok_or("no canvas")?;
         let scratch =
             Pixmap::new(canvas.pixmap.width(), canvas.pixmap.height()).ok_or("no canvas")?;
+        let backdrop = Panel::new(x, display, true)?;
+        let panel = match Panel::new(x, area, true) {
+            Ok(p) => p,
+            Err(e) => {
+                backdrop.destroy(x);
+                return Err(e);
+            }
+        };
         let mut ui = Self {
             backdrop,
             panel,
@@ -394,10 +382,35 @@ impl RolodexUi {
             scratch,
             bgra: Vec::new(),
         };
-        ui.panel.raise(x)?;
-        ui.show(x, fonts)?;
+        // Failing part way, nothing is left on the screen, nor held.
+        match ui.start(x, fonts) {
+            Ok(()) => Ok(ui),
+            Err(e) => {
+                ui.close(x);
+                Err(e)
+            }
+        }
+    }
+
+    /// Puts its panels on the screen: the backdrop darkened, then the cards over it, drawn.
+    fn start(&mut self, x: &X, fonts: &mut Fonts) -> Result<(), Error> {
+        let shade = (BACKDROP * 255.0).round() as u32;
+        x.conn.change_window_attributes(
+            self.backdrop.window,
+            &ChangeWindowAttributesAux::new().background_pixel(shade << 24),
+        )?;
+        self.backdrop.raise(x)?;
+        x.conn.change_property8(
+            PropMode::REPLACE,
+            self.panel.window,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            NAME.as_bytes(),
+        )?;
+        self.panel.raise(x)?;
+        self.show(x, fonts)?;
         x.conn.flush()?;
-        Ok(ui)
+        Ok(())
     }
 
     /// The cards' panel's window, which has the keyboard; and the backdrop's.
@@ -444,11 +457,8 @@ impl RolodexUi {
 
     /// Takes it off the screen.
     pub fn close(self, x: &X) {
-        for p in [&self.panel, &self.backdrop] {
-            let _ = p.hide(x);
-            let _ = x.conn.destroy_window(p.window);
-        }
-        let _ = x.conn.flush();
+        self.panel.destroy(x);
+        self.backdrop.destroy(x);
     }
 }
 

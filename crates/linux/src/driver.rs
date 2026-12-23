@@ -327,8 +327,7 @@ impl LinuxDriver {
                 Due::Core(t) => post(Event::Timer(t)),
                 Due::HideNotice => {
                     if let Some(n) = self.notice.take() {
-                        let _ = n.hide(&self.x);
-                        let _ = self.x.conn.destroy_window(n.window);
+                        n.destroy(&self.x);
                     }
                 }
                 Due::Label(id, set_for) => {
@@ -846,8 +845,7 @@ impl LinuxDriver {
 
     fn close_menu(&mut self) {
         let Some(m) = self.menu.take() else { return };
-        let _ = m.panel.hide(&self.x);
-        let _ = self.x.conn.destroy_window(m.panel.window);
+        m.panel.destroy(&self.x);
         let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
         self.keyboard_back();
         let _ = self.x.conn.flush();
@@ -890,9 +888,7 @@ impl LinuxDriver {
 
     fn hide_label(&mut self) {
         if let Some(p) = self.label.take() {
-            let _ = p.hide(&self.x);
-            let _ = self.x.conn.destroy_window(p.window);
-            let _ = self.x.conn.flush();
+            p.destroy(&self.x);
         }
     }
 
@@ -1409,8 +1405,7 @@ impl Driver for LinuxDriver {
     fn close_picker(&mut self) {
         self.picker_view = None;
         if let Some((p, _)) = self.picker.take() {
-            let _ = p.hide(&self.x);
-            let _ = self.x.conn.destroy_window(p.window);
+            p.destroy(&self.x);
             self.keyboard_back();
         }
     }
@@ -1532,14 +1527,12 @@ impl Driver for LinuxDriver {
     }
     fn hide_frame(&mut self, id: HudId) {
         if let Some(p) = self.frames.remove(&id) {
-            let _ = p.hide(&self.x);
-            let _ = self.x.conn.destroy_window(p.window);
-            let _ = self.x.conn.flush();
+            p.destroy(&self.x);
         }
     }
     fn notice(&mut self, text: &str, at: Rect) {
         if let Some(n) = self.notice.take() {
-            let _ = self.x.conn.destroy_window(n.window);
+            n.destroy(&self.x);
         }
         let Some(canvas) = views::notice(&mut self.fonts, text) else {
             return;
@@ -1578,9 +1571,7 @@ impl Driver for LinuxDriver {
         // tried again a moment later, and if it still can't have them, no menu: one that can't be
         // closed by a click elsewhere or Esc would be stuck open.
         if !self.take_input(panel.window) {
-            let _ = panel.hide(&self.x);
-            let _ = self.x.conn.destroy_window(panel.window);
-            let _ = self.x.conn.flush();
+            panel.destroy(&self.x);
             eprintln!("HudKata: no menu: the pointer or keyboard is held elsewhere");
             return;
         }

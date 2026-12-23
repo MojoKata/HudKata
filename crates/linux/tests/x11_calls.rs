@@ -610,7 +610,22 @@ mod linux {
                         p.is_some_and(|p| p.colors(16) > 4),
                         json!(text),
                     );
-                    let _ = panel.hide(&x);
+                    // A panel let go frees its graphics context and colormap too: freeing them
+                    // again is an error, as they're gone.
+                    let (gc, colormap) = (panel.gc, panel.colormap);
+                    panel.destroy(&x);
+                    let gone = |r: Result<x11rb::cookie::VoidCookie<'_, _>, _>| {
+                        r.ok().is_some_and(|c| c.check().is_err())
+                    };
+                    let (gc_gone, colormap_gone) = (
+                        gone(x.conn.free_gc(gc)),
+                        gone(x.conn.free_colormap(colormap)),
+                    );
+                    run.check(
+                        "a panel let go frees its graphics context and colormap",
+                        gc_gone && colormap_gone,
+                        json!({ "gc": gc_gone, "colormap": colormap_gone }),
+                    );
                 }
             }
         }
