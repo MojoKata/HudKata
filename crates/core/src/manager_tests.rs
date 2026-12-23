@@ -1544,48 +1544,104 @@ fn an_app_started_showing_no_window_is_asked_for_one() {
 }
 
 /// R2.4: no window 10 s after the app was asked for one, the short notice; pressed meanwhile, it is
-/// still waited for, and the app isn't started twice.
+/// still waited for, and the app isn't started twice: not by its id pressed again, nor by its being
+/// asked for a window, which on Linux runs its entry again, but not for a copy HudKata started that
+/// shows no window yet.
 #[test]
 fn no_window_in_ten_seconds_is_the_notice() {
-    let (mut m, _, _) = setup();
-    installed(&mut m, None, None);
-    launcher(&mut m, '2', vec![]);
-    press(&mut m, Key::Char('2'));
-    wait(&mut m, 1_000);
-    press(&mut m, Key::Char('2'));
-    let starts = |m: &Manager<Fake>| {
+    for linux in [false, true] {
+        let (mut m, _, _) = setup();
+        m.driver_mut().plays_linux = linux;
+        installed(&mut m, None, None);
+        launcher(&mut m, '2', vec![]);
+        press(&mut m, Key::Char('2'));
+        wait(&mut m, 1_000);
+        press(&mut m, Key::Char('2'));
+        let starts = |m: &Manager<Fake>| {
+            m.driver()
+                .calls
+                .iter()
+                .filter(|c| c.starts_with("start "))
+                .count()
+        };
+        let asks = |m: &Manager<Fake>| {
+            m.driver()
+                .calls
+                .iter()
+                .filter(|c| c.starts_with("reopen "))
+                .count()
+        };
+        assert_eq!(starts(&m), 1, "waited for, not started again");
+        assert!(
+            m.events
+                .iter()
+                .any(|e| e == "HUD 2: its window is waited for")
+        );
+        // Asked at 3 s, then waited for 10 s more.
+        wait(&mut m, 11_500);
+        assert_eq!(asks(&m), 1, "asked for a window");
+        assert_eq!(starts(&m), 1, "asked, not started twice (Linux: {linux})");
+        assert!(m.driver().notices.is_empty());
+        assert!(hud(&m, '2').launching());
+        wait(&mut m, 1_000);
+        assert_eq!(
+            m.driver().notices,
+            vec!["HUD 2: its window has gone".to_string()]
+        );
+        assert!(!hud(&m, '2').launching());
+        assert!(
+            m.events
+                .iter()
+                .any(|e| e == "HUD 2: no window came in 10 s")
+        );
+        // Pressed after the notice, the copy that runs is asked again, and still not started twice.
+        press(&mut m, Key::Char('2'));
+        assert_eq!(asks(&m), 2);
+        assert_eq!(
+            starts(&m),
+            1,
+            "pressed again, not started twice (Linux: {linux})"
+        );
+        wait(&mut m, 10_200);
+        assert_eq!(m.driver().notices.len(), 2);
+        // A window shown later waits for the id: it isn't bound by itself.
+        m.driver_mut()
+            .add_window(KWRITE, "late", Rect::new(0.0, 100.0, 300.0, 200.0));
+        wait(&mut m, 1_000);
+        assert!(hud(&m, '2').window.is_none());
+    }
+}
+
+/// R2.4: on Linux, an app that runs is asked for a window by its minimized window shown, which is
+/// then bound; with none, by its entry run again.
+#[test]
+fn on_linux_asking_shows_its_minimized_window_else_runs_its_entry() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let min = m
+        .driver_mut()
+        .add_window(TEXT, "note", Rect::new(0.0, 100.0, 300.0, 200.0));
+    m.driver_mut().win_mut(min).w.minimized = true;
+    press(&mut m, Key::Char('1'));
+    assert!(
+        !m.driver().win(min).w.minimized,
+        "its minimized window shown"
+    );
+    wait(&mut m, 250);
+    assert_eq!(hud(&m, '1').window, Some(min));
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("start ")));
+    m.driver_mut().win_mut(min).closed = true;
+    m.handle(Event::Closed(min));
+    press(&mut m, Key::Char('1'));
+    assert!(
         m.driver()
             .calls
-            .iter()
-            .filter(|c| c.starts_with("start "))
-            .count()
-    };
-    assert_eq!(starts(&m), 1, "waited for, not started again");
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e == "HUD 2: its window is waited for")
+            .contains(&"start com.example.TextEdit".to_string()),
+        "its entry run again"
     );
-    // Asked at 3 s, then waited for 10 s more.
-    wait(&mut m, 11_500);
-    assert!(m.driver().notices.is_empty());
-    assert!(hud(&m, '2').launching());
-    wait(&mut m, 1_000);
-    assert_eq!(
-        m.driver().notices,
-        vec!["HUD 2: its window has gone".to_string()]
-    );
-    assert!(!hud(&m, '2').launching());
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e == "HUD 2: no window came in 10 s")
-    );
-    // A window shown later waits for the id: it isn't bound by itself.
-    m.driver_mut()
-        .add_window(KWRITE, "late", Rect::new(0.0, 100.0, 300.0, 200.0));
-    wait(&mut m, 1_000);
-    assert!(hud(&m, '2').window.is_none());
 }
 
 /// R2.4: with Start the app off, or an app that can't be started, the notice at once.

@@ -117,6 +117,8 @@ pub struct Fake {
     pub installed: BTreeMap<String, Installed>,
     /// The window each running app shows when asked for one, by its process.
     pub on_reopen: BTreeMap<Pid, (String, Rect)>,
+    /// The apps started, by their processes.
+    pub launched: Vec<Pid>,
 }
 
 /// An app that can be started, in the fake.
@@ -338,6 +340,7 @@ impl Driver for Fake {
         };
         self.app(i.pid, &i.name);
         self.apps.get_mut(&i.pid).expect("just added").bundle = bundle.into();
+        self.launched.push(i.pid);
         if let Some((title, frame)) = i.window {
             self.add_window(i.pid, &title, frame);
         }
@@ -348,6 +351,21 @@ impl Driver for Fake {
     }
     fn reopen(&mut self, app: Pid, bundle: &str) {
         self.call(format!("reopen {app} {bundle}"));
+        if self.plays_linux {
+            // Its minimized window shown; else its entry run again, a start, but not for a copy
+            // started that shows no window yet.
+            if let Some(w) = self
+                .windows(app)
+                .into_iter()
+                .find(|w| self.win(*w).w.minimized)
+            {
+                return self.win_mut(w).w.minimized = false;
+            }
+            if self.launched.contains(&app) && self.windows(app).is_empty() {
+                return;
+            }
+            self.call(format!("start {bundle}"));
+        }
         if let Some((title, frame)) = self.on_reopen.remove(&app) {
             self.add_window(app, &title, frame);
         }

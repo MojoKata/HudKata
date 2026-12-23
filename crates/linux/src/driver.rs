@@ -1046,6 +1046,30 @@ impl LinuxDriver {
     }
 }
 
+/// What asking an app for a window does on Linux (R2.4).
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    /// Its minimized window shown, as a click on its taskbar entry would.
+    Show(XWindow),
+    /// Nothing: a copy HudKata started that hasn't shown a window yet, which run again would be
+    /// started twice. Its window is waited for.
+    Wait,
+    /// Its desktop entry's `Exec` run again, which opens a window.
+    Run,
+}
+
+/// What asking an app for a window does (R2.4), given its windows (each, whether it is minimized)
+/// and whether it is a copy HudKata started.
+fn ask(windows: &[(XWindow, bool)], launched: bool) -> Ask {
+    if let Some((w, _)) = windows.iter().find(|(_, hidden)| *hidden) {
+        return Ask::Show(*w);
+    }
+    if launched && windows.is_empty() {
+        return Ask::Wait;
+    }
+    Ask::Run
+}
+
 /// Whether process `pid` runs: there, and not ended waiting to be reaped.
 fn running(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -1173,14 +1197,22 @@ impl Driver for LinuxDriver {
         self.start_entry(bundle)
     }
     fn reopen(&mut self, app: Pid, bundle: &str) {
-        // Its minimized window shown, as a click on its taskbar entry would; else its entry run
-        // again, which opens a window.
-        if let Some(w) = self.clients_of(app).into_iter().find(|w| self.x.hidden(*w)) {
-            let _ = self.x.activate(w);
-            let _ = self.x.conn.flush();
-            return;
+        let windows: Vec<(XWindow, bool)> = self
+            .clients_of(app)
+            .into_iter()
+            .map(|w| (w, self.x.hidden(w)))
+            .collect();
+        let launched = self.launched.iter().any(|(_, p)| *p as Pid == app);
+        match ask(&windows, launched) {
+            Ask::Show(w) => {
+                let _ = self.x.activate(w);
+                let _ = self.x.conn.flush();
+            }
+            Ask::Wait => println!("HudKata: {bundle} ({app}), started, shows no window yet"),
+            Ask::Run => {
+                self.start_entry(bundle);
+            }
         }
-        self.start_entry(bundle);
     }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)
@@ -1687,4 +1719,25 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
     let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R2.4: asked for a window, an app shows its minimized one; a copy HudKata started that shows
+    /// none yet isn't started again; else its entry runs again.
+    #[test]
+    fn asking_for_a_window_never_starts_a_started_copy_again() {
+        assert_eq!(ask(&[(7, false), (8, true)], false), Ask::Show(8));
+        assert_eq!(ask(&[(8, true)], true), Ask::Show(8));
+        assert_eq!(ask(&[], true), Ask::Wait, "started, no window yet");
+        assert_eq!(
+            ask(&[(7, false)], true),
+            Ask::Run,
+            "started, a window shown"
+        );
+        assert_eq!(ask(&[], false), Ask::Run);
+        assert_eq!(ask(&[(7, false)], false), Ask::Run);
+    }
 }
