@@ -240,18 +240,27 @@ impl Stage {
     }
 
     /// What the stack of `count` covers at rest, whole boxes from the front slot to the last shown, and
-    /// the id's tab; `leaving`, with a card leaving the front as the deck rolls, too: where it can be
-    /// drawn.
+    /// the id's tab; `leaving`, as the deck rolls, too: a card leaving the front, one coming in behind
+    /// the last, and the id's tab as it moves with the front card: where anything can be drawn. Each
+    /// corner's place on the display moves one way as its slot does (a linear fraction of it), so the
+    /// ends of the slots' run hold every slot between them.
     pub fn bounds(&self, count: usize, leaving: bool) -> Rect {
         let last = count.clamp(1, SHOWN) as f64 - 1.0;
         let full = self.fitted(None);
         let mut pts = Vec::new();
-        let first = if leaving { -1.0 } else { 0.0 };
-        for slot in [first, 0.0, last] {
-            pts.extend(self.quad(&self.pose(slot), full));
+        let (slots, labels): (&[f64], &[f64]) = if leaving {
+            (&[-1.0, last + 1.0], &[-0.5, 0.5])
+        } else {
+            (&[0.0, last], &[0.0])
+        };
+        for slot in slots {
+            pts.extend(self.quad(&self.pose(*slot), full));
         }
-        let label = self.label(&self.pose(0.0), full);
-        pts.push((label.x, label.y));
+        for slot in labels {
+            let label = self.label(&self.pose(*slot), full);
+            pts.push((label.x, label.y));
+            pts.push((label.x + label.w, label.y + label.h));
+        }
         let (x0, y0, x1, y1) = pts.iter().fold(
             (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
             |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
@@ -722,6 +731,35 @@ mod tests {
             }
             let sel = (at as i64).rem_euclid(count as i64) as usize;
             prop_assert_eq!(p.last().map(|x| x.card), Some(sel));
+        }
+
+        /// R10.7: mid-roll, every card drawn, its picture any shape, and the id's tab beside the one
+        /// nearest the front, are inside what the stack can reach, so the panel showing it cuts
+        /// nothing off: the card leaving the front, and the one coming in behind the last.
+        #[test]
+        fn mid_roll_every_card_is_inside_the_bounds(
+            count in 1usize..40,
+            at in -80.0f64..80.0,
+            w in 50.0f64..4000.0,
+            h in 50.0f64..4000.0,
+        ) {
+            let s = stage();
+            let b = s.bounds(count, true);
+            let holds = |p: (f64, f64)| {
+                p.0 >= b.x - 1e-6 && p.0 <= b.x + b.w + 1e-6
+                    && p.1 >= b.y - 1e-6 && p.1 <= b.y + b.h + 1e-6
+            };
+            let r = s.fitted(Some((w, h)));
+            for p in placed(count, at) {
+                let pose = s.pose(p.slot);
+                for c in s.quad(&pose, r) {
+                    prop_assert!(holds(c), "slot {}: {:?} outside {:?}", p.slot, c, b);
+                }
+                if p.slot.abs() < 0.5 {
+                    let t = s.label(&pose, r);
+                    prop_assert!(holds((t.x, t.y)) && holds((t.x + t.w, t.y + t.h)), "tab {:?}", t);
+                }
+            }
         }
 
         /// R10.7: mid-roll, the cards' opacities add up to the cards shown still.
