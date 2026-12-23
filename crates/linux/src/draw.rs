@@ -265,11 +265,18 @@ impl Canvas {
 
     /// Its pixels as an X11 32-bit window takes them: premultiplied, blue, green, red, alpha.
     pub fn bgra(&self) -> Vec<u8> {
-        let mut out = self.pixmap.data().to_vec();
+        let mut out = Vec::new();
+        self.bgra_into(&mut out);
+        out
+    }
+
+    /// The same, into `out`, which keeps its room from one frame to the next.
+    pub fn bgra_into(&self, out: &mut Vec<u8>) {
+        out.clear();
+        out.extend_from_slice(self.pixmap.data());
         for p in out.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
-        out
     }
 
     /// The color at `(x, y)`, unpremultiplied: for the tests.

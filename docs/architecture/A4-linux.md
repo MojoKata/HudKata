@@ -57,6 +57,24 @@ slide.
   let it: the driver waits for the change, no more than 150 ms (an app may refuse a size). A HUD's
   frame keeps its one panel, moved and drawn again, so a tab being dragged keeps the pointer, and of
   a run of the pointer's moves only the last is taken, as a drag asks for the whole drag so far.
+- **The rolodex** (R10.7, `crates/linux/src/rolodex.rs`): `tiny-skia` has only affine transforms, so
+  each card is drawn in thin upright strips, about 6 pixels wide, each with an affine map of its own
+  from the core's stage (`crates/core/src/rolodex.rs`): a card turned about its upright middle keeps
+  its upright lines upright, so a strip's map is exact across and within a fraction of a pixel down,
+  and together they make the perspective; each reaches a little over the next, so no seam shows, and
+  a card that fades is drawn whole in a scratch pixmap and laid on at its fade once, so the overlaps
+  don't show as stripes. Each card's look is made as the rolodex opens, sized as it shows in front:
+  its window's picture, made that size on the X server through XRender from the pixmap HudKata
+  holds, smoothed by a tent filter as wide as making it smaller needs (`convolution`, `picture.rs`'s
+  `tent`), so only the small picture is read and a large window isn't aliased; or its app's icon on
+  navy, the one last seen on its window, else, for a launcher not started yet or after a restart, the
+  one its desktop file names (`icons.rs`, by the app's desktop entry id or `WM_CLASS`); and a roll is drawn a frame at a time at the overlay's rate (`slide.rs`'s `FRAME`), in one
+  canvas and one buffer of the X server's pixels kept while it shows, one chain of frames however
+  many rolls. Two override-redirect panels show it: the backdrop, the display's size, black at 55%,
+  which the X server fills from its background, so it costs nothing to draw; and the cards' panel
+  over it, only as large as the stack can reach, which takes the keyboard with a grab, as the id
+  picker does. Both are raised with HudKata's other windows over a desktop's panel mapped while it
+  shows, highest of them.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on a virtual display,
   here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a real desktop shows

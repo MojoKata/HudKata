@@ -65,6 +65,8 @@ pub enum Key {
     Left,
     /// →.
     Right,
+    /// Tab (Shift+Tab, with Shift held).
+    Tab,
     /// Any other.
     Other,
 }
@@ -206,6 +208,14 @@ pub enum Event {
     PickerClick(HudId),
     /// The mouse came near the id picker.
     PickerNear,
+    /// A key while the rolodex has the keyboard (R10.7).
+    RolodexKey(KeyPress),
+    /// A click in the rolodex: on a HUD's card, or outside the cards (R10.7).
+    RolodexClick(Option<HudId>),
+    /// The scroll wheel in the rolodex: cards to roll, forward (toward the viewer) positive (R10.7).
+    RolodexScroll(i32),
+    /// The rolodex let the keyboard go: another window took it (R10.7).
+    RolodexResigned,
     /// A watched window moved.
     Moved(WindowRef),
     /// A watched window resized.
@@ -283,6 +293,31 @@ pub struct PickerView {
     pub current: HudId,
     /// The other HUDs' ids, dimmed.
     pub used: Vec<HudId>,
+}
+
+/// A HUD's card in the rolodex (R10.7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardView {
+    /// The HUD's id.
+    pub id: HudId,
+    /// Its window's picture, and where the window is in it: taken as it slid out, or just now for a
+    /// shown HUD; none, the card shows its app's icon.
+    pub picture: Option<(PictureRef, Rect)>,
+    /// Its window's app, for the icon; none, its window has gone.
+    pub app: Option<Pid>,
+    /// Its app's bundle id, for the icon of a HUD whose window has gone.
+    pub bundle: Option<String>,
+}
+
+/// The rolodex as it opens (R10.7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RolodexView {
+    /// The display it's centered on, darkened: the one under the mouse.
+    pub display: Display,
+    /// The cards, in id order.
+    pub cards: Vec<CardView>,
+    /// The card selected, in front.
+    pub selected: usize,
 }
 
 /// Everything the core needs of a platform. Calls that wait (a slide, a window going) run the
@@ -379,6 +414,8 @@ pub trait Driver {
     fn unwatch(&mut self, w: WindowRef);
     /// Whether a mouse button is down.
     fn mouse_down(&self) -> bool;
+    /// Where the mouse is.
+    fn mouse_at(&self) -> (f64, f64);
     /// What a press at `at` lands on, for the HUD of `w`, a window of `app`.
     fn press_target(&self, at: (f64, f64), app: Pid, w: WindowRef) -> PressTarget;
     /// Waits up to `seconds` for `w` to be on the screen, or off it; how long it took, in ms.
@@ -433,6 +470,13 @@ pub trait Driver {
     fn open_picker(&mut self, view: PickerView);
     /// Closes it.
     fn close_picker(&mut self);
+    /// Opens the rolodex (R10.7): the backdrop, the cards, the keyboard.
+    fn open_rolodex(&mut self, view: RolodexView);
+    /// Rolls it `by` cards, forward positive, animated: the card selected is that many on, round the
+    /// deck.
+    fn roll_rolodex(&mut self, by: i32);
+    /// Closes it.
+    fn close_rolodex(&mut self);
     /// Shows a HUD's frame (R4.9), or moves it.
     fn show_frame(&mut self, view: FrameView);
     /// Hides a HUD's frame.

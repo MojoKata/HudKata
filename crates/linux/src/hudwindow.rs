@@ -63,7 +63,8 @@ pub fn idle(w: f64, h: f64, flush: bool) -> Option<Canvas> {
     Some(c)
 }
 
-fn icon_pixmap(icon: &Icon) -> Option<Pixmap> {
+/// An app's icon as a pixmap, premultiplied, to draw.
+pub fn icon_pixmap(icon: &Icon) -> Option<Pixmap> {
     let mut data = Vec::with_capacity(icon.argb.len() * 4);
     for p in &icon.argb {
         let a = (p >> 24) & 0xff;

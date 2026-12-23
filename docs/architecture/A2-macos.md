@@ -21,6 +21,10 @@ A2.1. **The prefix** (R3).
   and all, but HUD mode takes the keys by taking the keyboard (A2.10), so nothing needs swallowing.
 - **Secure input:** while it is on, the monitors see no keys, so the double tap stops; a click on the
   HUD window still opens HUD mode, which takes the keyboard as its own window.
+- **Listening first:** the monitors, and the handlers of Ctrl+C and of the Settings window's SIGHUP,
+  are set up before HudKata starts, as on Linux, so a tap the moment its state shows is seen, and a
+  signal while it starts waits for it. Set up after, the huds test's prefix pressed as HudKata's
+  restart showed went unseen once on Apple silicon.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size
@@ -213,6 +217,18 @@ A2.10. **The HUD window and HUD mode** (R10).
   corner, filled, with a 1-point black stroke that neighbors share. The pop, the mark moving into the
   disc (its path animated: the same path, moved and scaled), and the rings springing out are
   `CASpringAnimation`s; going back, an ease-in fade. The app's icon is `NSRunningApplication.icon`.
+- **The rolodex** (R10.7, `crates/macos/src/rolodexui.rs`): a key panel, as the id picker's, over
+  the display under the mouse, its layer black at 55%, holding a Core Animation layer per card with
+  a `CATransform3D` the core makes (`crates/core/src/rolodex.rs`): the turn, the place in depth and
+  the perspective (`m34`, from the eye 2.2 boxes in front of the display) in one matrix, about the
+  middle of the card's box, so Core Animation draws it in true perspective. Its picture is the
+  window alone, cut from its still as the overlay cuts it. A roll is laid out a frame at a time, 60
+  a second, as the core's roll has it, rather than left to Core Animation, which would tween the
+  matrices themselves and not move a card along its path; a card leaving the front fades in a second
+  layer of its own as it comes in at the back. Its keys, clicks and scroll wheel are posted, the
+  wheel toward the user rolling forward whichever way the system is set to scroll
+  (`isDirectionInvertedFromDevice`), as on X11, and a scroll sideways nothing; its panel resigning
+  the keyboard closes it.
 
 A2.11. **The frame** (R4.9). Four small panels, about the overlay's level: one over each of the
 window's three free edges, straddling it where macOS's resize zones are, so the window's own edges

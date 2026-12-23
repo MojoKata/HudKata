@@ -2,12 +2,13 @@
 //! (`scripts/linux-session.sh`): run by the ci workflow's linux job and `scripts/linux.sh`. It opens
 //! KWrite and asks of its window what HudKata will: its frame; whether KWin lets it go where it's
 //! moved, beyond the display's edges too; hidden as minimizing does and shown again; the focus given
-//! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture; its slide
-//! out of the top edge and back in HudKata's overlay; staying docked when moved; and HudKata's own
-//! HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results), with KWrite's
-//! icon. Each check prints `ok` or `FAIL`; what was measured goes to the results folder given (or
-//! `results`) as `x11-calls.json`. Give it a full path: `cargo test` runs it from `crates/linux`.
-//! Exits with 1 if a check failed.
+//! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture, and made
+//! smaller on the X server through XRender, as the rolodex's cards are; its slide out of the top edge
+//! and back in HudKata's overlay; staying docked when moved; and HudKata's own HUD window, idle and
+//! in HUD mode, drawn in Rust (kept as pictures in the results), with KWrite's icon. Each check
+//! prints `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
+//! `x11-calls.json`. Give it a full path: `cargo test` runs it from `crates/linux`. Exits with 1 if
+//! a check failed.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -30,7 +31,7 @@ mod linux {
     use hudkata_linux::draw::Fonts;
     use hudkata_linux::hudwindow::{self, HudWindow, SectorView};
     use hudkata_linux::keys::{self, Keys, Raw};
-    use hudkata_linux::overlay::Overlay;
+    use hudkata_linux::overlay::{self, Overlay};
     use hudkata_linux::panel::Panel;
     use hudkata_linux::slide::{self, Measured};
     use hudkata_linux::views;
@@ -308,6 +309,55 @@ mod linux {
             ),
         }
 
+        // Its picture made a third its size on the X server, through XRender, as the rolodex's cards
+        // are (R10.7): that size, and on the whole the same colors.
+        let mean = |p: &picture::Picture| {
+            let px = p.pixels.as_chunks::<4>().0;
+            let n = px.len().max(1) as f64;
+            (0..3)
+                .map(|k| px.iter().map(|q| f64::from(q[k])).sum::<f64>() / n)
+                .collect::<Vec<_>>()
+        };
+        let held = x.top_level(w).and_then(|top| overlay::hold(&x, top).ok());
+        match held {
+            None => run.check(
+                "its picture made smaller on the X server",
+                false,
+                json!("not held"),
+            ),
+            Some(h) => {
+                let to = (h.size.0 / 3, h.size.1 / 3);
+                let started = Instant::now();
+                let small = picture::Scaler::new(&x)
+                    .and_then(|s| s.scale(&x, h.pixmap, h.visual, h.size, to));
+                let took = started.elapsed().as_secs_f64() * 1000.0;
+                let whole = picture::picture(&x, w).ok();
+                match (small, whole) {
+                    (Ok(s), Some(full)) => {
+                        let _ = s.save_png(&dir.join("rolodex-card.png"));
+                        let (a, b) = (mean(&s), mean(&full));
+                        let off = a
+                            .iter()
+                            .zip(&b)
+                            .map(|(a, b)| (a - b).abs())
+                            .fold(0.0, f64::max);
+                        run.check(
+                            "its picture made smaller on the X server",
+                            s.size == to && s.colors(16) > 1 && off < 12.0,
+                            json!({ "size": [s.size.0, s.size.1], "mean": a, "whole": b }),
+                        );
+                        run.measure("made smaller on the X server, ms", json!(took));
+                    }
+                    (s, _) => run.check(
+                        "its picture made smaller on the X server",
+                        false,
+                        json!(s.err().map(|e| e.to_string())),
+                    ),
+                }
+                let _ = overlay::release(&x, h);
+            }
+        }
+
         // The slide (R4.2, A1.5): out of the top edge and back, in HudKata's overlay.
         let area = Rect::new(0.0, 0.0, sw, sh);
         let duration = SlideDuration::new(Duration::from_millis(250)).expect("a duration");
@@ -567,7 +617,22 @@ mod linux {
                         p.is_some_and(|p| p.colors(16) > 4),
                         json!(text),
                     );
-                    let _ = panel.hide(&x);
+                    // A panel let go frees its graphics context and colormap too: freeing them
+                    // again is an error, as they're gone.
+                    let (gc, colormap) = (panel.gc, panel.colormap);
+                    panel.destroy(&x);
+                    let gone = |r: Result<x11rb::cookie::VoidCookie<'_, _>, _>| {
+                        r.ok().is_some_and(|c| c.check().is_err())
+                    };
+                    let (gc_gone, colormap_gone) = (
+                        gone(x.conn.free_gc(gc)),
+                        gone(x.conn.free_colormap(colormap)),
+                    );
+                    run.check(
+                        "a panel let go frees its graphics context and colormap",
+                        gc_gone && colormap_gone,
+                        json!({ "gc": gc_gone, "colormap": colormap_gone }),
+                    );
                 }
             }
         }

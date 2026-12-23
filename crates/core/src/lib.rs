@@ -8,6 +8,7 @@
 //! - [`prefix`]: the double tap that opens HUD mode (R3.6).
 //! - [`rings`]: HUD mode's rings (R10.3).
 //! - [`picker`]: the id picker's pieces (R10.6).
+//! - [`rolodex`]: the HUDs as cards, turned in 3D and stacked in depth (R10.7).
 //! - [`frame`]: the frame round a shown HUD, and resizing by its tab (R2.6, R4.9).
 //! - [`places`]: displays, the parking corner, the HUD window's spot, notices (R4.1, R5.2, R10.1).
 //! - [`fingerprint`]: knowing a window again (R2.3).
@@ -27,6 +28,7 @@ pub mod picker;
 pub mod places;
 pub mod prefix;
 pub mod rings;
+pub mod rolodex;
 pub mod settings;
 pub mod slide;
 pub mod store;

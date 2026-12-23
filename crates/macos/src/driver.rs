@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView,
-    Timer, Window, WindowRef,
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    SectorView, Timer, Window, WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -27,6 +27,7 @@ use crate::hudwindow::HudWindow;
 use crate::notice::Notice;
 use crate::overlay::Overlay;
 use crate::pickerui::Picker;
+use crate::rolodexui::{CardLook, Rolodex};
 use crate::still::{self, Image};
 use crate::{ax, displays, menus, timers, windows};
 
@@ -57,10 +58,13 @@ pub struct MacDriver {
     out_of_sight: PathBuf,
     numbers: HashMap<WindowRef, u32>,
     pictures: HashMap<u64, Image>,
+    /// Each picture's pixels a point, as it was taken.
+    scales: HashMap<u64, f64>,
     next_picture: u64,
     overlay: Option<Overlay>,
     hud_window: HudWindow,
     picker: Picker,
+    rolodex: Rolodex,
     frames: Frames,
     notice: Notice,
     /// The Settings window's process, while it runs (R7.2): one at a time.
@@ -78,10 +82,12 @@ impl MacDriver {
             out_of_sight,
             numbers: HashMap::new(),
             pictures: HashMap::new(),
+            scales: HashMap::new(),
             next_picture: 0,
             overlay: None,
             hud_window: HudWindow::new(mtm),
             picker: Picker::new(mtm),
+            rolodex: Rolodex::new(mtm),
             frames: Frames::default(),
             notice: Notice::new(mtm),
             settings: None,
@@ -269,6 +275,10 @@ impl Driver for MacDriver {
         windows::unwatch(w);
         self.numbers.remove(&w);
     }
+    fn mouse_at(&self) -> (f64, f64) {
+        let p = NSEvent::mouseLocation();
+        (p.x, displays::main_height(self.mtm) - p.y)
+    }
     fn mouse_down(&self) -> bool {
         NSEvent::pressedMouseButtons() != 0
             || CGEventSource::button_state(
@@ -359,6 +369,7 @@ impl Driver for MacDriver {
             Ok(s) => {
                 self.next_picture += 1;
                 self.pictures.insert(self.next_picture, s.image);
+                self.scales.insert(self.next_picture, scale);
                 Some((PictureRef(self.next_picture), s.window))
             }
             Err(e) => {
@@ -373,6 +384,7 @@ impl Driver for MacDriver {
             Ok(image) => {
                 self.next_picture += 1;
                 self.pictures.insert(self.next_picture, image);
+                self.scales.insert(self.next_picture, scale);
                 Some(PictureRef(self.next_picture))
             }
             Err(e) => {
@@ -383,6 +395,7 @@ impl Driver for MacDriver {
     }
     fn drop_picture(&mut self, p: PictureRef) {
         self.pictures.remove(&p.0);
+        self.scales.remove(&p.0);
     }
     fn overlay_show(
         &mut self,
@@ -453,6 +466,45 @@ impl Driver for MacDriver {
     }
     fn close_picker(&mut self) {
         self.picker.close();
+    }
+    fn open_rolodex(&mut self, view: RolodexView) {
+        let cards = view
+            .cards
+            .iter()
+            .map(|c| {
+                // The window alone, cut from its picture with its shadow, as the overlay does.
+                let picture = c.picture.and_then(|(p, window_in)| {
+                    let image = self.pictures.get(&p.0)?;
+                    let s = self.scales.get(&p.0).copied().unwrap_or(1.0);
+                    let cut = objc2_core_foundation::CGRect::new(
+                        objc2_core_foundation::CGPoint::new(window_in.x * s, window_in.y * s),
+                        objc2_core_foundation::CGSize::new(window_in.w * s, window_in.h * s),
+                    );
+                    let alone =
+                        objc2_core_graphics::CGImage::with_image_in_rect(Some(&image.0), cut)
+                            .unwrap_or_else(|| image.0.clone());
+                    Some((alone, (window_in.w, window_in.h)))
+                });
+                let icon = if picture.is_none() {
+                    crate::hudwindow::app_icon(c.app, c.bundle.as_deref())
+                } else {
+                    None
+                };
+                CardLook {
+                    id: c.id,
+                    picture,
+                    icon,
+                }
+            })
+            .collect();
+        self.rolodex
+            .open(view.display.frame, view.display.scale, cards, view.selected);
+    }
+    fn roll_rolodex(&mut self, by: i32) {
+        self.rolodex.roll(by);
+    }
+    fn close_rolodex(&mut self) {
+        self.rolodex.close();
     }
     fn show_frame(&mut self, view: FrameView) {
         let above = view.above.and_then(|w| {

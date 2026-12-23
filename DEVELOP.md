@@ -9,7 +9,7 @@ later ([`LICENSE`](LICENSE)).
 
 | Area | State |
 |---|---|
-| Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode |
+| Requirements R1 to R10, architecture A1 to A4, mockups | Written; A2 holds what the macOS proof of concept measured; `docs/mockups/hud-mode` draws HUD mode, `docs/mockups/rolodex` the rolodex |
 | The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
 | Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS and Linux drivers, and the app, HudKata, in the `dev` draft as a `.dmg` for each Mac and an x86_64 AppImage (`packaging/appimage.sh`); HudKata-POC in `poc/` |
@@ -87,7 +87,9 @@ the two differed (Dec 20): the prefix and HUD mode, binding, sliding out and in,
 staying docked, the frame and its tab, the id picker, the focus, each HUD on its own display, the
 HUDs kept across a restart, the windows out of sight written down and brought back after a crash
 (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), the menus, quitting at logout and shutdown, and one at a time beside
-HudKata-POC; and since, HUD mode waiting when clicked open, and hover and labels on its rings. The
+HudKata-POC; and since, HUD mode waiting when clicked open, hover and labels on its rings, and the
+rolodex (R10.7, [#38](https://github.com/MojoKata/HudKata/issues/38)): the prefix, then TAB, shows
+every HUD as a card in 3D, on macOS and on Linux. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.

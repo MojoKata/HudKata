@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use crate::driver::{
-    Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef, Pid,
-    PressTarget, SectorView, Timer, WindowRef,
+    CardView, Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef,
+    Pid, PressTarget, RolodexView, SectorView, Timer, WindowRef,
 };
 use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
@@ -19,6 +19,7 @@ use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
 use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
+use crate::rolodex::Deck;
 use crate::slide::{Direction, Edge, SlideDuration};
 use crate::store::{self, OutOfSight, SavedHud};
 use crate::toggle::{State, Toggle, toggle};
@@ -179,6 +180,13 @@ impl Hud {
     }
 }
 
+/// The rolodex, while it's open (R10.7): its deck, and the pictures taken for it of HUDs in view,
+/// dropped as it closes (R8.4).
+struct Rolodex {
+    deck: Deck,
+    fresh: Vec<PictureRef>,
+}
+
 /// HudKata's HUDs and HUD mode.
 pub struct Manager<D: Driver> {
     driver: D,
@@ -194,6 +202,7 @@ pub struct Manager<D: Driver> {
     picking: Option<HudId>,
     picker_gen: u64,
     picker_at: Option<(f64, f64)>,
+    rolodex: Option<Rolodex>,
     last_saved: Option<String>,
     /// The windows out of sight, each with how to bring it back, as written down (R2.7).
     away: Vec<(WindowRef, OutOfSight)>,
@@ -224,6 +233,7 @@ impl<D: Driver> Manager<D> {
             picking: None,
             picker_gen: 0,
             picker_at: None,
+            rolodex: None,
             last_saved: None,
             away: Vec::new(),
             loading: false,
@@ -248,10 +258,13 @@ impl<D: Driver> Manager<D> {
             .set_solo(self.prefix.as_ref().and_then(Prefix::solo));
     }
 
-    /// The prefix, pressed: HUD mode opens, or closes if open (R3.6, R10.2).
+    /// The prefix, pressed: HUD mode opens, or closes if open (R3.6, R10.2); the rolodex open, it
+    /// closes, as Esc would (R10.7).
     fn prefixed(&mut self) {
         self.note("prefix".into());
-        if self.mode_open {
+        if self.rolodex.is_some() {
+            self.close_rolodex("the prefix", true)
+        } else if self.mode_open {
             self.close_mode(true)
         } else {
             self.open_mode(false)
@@ -286,6 +299,13 @@ impl<D: Driver> Manager<D> {
     /// The HUD the id picker is open on.
     pub fn picking(&self) -> Option<HudId> {
         self.picking
+    }
+
+    /// The rolodex's cards and the one selected, while it's open (R10.7).
+    pub fn rolodex(&self) -> Option<(&[HudId], HudId)> {
+        self.rolodex
+            .as_ref()
+            .map(|r| (r.deck.ids(), r.deck.selected_id()))
     }
 
     /// What it holds now, as JSON, for the end-to-end tests to read: HUD mode, the id picker, each
@@ -324,6 +344,10 @@ impl<D: Driver> Manager<D> {
             "hint": self.hovered.and_then(|h| self.index(h)).map(|i| self.hud_line(&self.huds[i])),
             "picking": self.picking.map(|p| p.to_string()),
             "pickerAt": self.picking.and(self.picker_at).map(|(x, y)| vec![x, y]),
+            "rolodex": self.rolodex.as_ref().map(|r| serde_json::json!({
+                "cards": r.deck.ids().iter().map(|i| i.to_string()).collect::<Vec<_>>(),
+                "selected": r.deck.selected_id().to_string(),
+            })),
             "huds": huds,
             "events": self.events[from..],
         })
@@ -408,6 +432,7 @@ impl<D: Driver> Manager<D> {
 
     fn quit(&mut self) {
         self.note("quit".into());
+        self.close_rolodex("quitting", false);
         self.close_mode(true);
         self.restore_all();
         self.driver.quit();
@@ -440,7 +465,9 @@ impl<D: Driver> Manager<D> {
                 }
             }
             Event::HudWindowClick => {
-                if self.mode_open {
+                if self.rolodex.is_some() {
+                    self.close_rolodex("a click on the HUD window", true)
+                } else if self.mode_open {
                     self.close_mode(true)
                 } else {
                     self.open_mode(true)
@@ -457,6 +484,7 @@ impl<D: Driver> Manager<D> {
                 }
             }
             Event::HudWindowMenu => {
+                self.input_elsewhere("the HUD window's menu");
                 if self.mode_open {
                     self.close_mode(true);
                 }
@@ -488,6 +516,9 @@ impl<D: Driver> Manager<D> {
             Event::SectorMenu(id) => self.hud_menu(id),
             Event::TabClick(id) => self.tab_clicked(id),
             Event::TabGrab(id, on) => {
+                if on {
+                    self.input_elsewhere(&format!("HUD {id}'s tab pressed"));
+                }
                 if let Some(i) = self.index(id) {
                     // Let go: the drag's last size asked once more, as a window manager busy with
                     // the app's last resize may have let a later one go (KWin, R2.6).
@@ -503,10 +534,18 @@ impl<D: Driver> Manager<D> {
             }
             Event::TabDrag(id, dx, dy) => self.resize(id, dx, dy),
             Event::TabMenu(id) => self.hud_menu(id),
-            Event::Chose(c) => self.chose(c),
+            Event::Chose(c) => {
+                self.input_elsewhere("a menu's choice");
+                self.chose(c)
+            }
             Event::PickerKey(k) => self.picker_key(k),
             Event::PickerClick(id) => self.pick(id),
             Event::PickerNear => self.picker_gen += 1,
+            Event::RolodexKey(k) => self.rolodex_key(k),
+            Event::RolodexClick(Some(id)) => self.choose_card(id, "clicked"),
+            Event::RolodexClick(None) => self.close_rolodex("a click outside", true),
+            Event::RolodexScroll(by) => self.roll(by),
+            Event::RolodexResigned => self.close_rolodex("another window took the keyboard", false),
             Event::Moved(w) => self.changed(w, true),
             Event::Resized(w) => self.changed(w, false),
             Event::Closed(w) => {
@@ -590,7 +629,7 @@ impl<D: Driver> Manager<D> {
     }
 
     fn has_keyboard(&self) -> bool {
-        self.driver.hud_window_has_keyboard() || self.picking.is_some()
+        self.driver.hud_window_has_keyboard() || self.picking.is_some() || self.rolodex.is_some()
     }
 
     /// The focused window of the app that has the keyboard, if it is on this Space (R10.2).
@@ -730,8 +769,139 @@ impl<D: Driver> Manager<D> {
                 self.close_mode(false);
                 self.bind_on_edge(edge);
             }
+            Key::Tab => self.open_rolodex(k.mods.shift),
             Key::Return | Key::Other => self.note("a key that does nothing yet".into()),
         }
+    }
+
+    // MARK: The rolodex (R10.7)
+
+    /// TAB in HUD mode: HUD mode closes, the HUD it had the focus from still remembered, and the
+    /// rolodex opens on the display under the mouse, every HUD a card in id order, the first selected,
+    /// or, `from_last` (Shift+TAB), the last. Each card is its window's picture: the one it took as it
+    /// slid out (R5.1), or, for a HUD in view, one taken now, kept only while the rolodex is open
+    /// (R8.4); none, its window gone, its app's icon. With no HUDs, or no display under the mouse,
+    /// HUD mode stays open.
+    fn open_rolodex(&mut self, from_last: bool) {
+        let Some(deck) = Deck::new(self.huds.iter().map(|h| h.id).collect(), from_last) else {
+            return self.note("TAB: no HUDs".into());
+        };
+        let displays = self.driver.displays();
+        let (mx, my) = self.driver.mouse_at();
+        let Some(display) =
+            places::display_holding(&displays, Rect::new(mx, my, 1.0, 1.0)).cloned()
+        else {
+            return self.note("TAB: no display".into());
+        };
+        self.close_mode(false);
+        let mut fresh = Vec::new();
+        let mut cards = Vec::with_capacity(self.huds.len());
+        for i in 0..self.huds.len() {
+            let picture = match self.huds[i].window {
+                None => None,
+                Some(w) if self.huds[i].shown && self.in_view(i) => {
+                    let scale = self.display_of(i).map(|d| d.scale).unwrap_or(1.0);
+                    let frame = self.driver.window(w).map(|w| w.frame);
+                    let got = frame.and_then(|f| self.driver.picture(w, f, scale));
+                    if let Some((p, _)) = got {
+                        fresh.push(p);
+                    }
+                    got
+                }
+                Some(_) => self.huds[i].picture,
+            };
+            let h = &self.huds[i];
+            cards.push(CardView {
+                id: h.id,
+                picture,
+                app: h.window.map(|_| h.app),
+                bundle: h
+                    .saved
+                    .as_ref()
+                    .and_then(|s| s.bundle_id.clone())
+                    .or_else(|| h.window.and_then(|_| self.driver.bundle(h.app))),
+            });
+        }
+        let selected = deck.selected();
+        let first = deck.selected_id();
+        self.rolodex = Some(Rolodex { deck, fresh });
+        self.driver.open_rolodex(RolodexView {
+            display,
+            cards,
+            selected,
+        });
+        self.note(format!(
+            "rolodex ({} cards; HUD {first} selected)",
+            self.huds.len()
+        ));
+    }
+
+    /// A key in the rolodex: ↓, TAB and the wheel toward the viewer roll forward, ↑ and Shift+TAB back;
+    /// Enter chooses the card in front; Esc closes it (R10.7). Other keys do nothing.
+    fn rolodex_key(&mut self, k: KeyPress) {
+        if self.rolodex.is_none() {
+            return;
+        }
+        match k.key {
+            Key::Down => self.roll(1),
+            Key::Up => self.roll(-1),
+            Key::Tab => self.roll(if k.mods.shift { -1 } else { 1 }),
+            Key::Return => {
+                if let Some(id) = self.rolodex.as_ref().map(|r| r.deck.selected_id()) {
+                    self.choose_card(id, "Enter");
+                }
+            }
+            Key::Escape => self.close_rolodex("Esc", true),
+            _ => self.note("a key that does nothing in the rolodex".into()),
+        }
+    }
+
+    /// The rolodex rolled `by` cards, round the deck, animated.
+    fn roll(&mut self, by: i32) {
+        let Some(r) = self.rolodex.as_mut() else {
+            return;
+        };
+        if r.deck.roll(by) {
+            let id = r.deck.selected_id();
+            self.driver.roll_rolodex(by);
+            self.note(format!("rolodex: HUD {id}"));
+        }
+    }
+
+    /// A card chosen, by Enter or a click: the rolodex closes and its HUD slides in, as its id would
+    /// (R3.2).
+    fn choose_card(&mut self, id: HudId, by: &str) {
+        if self.rolodex.is_none() {
+            return;
+        }
+        self.close_rolodex(&format!("HUD {id} chosen ({by})"), false);
+        self.toggle(id);
+    }
+
+    /// Something else of HudKata's takes the keyboard or the mouse (a menu, the id picker, a HUD's
+    /// tab): the rolodex closes, as another window taking the keyboard closes it, the focus left where
+    /// it goes (R10.7). Every such path comes here, so the rolodex never stays open without the
+    /// keyboard.
+    fn input_elsewhere(&mut self, by: &str) {
+        self.close_rolodex(by, false);
+    }
+
+    /// The rolodex closes, the pictures taken for it dropped (R8.4), and, `give_focus_back`, the focus
+    /// back to the window HUD mode had it from (R10.5).
+    fn close_rolodex(&mut self, by: &str, give_focus_back: bool) {
+        let Some(r) = self.rolodex.take() else { return };
+        self.driver.close_rolodex();
+        for p in r.fresh {
+            self.driver.drop_picture(p);
+        }
+        if give_focus_back
+            && let Some((app, w)) = self.remembered
+            && self.driver.number(w).is_some()
+        {
+            self.driver.raise(w);
+            self.driver.activate(app);
+        }
+        self.note(format!("rolodex closed: {by}"));
     }
 
     // MARK: Binding (R2.2)
@@ -1665,6 +1835,9 @@ impl<D: Driver> Manager<D> {
     fn bind_found(&mut self, i: usize, found: Found) {
         let (w, app) = (found.w, found.app);
         let id = self.huds[i].id;
+        // A window waited for comes while the rolodex is open: it takes the focus as it slides in,
+        // so the rolodex closes, as another window taking the keyboard closes it (R10.7).
+        self.input_elsewhere(&format!("HUD {id}'s window came"));
         let original = self.huds[i]
             .original
             .or_else(|| self.driver.window(w).map(|w| w.frame));
@@ -2084,6 +2257,7 @@ impl<D: Driver> Manager<D> {
 
     /// A click on a HUD's tab (R4.9): unpinned, it is pinned; pinned, the pin goes and it slides out.
     fn tab_clicked(&mut self, id: HudId) {
+        self.input_elsewhere(&format!("HUD {id}'s tab clicked"));
         let Some(i) = self.index(id) else { return };
         if !self.huds[i].shown {
             return;
@@ -2374,6 +2548,7 @@ impl<D: Driver> Manager<D> {
     // MARK: Menus (R7.1, R10.3)
 
     fn hud_menu(&mut self, id: HudId) {
+        self.input_elsewhere(&format!("HUD {id}'s menu"));
         let Some(h) = self.hud(id) else { return };
         let mut items = Vec::new();
         for e in Edge::ALL {
@@ -2651,6 +2826,7 @@ impl<D: Driver> Manager<D> {
     // MARK: The id picker (R10.6)
 
     fn open_picker(&mut self, id: HudId, auto_close: bool) {
+        self.input_elsewhere("the id picker");
         let Some(i) = self.index(id) else { return };
         self.close_mode(false);
         let h = &self.huds[i];

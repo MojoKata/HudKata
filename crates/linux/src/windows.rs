@@ -104,15 +104,21 @@ impl X {
                 text(self.atoms._GTK_APPLICATION_ID).as_deref(),
                 class.as_ref().map(|(i, c)| (i.as_str(), c.as_str())),
             );
-            if names.is_empty() {
-                return None;
-            }
-            let mut known = self.icons.lock().ok()?;
-            known
-                .entry(names)
-                .or_insert_with_key(|n| crate::icons::find(&crate::icons::Places::of_session(), n))
-                .clone()
+            self.icon_named(names)
         })
+    }
+
+    /// The icon of the app known by `names` ([`crate::icons::names`]), from its desktop file, looked
+    /// up once: for a window that carries none, and for a card whose HUD has no window (R10.7).
+    pub fn icon_named(&self, names: Vec<String>) -> Option<crate::hudwindow::Icon> {
+        if names.is_empty() {
+            return None;
+        }
+        let mut known = self.icons.lock().ok()?;
+        known
+            .entry(names)
+            .or_insert_with_key(|n| crate::icons::find(&crate::icons::Places::of_session(), n))
+            .clone()
     }
 
     /// `w`'s text property `prop`, of type `kind`, if it has one.
