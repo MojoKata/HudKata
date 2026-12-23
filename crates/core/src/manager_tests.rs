@@ -1369,6 +1369,88 @@ fn a_pattern_set_by_hand_isnt_learned_over() {
     assert!(m.hud(id('9')).is_none());
 }
 
+/// R2.3: a window bound by its app or frame alone, its title not one the pattern stands for, starts
+/// the pattern again from its own title rather than widening it; one set by hand stays; the window
+/// its title matched widens it as ever.
+#[test]
+fn a_window_bound_without_its_title_learns_the_pattern_again() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    m.driver_mut().win_mut(note).w.title = "Inbox (3) — Mail".into();
+    bind(&mut m);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let elsewhere = Rect::new(300.0, 300.0, 500.0, 300.0);
+    let other = m.driver_mut().add_window(TEXT, "Untitled", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(other));
+    assert!(m.events.iter().any(|e| e.contains("by its app alone")));
+    assert_eq!(
+        hud(&m, '1').pattern.as_deref(),
+        Some("Untitled"),
+        "learned again, not widened"
+    );
+    assert!(m.events.iter().any(|e| e.contains("learned again")));
+    // Set by hand, it stays as set.
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: Some("Inbox*".into()),
+    }]));
+    m.driver_mut().win_mut(other).closed = true;
+    m.handle(Event::Closed(other));
+    let third = m.driver_mut().add_window(TEXT, "Notes", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(third));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Inbox*"));
+    // After a restart, a new process: its frame alone matched, so learned again from its title.
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: None,
+    }]));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Notes"));
+    m.handle(Event::Quit);
+    let mut f = std::mem::take(m.driver_mut());
+    f.quit = false;
+    f.apps.get_mut(&TEXT).unwrap().started = 999.0;
+    f.win_mut(third).w.title = "Drafts".into();
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(hud(&m, '1').window, Some(third));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Drafts"));
+}
+
+/// R2.3: a `?` or `*` in a title is the title's own in its pattern, not a wildcard: `What?` doesn't
+/// stand for `Whats`.
+#[test]
+fn a_titles_own_wildcards_are_escaped() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    m.driver_mut().win_mut(note).w.title = "What? *".into();
+    bind(&mut m);
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some(r"What\? \*"));
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let elsewhere = Rect::new(300.0, 300.0, 500.0, 300.0);
+    let whats = m.driver_mut().add_window(TEXT, "Whats up", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(whats));
+    assert!(
+        m.events.iter().any(|e| e.contains("by its app alone")),
+        "not by its title"
+    );
+    // Set by hand, then emptied: learned again from its title now, escaped too.
+    m.driver_mut().win_mut(whats).w.title = "Why?".into();
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: Some("x".into()),
+    }]));
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: None,
+    }]));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some(r"Why\?"));
+}
+
 /// R7.2: Settings opens on the HUD whose window has the focus; with none, on no HUD in particular.
 #[test]
 fn settings_open_on_the_focused_hud() {

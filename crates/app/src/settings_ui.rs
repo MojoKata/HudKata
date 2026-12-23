@@ -76,6 +76,17 @@ fn prefixes() -> [(&'static str, &'static str); 6] {
     }
 }
 
+/// Whether `key`, a prefix as the settings file names it, is a modifier's double tap (R3.6).
+fn double_tap(key: &str) -> bool {
+    matches!(key, "cmd" | "ctrl" | "option")
+}
+
+/// Whether the secure-input note shows beside the prefix `key` (R3.6, A2.1): with secure input on and
+/// a modifier's double tap the prefix, the taps secure input hides; not for a single-tap key or none.
+fn secure_note(secure_input: bool, key: &str) -> bool {
+    secure_input && double_tap(key)
+}
+
 fn default_prefix() -> &'static str {
     if cfg!(target_os = "macos") {
         "cmd"
@@ -210,6 +221,8 @@ struct Row {
     duration_ms: u32,
     slide_out: bool,
     pattern: String,
+    /// Whether the pattern's field was edited: only then is the pattern asked for.
+    pattern_edited: bool,
     /// Whether its id starts its app when it isn't running (R2.4).
     start_app: bool,
     /// Its app: its bundle id on macOS, its desktop entry's id on Linux; and its name.
@@ -231,7 +244,8 @@ impl Row {
             pinned: h.pinned,
             duration_ms: h.duration_ms.min(1000),
             slide_out: h.slide_out_when_focus_leaves,
-            pattern: h.pattern_or_title().to_string(),
+            pattern: h.pattern_or_title(),
+            pattern_edited: false,
             start_app: h.start_app,
             app: h.bundle_id.clone().map(|b| {
                 let name = h.app_name.clone().unwrap_or_else(|| b.clone());
@@ -264,8 +278,9 @@ impl Row {
         !self.new || self.app.is_some()
     }
 
-    /// What it is to be, where it differs from what's kept, as requests. The title pattern: one typed
-    /// is set by hand; emptied, one set by hand goes back to being learned (R2.3).
+    /// What it is to be, where it differs from what's kept, as requests. The title pattern, only when
+    /// its field was edited: what it then holds is set by hand, the learned one it showed too, so it
+    /// can be taken as the user's; emptied, one set by hand goes back to being learned (R2.3).
     fn requests(&self, main: &str) -> Vec<Request> {
         let id = self.kept.id.clone();
         let mut out = Vec::new();
@@ -318,15 +333,17 @@ impl Row {
                 on: self.slide_out,
             });
         }
-        let typed = self.pattern.trim();
-        if typed != self.kept.pattern_or_title() {
-            if !typed.is_empty() {
+        if self.pattern_edited {
+            let typed = self.pattern.trim();
+            if typed.is_empty() {
+                if self.kept.pattern_set {
+                    out.push(Request::Pattern { id, pattern: None });
+                }
+            } else if !self.kept.pattern_set || typed != self.kept.pattern_or_title().trim() {
                 out.push(Request::Pattern {
                     id,
                     pattern: Some(typed.to_string()),
                 });
-            } else if self.kept.pattern_set {
-                out.push(Request::Pattern { id, pattern: None });
             }
         }
         out
@@ -608,10 +625,10 @@ impl Window {
         });
         let how = match current.as_str() {
             "none" => "No prefix: HUD mode opens from the HUD window.",
-            "scrolllock" | "pause" => {
-                "Tap it once, then a HUD's id, to slide its window in or out."
+            key if double_tap(key) => {
+                "Tap it twice, then a HUD's id, to slide its window in or out."
             }
-            _ => "Tap it twice, then a HUD's id, to slide its window in or out.",
+            _ => "Tap it once, then a HUD's id, to slide its window in or out.",
         };
         ui.label(RichText::new(how).weak());
         // R3.6: a double tap of Ctrl is macOS's Dictation shortcut on a keyboard without a Globe key.
@@ -625,7 +642,7 @@ impl Window {
             );
         }
         // R3.6, A2.1: while secure input is on, the taps can't be seen.
-        if self.secure_input && current != "none" {
+        if secure_note(self.secure_input, &current) {
             ui.label(
                 RichText::new(
                     "Secure input is on (a password field has the focus): HudKata can't see the \
@@ -914,13 +931,19 @@ impl Window {
                             .hint_text(RichText::new("learned from its titles").weak()),
                     );
                     places.push(("pattern", e.rect));
+                    r.pattern_edited |= e.changed();
                     let how = if r.kept.pattern_set {
                         "Set by hand; empty it to have it learned again."
                     } else {
                         "Learned from its titles; type to set your own."
                     };
                     ui.label(RichText::new(how).weak());
-                    ui.label(RichText::new("* any text, ? one character, any case.").weak());
+                    ui.label(
+                        RichText::new(
+                            "* any text, ? one character, any case; \\* and \\? themselves.",
+                        )
+                        .weak(),
+                    );
                 });
                 ui.end_row();
 
@@ -1139,6 +1162,7 @@ mod tests {
         r.duration_ms = 0;
         r.slide_out = false;
         r.pattern = " * — KWrite ".into();
+        r.pattern_edited = true;
         r.pinned = true;
         r.edge = "left".into();
         r.display = "side".into();
@@ -1170,6 +1194,7 @@ mod tests {
         r.app = Some(("org.kde.kwrite.desktop".into(), "KWrite".into()));
         assert!(r.is_hud());
         r.pattern = "*.txt — KWrite".into();
+        r.pattern_edited = true;
         assert_eq!(
             r.requests("main"),
             vec![
@@ -1242,6 +1267,7 @@ mod tests {
     fn an_emptied_pattern_is_learned_again() {
         let mut r = Row::new(kept("1"), "main").unwrap();
         r.pattern.clear();
+        r.pattern_edited = true;
         assert!(r.requests("main").is_empty());
         let mut set = kept("1");
         set.pattern = Some("note*".into());
@@ -1249,6 +1275,7 @@ mod tests {
         let mut r = Row::new(set, "main").unwrap();
         assert_eq!(r.pattern, "note*");
         r.pattern = "  ".into();
+        r.pattern_edited = true;
         assert_eq!(
             r.requests("main"),
             vec![Request::Pattern {
@@ -1256,6 +1283,50 @@ mod tests {
                 pattern: None
             }]
         );
+    }
+
+    /// R2.3: the pattern is asked for only when its field was edited: a title with spaces round it,
+    /// shown as the pattern, asks for nothing unedited; the learned one shown, edited back to itself,
+    /// is set by hand; one set by hand, edited to the same, asks for nothing.
+    #[test]
+    fn the_pattern_is_asked_for_only_when_edited() {
+        let mut spaced = kept("1");
+        spaced.title = " note.txt ".into();
+        let mut r = Row::new(spaced, "main").unwrap();
+        assert!(r.requests("main").is_empty(), "unedited");
+        r.pattern = "note.txt".into();
+        assert!(r.requests("main").is_empty(), "not edited in its field");
+        let mut r = Row::new(kept("1"), "main").unwrap();
+        r.pattern_edited = true;
+        assert_eq!(
+            r.requests("main"),
+            vec![Request::Pattern {
+                id: "1".into(),
+                pattern: Some("note.txt — KWrite".into())
+            }],
+            "the learned one taken as the user's"
+        );
+        let mut set = kept("1");
+        set.pattern = Some(" note* ".into());
+        set.pattern_set = true;
+        let mut r = Row::new(set, "main").unwrap();
+        r.pattern = "note*".into();
+        r.pattern_edited = true;
+        assert!(r.requests("main").is_empty(), "trimmed, the same");
+        r.pattern = "notes*".into();
+        assert_eq!(r.requests("main").len(), 1);
+    }
+
+    /// R3.6, A2.1: the secure-input note shows for a modifier's double tap alone, with secure input on.
+    #[test]
+    fn the_secure_input_note_is_for_a_double_tap() {
+        for key in ["cmd", "ctrl", "option"] {
+            assert!(secure_note(true, key), "{key}");
+            assert!(!secure_note(false, key), "{key}, secure input off");
+        }
+        for key in ["scrolllock", "pause", "none"] {
+            assert!(!secure_note(true, key), "{key}");
+        }
     }
 
     /// R10.6, R7.2, R2.4: ids no HUD has are dim, lit under the mouse, and chosen, bordered, to set

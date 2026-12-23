@@ -26,17 +26,22 @@ R2.3. **Knowing the window again.** A HUD knows its window in two ways:
   fingerprint.** The window's app must match: its bundle id on macOS, its executable path on
   Windows, its app id or `WM_CLASS` on Linux. Then the windows of that app are scored, in this
   order, by the strongest hint the platform gives (on macOS the file a document window shows,
-  `AXDocument`; on X11 `WM_WINDOW_ROLE`; on Windows the window's class), the title, by its title
-  pattern (below), and the window's last shown frame (an app that restores its windows puts them
-  back where they were). Every running copy of the app is
+  `AXDocument`; on X11 `WM_WINDOW_ROLE`; on Windows the window's class), the title (the very title
+  the window last had above one its title pattern, below, stands for; a pattern of wildcards alone,
+  such as `*`, stands for any title, so it is no hint), and the window's last shown frame (an app
+  that restores its windows puts them back where they were). Every running copy of the app is
   searched, and a minimized window isn't a candidate. The best score wins; of windows that tie, the
   front-most.
 - **The title pattern** is learned: from the titles the window shows while bound, HudKata keeps
   what stays the same and makes what changes `*` (having seen `Inbox (3) — Mail` and
   `Inbox (7) — Mail`, `Inbox (*) — Mail`). A title seen once teaches nothing, so the pattern starts
-  as that title. The user can set it in Settings (R7.2); one set by hand wins and is no longer
-  learned over, and emptied there, it is learned again. `*` is any text and `?` one character,
-  ignoring case, and the pattern matches the whole title (the owner, Dec 22).
+  as that title, and a window bound whose title the pattern doesn't stand for (found by its app,
+  document or frame alone) starts it again from its own title, rather than widening it with a title
+  the HUD's window may never have had. The user can set it in Settings (R7.2); one set by hand wins
+  and is no longer learned over, and emptied there, it is learned again. `*` is any text and `?` one
+  character, ignoring case, and the pattern matches the whole title (the owner, Dec 22). A `*`, `?`
+  or `\` of the title's own is written `\*`, `\?` or `\\` in the pattern, as it is learned and as it
+  may be typed; a `\` before any other character is itself.
 
 R2.4. **A window that has gone, and launchers.** When a HUD's id (R10.4) finds no window:
 

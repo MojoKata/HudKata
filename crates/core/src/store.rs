@@ -104,9 +104,12 @@ impl Default for SavedHud {
 }
 
 impl SavedHud {
-    /// Its title pattern: as learned or set, or else its title (R2.3).
-    pub fn pattern_or_title(&self) -> &str {
-        self.pattern.as_deref().unwrap_or(&self.title)
+    /// Its title pattern: as learned or set, or else its title, as the pattern that stands for it
+    /// alone (R2.3).
+    pub fn pattern_or_title(&self) -> String {
+        self.pattern
+            .clone()
+            .unwrap_or_else(|| crate::pattern::escape(&self.title))
     }
 }
 
@@ -197,6 +200,15 @@ mod tests {
             (None, false)
         );
         assert_eq!(huds[0].pattern_or_title(), "t");
+        let starred = SavedHud {
+            title: "a*b?".into(),
+            ..SavedHud::default()
+        };
+        assert_eq!(
+            starred.pattern_or_title(),
+            "a\\*b\\?",
+            "the title's own, escaped"
+        );
         assert_eq!(
             frame_of(&huds[0].frame),
             Some(Rect::new(0.0, 25.0, 600.0, 400.0))
