@@ -51,6 +51,12 @@ pub fn matches(pattern: &str, title: &str) -> bool {
     p[i..].iter().all(|&c| c == '*')
 }
 
+/// Whether `pattern` tells titles apart: it has a character of its own, not only `*` and `?`, which
+/// stand for any title, or any of a length (R2.3).
+pub fn tells(pattern: &str) -> bool {
+    pattern.chars().any(|c| c != '*' && c != '?')
+}
+
 /// A piece of a pattern: one character, or a wildcard.
 #[derive(Clone, Copy, PartialEq)]
 enum Piece {
@@ -217,6 +223,15 @@ mod tests {
             "* — KWrite"
         );
         assert_eq!(learn("ab", "xb"), "*b", "at the end it is kept");
+    }
+
+    /// R2.3: a pattern of wildcards alone stands for any title, so it tells none apart.
+    #[test]
+    fn wildcards_alone_tell_nothing() {
+        for p in ["", "*", "*?*", "???"] {
+            assert!(!tells(p), "{p:?}");
+        }
+        assert!(tells("*a*") && tells("Inbox (*) — Mail"));
     }
 
     #[test]

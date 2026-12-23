@@ -1353,6 +1353,7 @@ impl<D: Driver> Manager<D> {
         let bundle = s.bundle_id.as_deref()?;
         let print = Fingerprint {
             document: s.document.clone(),
+            title: s.title.clone(),
             pattern: s.pattern_or_title().to_string(),
             frame: store::frame_of(&s.frame),
         };
@@ -1386,7 +1387,9 @@ impl<D: Driver> Manager<D> {
         if score.document {
             how.push("its document");
         }
-        if score.title {
+        if score.exact {
+            how.push("its very title");
+        } else if score.title {
             how.push("its title");
         }
         if score.frame {

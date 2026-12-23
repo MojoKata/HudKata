@@ -1,7 +1,8 @@
 //! Knowing a window again once it has gone (R2.3): of its app's windows, the one its fingerprint
-//! scores best: the file it shows, then its title, by the HUD's title pattern (learned from the
-//! titles the window showed, or set by hand; [`crate::pattern`]), then the frame it had shown; of
-//! those that tie, the front-most. A minimized window isn't a candidate. As HudKata starts, only a
+//! scores best: the file it shows, then its title, the very title it last had above one its title
+//! pattern stands for (learned from the titles the window showed, or set by hand;
+//! [`crate::pattern`]), then the frame it had shown; of those that tie, the front-most. A pattern
+//! with no character of its own (`*`, `*?*`) stands for any title, so it tells no window apart. A minimized window isn't a candidate. As HudKata starts, only a
 //! strong match counts: the document or the frame (R2.8).
 
 use crate::geometry::Rect;
@@ -11,6 +12,8 @@ use crate::geometry::Rect;
 pub struct Fingerprint {
     /// The file it showed.
     pub document: Option<String>,
+    /// The title it last had.
+    pub title: String,
     /// Its title pattern: the titles it may have (R2.3), as [`crate::pattern::matches`] reads it.
     pub pattern: String,
     /// Its frame as it last showed.
@@ -37,15 +40,20 @@ pub struct Candidate {
 pub struct Score {
     /// By its document.
     pub document: bool,
-    /// By its title.
+    /// By its title: the one it last had, or one its pattern stands for.
     pub title: bool,
+    /// By the very title it last had.
+    pub exact: bool,
     /// By its frame.
     pub frame: bool,
 }
 
 impl Score {
     fn value(self) -> u32 {
-        u32::from(self.document) * 4 + u32::from(self.title) * 2 + u32::from(self.frame)
+        u32::from(self.document) * 8
+            + u32::from(self.exact) * 4
+            + u32::from(self.title) * 2
+            + u32::from(self.frame)
     }
 
     /// A strong match: by the document or the frame (R2.8).
@@ -61,9 +69,12 @@ pub fn same_frame(a: Rect, b: Rect) -> bool {
 
 /// The score of `c` against `f`.
 pub fn score(f: &Fingerprint, c: &Candidate) -> Score {
+    let exact = !f.title.is_empty() && f.title == c.title;
     Score {
         document: f.document.is_some() && f.document == c.document,
-        title: !f.pattern.is_empty() && crate::pattern::matches(&f.pattern, &c.title),
+        title: exact
+            || (crate::pattern::tells(&f.pattern) && crate::pattern::matches(&f.pattern, &c.title)),
+        exact,
         frame: f.frame.is_some_and(|r| same_frame(r, c.frame)),
     }
 }
@@ -108,6 +119,7 @@ mod tests {
     fn print() -> Fingerprint {
         Fingerprint {
             document: Some("note.txt".into()),
+            title: "note".into(),
             pattern: "note".into(),
             frame: Some(AT),
         }
@@ -128,6 +140,7 @@ mod tests {
                 Score {
                     document: true,
                     title: false,
+                    exact: false,
                     frame: false
                 }
             ))
@@ -195,6 +208,54 @@ mod tests {
         ];
         let (k, s) = best(&f, &cs, false).unwrap();
         assert_eq!((k, s.title), (1, true));
+    }
+
+    /// R2.3: the very title it last had over one its pattern stands for, even behind it.
+    #[test]
+    fn its_very_title_over_its_pattern() {
+        let f = Fingerprint {
+            title: "Inbox (3) — Mail".into(),
+            pattern: "* — Mail".into(),
+            ..print()
+        };
+        let elsewhere = Rect::new(0.0, 0.0, 300.0, 300.0);
+        let cs = vec![
+            c(None, "Drafts — Mail", elsewhere, 0),
+            c(None, "Inbox (3) — Mail", elsewhere, 1),
+        ];
+        let (k, s) = best(&f, &cs, false).unwrap();
+        assert_eq!((k, s.title, s.exact), (1, true, true));
+        let (_, s) = best(&f, &cs[..1], false).unwrap();
+        assert_eq!((s.title, s.exact), (true, false), "by its pattern");
+        // Its very title and its frame still below its document.
+        let cs = vec![
+            c(None, "Inbox (3) — Mail", AT, 0),
+            c(Some("note.txt"), "other", elsewhere, 1),
+        ];
+        assert_eq!(best(&f, &cs, false).unwrap().0, 1);
+    }
+
+    /// R2.3: a pattern with no character of its own stands for any title: no hint.
+    #[test]
+    fn a_pattern_of_wildcards_alone_tells_nothing() {
+        let elsewhere = Rect::new(0.0, 0.0, 300.0, 300.0);
+        for p in ["*", "*?*", "???", ""] {
+            let f = Fingerprint {
+                title: "Inbox (3) — Mail".into(),
+                pattern: p.into(),
+                ..print()
+            };
+            let cs = vec![c(None, "Drafts", elsewhere, 0)];
+            assert!(!best(&f, &cs, false).unwrap().1.title, "{p:?}");
+        }
+        let f = Fingerprint {
+            pattern: "*a*".into(),
+            ..print()
+        };
+        assert!(
+            score(&f, &c(None, "Drafts", AT, 0)).title,
+            "one letter is a hint"
+        );
     }
 
     #[test]
