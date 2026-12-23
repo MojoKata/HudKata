@@ -85,11 +85,11 @@ pub fn main(args: &[String]) -> i32 {
             }
         });
     }
-    let start = manager.clone();
-    dispatch::run(move || start.borrow_mut().start());
-    // The Settings window's settings: now, and whenever it tells HudKata to read them (SIGHUP).
-    crate::paths::note_pid();
-    configure();
+    // Listening before it starts, as on Linux: the keys and the signals (Ctrl+C, and SIGHUP from the
+    // Settings window) are HudKata's before anything of it shows, its HUDs taken back, its report
+    // or its process id written. Set up after, a prefix pressed as its state first showed went
+    // unseen, and a SIGHUP ended it. What they post waits for the run loop.
+    let _monitors = monitors::start(mtm);
     // SAFETY: the handler only sets an atomic flag.
     unsafe { libc::signal(libc::SIGHUP, reload as *const () as libc::sighandler_t) };
     timers::every(0.2, || {
@@ -97,7 +97,11 @@ pub fn main(args: &[String]) -> i32 {
             configure();
         }
     });
-    let _monitors = monitors::start(mtm);
+    let start = manager.clone();
+    dispatch::run(move || start.borrow_mut().start());
+    // The Settings window's settings: now, and whenever it tells HudKata to read them (SIGHUP).
+    crate::paths::note_pid();
+    configure();
     timers::every(WATCH, move || {
         if proof_of_concept_runs() && !STEPPING_ASIDE.swap(true, Ordering::SeqCst) {
             if let Some(mtm) = MainThreadMarker::new() {
