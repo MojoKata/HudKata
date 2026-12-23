@@ -34,8 +34,10 @@ R2.3. **Knowing the window again.** A HUD knows its window in two ways:
 - **The title pattern** is learned: from the titles the window shows while bound, HudKata keeps
   what stays the same and makes what changes `*` (having seen `Inbox (3) — Mail` and
   `Inbox (7) — Mail`, `Inbox (*) — Mail`). A title seen once teaches nothing, so the pattern starts
-  as that title. The user can set it in Settings (R7.2); one set by hand wins and is no longer
-  learned over, and emptied there, it is learned again. `*` is any text and `?` one character,
+  as that title, and a window bound whose title the pattern doesn't stand for (found by its app,
+  document or frame alone) starts it again from its own title, rather than widening it with a title
+  the HUD's window may never have had. The user can set it in Settings (R7.2); one set by hand wins
+  and is no longer learned over, and emptied there, it is learned again. `*` is any text and `?` one character,
   ignoring case, and the pattern matches the whole title (the owner, Dec 22).
 
 R2.4. **A window that has gone.** When a HUD's id (R10.4) finds no window:

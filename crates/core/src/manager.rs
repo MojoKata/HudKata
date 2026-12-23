@@ -12,7 +12,7 @@ use crate::driver::{
     Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef, Pid,
     PressTarget, SectorView, Timer, WindowRef,
 };
-use crate::fingerprint::{self, Candidate, Fingerprint};
+use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
@@ -337,9 +337,11 @@ impl<D: Driver> Manager<D> {
             self.huds.push(hud);
             self.huds.sort_by_key(|h| h.id);
             match self.find(&s, true) {
-                Some((w, app, number, how)) => {
-                    let did = self.adopt(id, w, app, number, &s);
-                    self.note(format!("HUD {id} as HudKata starts: {how}; {did}"));
+                Some(found) => {
+                    let i = self.index(id).expect("loaded");
+                    self.learn_again_unless_matched(i, &found);
+                    let did = self.adopt(id, found.w, found.app, found.number, &s);
+                    self.note(format!("HUD {id} as HudKata starts: {}; {did}", found.how));
                 }
                 None => self.note(format!(
                     "HUD {id} as HudKata starts: its window isn't found; it waits"
@@ -1330,7 +1332,7 @@ impl<D: Driver> Manager<D> {
 
     /// The window HUD `s` had (R2.3): while its process lives, the window with its number, on any
     /// Space; else, of its app's windows on any running copy, the one its fingerprint scores best.
-    fn find(&self, s: &SavedHud, strong_only: bool) -> Option<(WindowRef, Pid, u32, String)> {
+    fn find(&self, s: &SavedHud, strong_only: bool) -> Option<Found> {
         let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
         if s.window_number != 0
             && let Some(started) = self.driver.started(s.pid)
@@ -1340,12 +1342,13 @@ impl<D: Driver> Manager<D> {
             if taken.contains(&w) {
                 return None;
             }
-            return Some((
+            return Some(Found {
                 w,
-                s.pid,
-                s.window_number,
-                format!("the same window ({})", s.window_number),
-            ));
+                app: s.pid,
+                number: s.window_number,
+                how: format!("the same window ({})", s.window_number),
+                score: None,
+            });
         }
         let bundle = s.bundle_id.as_deref()?;
         let print = Fingerprint {
@@ -1394,12 +1397,28 @@ impl<D: Driver> Manager<D> {
         } else {
             how.join(", ")
         };
-        Some((
+        Some(Found {
             w,
             app,
-            self.driver.number(w).unwrap_or(0),
-            format!("its app's window by {how}"),
-        ))
+            number: self.driver.number(w).unwrap_or(0),
+            how: format!("its app's window by {how}"),
+            score: Some(score),
+        })
+    }
+
+    /// HUD `i` bound to `found`: if its title pattern didn't match the window's title (found by its
+    /// app, document or frame alone), the pattern, unless set by hand, is learned again from the
+    /// title the window shows (R2.3), rather than widened by a title it may never have had.
+    fn learn_again_unless_matched(&mut self, i: usize, found: &Found) {
+        let h = &mut self.huds[i];
+        if h.pattern_set || found.score.is_none_or(|s| s.title) {
+            return;
+        }
+        h.pattern = None;
+        let id = h.id;
+        self.note(format!(
+            "HUD {id}: its title didn't match; its title pattern is learned again"
+        ));
     }
 
     /// A HUD's id with its window gone (R2.4): the best match bound and slid in from its edge, as
@@ -1408,7 +1427,7 @@ impl<D: Driver> Manager<D> {
         let Some(i) = self.index(id) else { return };
         let saved = self.snapshot(i);
         let found = saved.as_ref().and_then(|s| self.find(s, false));
-        let Some((w, app, _, how)) = found else {
+        let Some(found) = found else {
             let edge = self.huds[i].edge;
             if let Some(d) = self.display_of(i) {
                 self.driver.notice(
@@ -1419,8 +1438,10 @@ impl<D: Driver> Manager<D> {
             return self.note(format!("HUD {id}: its window has gone"));
         };
         let original = self.huds[i].original;
+        let (w, app) = (found.w, found.app);
         // Taken where it stands: its picture there, out of sight at once, then in from its edge.
         self.attach(i, w, app, original);
+        self.learn_again_unless_matched(i, &found);
         let did = match self.driver.window(w).filter(|_| self.in_view(i)) {
             Some(win) => {
                 if self.take_picture(i).is_none() {
@@ -1443,7 +1464,7 @@ impl<D: Driver> Manager<D> {
                 "brought forward".into()
             }
         };
-        self.note(format!("HUD {id} bound again, {how}: {did}"));
+        self.note(format!("HUD {id} bound again, {}: {did}", found.how));
         self.save_now();
         self.status_menu();
     }
@@ -2230,6 +2251,17 @@ impl<D: Driver> Manager<D> {
             self.driver.activate(app);
         }
     }
+}
+
+/// The window a HUD had, found again (R2.3).
+struct Found {
+    w: WindowRef,
+    app: Pid,
+    number: u32,
+    /// How, in words.
+    how: String,
+    /// How its fingerprint scored it; none, the very window, by its number.
+    score: Option<Score>,
 }
 
 /// A slide's duration from what's kept or asked for, in milliseconds: no longer than 1000 (R4.3).
