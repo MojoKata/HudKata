@@ -55,6 +55,7 @@ fn unescape(v: &str) -> String {
             Some('n') => out.push('\n'),
             Some('t') => out.push('\t'),
             Some('r') => out.push('\r'),
+            Some('\\') => out.push('\\'),
             Some(other) => {
                 out.push('\\');
                 out.push(other);
@@ -107,7 +108,9 @@ pub fn parse(id: &str, text: &str) -> Option<Entry> {
 }
 
 /// What `exec` runs, word by word, without its field codes (`%f`, `%U`, `%i` and the rest; `%%`
-/// is a `%`): double quotes keep a word whole, a backslash in them keeps the next character.
+/// is a `%`), as the Desktop Entry Specification's `Exec` key says and GLib's parser reads it:
+/// double quotes keep a word whole, and in them a backslash escapes `"`, `` ` ``, `$` and `\`
+/// (before any other character it is kept); outside them a backslash escapes any character.
 pub fn command(exec: &str) -> Vec<String> {
     let mut words: Vec<(String, bool)> = Vec::new();
     let mut word = String::new();
@@ -120,11 +123,19 @@ pub fn command(exec: &str) -> Vec<String> {
                 quoted = !quoted;
                 had_quotes = true;
             }
-            '\\' if quoted => {
-                if let Some(n) = chars.next() {
+            '\\' if quoted => match chars.peek() {
+                Some(&n @ ('"' | '`' | '$' | '\\')) => {
+                    chars.next();
                     word.push(n);
                 }
-            }
+                _ => word.push('\\'),
+            },
+            '\\' => match chars.next() {
+                // A backslash before the line's end continues it.
+                Some('\n') => {}
+                Some(n) => word.push(n),
+                None => word.push('\\'),
+            },
             ' ' | '\t' if !quoted => {
                 if !word.is_empty() || had_quotes {
                     words.push((std::mem::take(&mut word), had_quotes));
@@ -396,7 +407,31 @@ mod tests {
         );
         assert_eq!(command("  "), Vec::<String>::new());
         assert_eq!(command("x %"), vec!["x"]);
-        assert_eq!(unescape(r"a\sb\tc\nd\re\\f\q\"), "a b\tc\nd\re\\\\f\\q\\");
+    }
+
+    /// R2.4: a desktop entry's strings unescaped, then its `Exec` read as the Desktop Entry
+    /// Specification says, as GLib does: a backslash outside quotes escapes any character; in
+    /// them, only `"`, `` ` ``, `$` and `\`.
+    #[test]
+    fn its_command_is_unescaped_as_the_spec_says() {
+        assert_eq!(unescape(r"a\sb\tc\nd\re\\f\q\"), "a b\tc\nd\re\\f\\q\\");
+        assert_eq!(
+            command(r#"a\ b c\\d \"e x\"#),
+            vec!["a b", r"c\d", "\"e", r"x\"]
+        );
+        assert_eq!(
+            command(r#""x\y" "\$HOME" "a\\b" "\`""#),
+            vec![r"x\y", "$HOME", r"a\b", "`"]
+        );
+        assert_eq!(command("a\\\nb"), vec!["ab"], "a line continued");
+        // Four backslashes in the file are one in a quoted word, as the spec's example says.
+        let e = parse(
+            "a.desktop",
+            "[Desktop Entry]\nType=Application\nExec=\"/opt/a\\\\\\\\b/run\" \\$x\n",
+        )
+        .unwrap();
+        assert_eq!(e.exec, r#""/opt/a\\b/run" \$x"#);
+        assert_eq!(command(&e.exec), vec![r"/opt/a\b/run", "$x"]);
     }
 
     /// R2.3, R2.4: a window's `WM_CLASS` is its app's when the entry names it, else by its id, its
