@@ -1291,8 +1291,8 @@ fn selected(m: &Manager<Fake>) -> Option<HudId> {
     m.rolodex().map(|(_, s)| s)
 }
 
-/// R10.7: TAB in HUD mode closes it and opens the rolodex: every HUD a card in id order, the first
-/// selected; a HUD in view its picture taken now, one out of sight the one it took as it slid out, one
+/// R10.7: TAB in HUD mode closes it and opens the rolodex: every HUD a card in id order, HUD 1's,
+/// whose window has the focus, selected; a HUD in view its picture taken now, one out of sight the one it took as it slid out, one
 /// whose window has gone its app's icon.
 #[test]
 fn tab_opens_the_rolodex_with_every_hud_a_card() {
@@ -1507,24 +1507,60 @@ fn the_prefix_closes_the_rolodex() {
     assert!(m.driver().rolodex.is_none() && m.driver().quit);
 }
 
-/// R10.7: Shift+TAB opens it on the last card; with no HUDs, TAB leaves HUD mode open.
-#[test]
-fn shift_tab_opens_on_the_last_and_no_huds_none() {
-    let (mut m, _, _) = setup();
-    press(&mut m, Key::Tab);
-    assert!(m.rolodex().is_none() && m.mode_open(), "no HUDs");
-    key(&mut m, Key::Escape);
-    let (mut m, _, _) = three_huds();
-    prefix(&mut m);
+/// The prefix, then TAB, or, `shift`, Shift+TAB: the card the rolodex opened on, and its place.
+fn opened_on(m: &mut Manager<Fake>, shift: bool) -> (Option<HudId>, Option<usize>) {
+    prefix(m);
     m.handle(Event::ModeKey(KeyPress {
         key: Key::Tab,
         mods: Modifiers {
-            shift: true,
+            shift,
             ..Modifiers::NONE
         },
     }));
-    assert_eq!(selected(&m), Some(id('3')));
-    assert_eq!(m.driver().rolodex.as_ref().unwrap().selected, 2);
+    let at = (selected(m), m.driver().rolodex.as_ref().map(|v| v.selected));
+    rkey(m, Key::Escape);
+    at
+}
+
+/// R10.7: TAB and Shift+TAB both open it on the card of the shown HUD whose window has the focus, in
+/// front; with no HUD's window focused, or only one out of sight, whose window parked may still hold
+/// it, TAB opens it on the first card and Shift+TAB on the last.
+#[test]
+fn tab_and_shift_tab_open_on_the_focused_huds_card() {
+    let (mut m, note, second) = three_huds();
+    assert_eq!(opened_on(&mut m, false), (Some(id('1')), Some(0)));
+    assert_eq!(
+        opened_on(&mut m, true),
+        (Some(id('1')), Some(0)),
+        "HUD 1's, not the last"
+    );
+    // HUD 2 out of sight, its window still holding the focus.
+    m.driver_mut().focus(TEXT, Some(second));
+    assert_eq!(opened_on(&mut m, false), (Some(id('1')), Some(0)));
+    assert_eq!(opened_on(&mut m, true), (Some(id('3')), Some(2)));
+    m.driver_mut().focus(TEXT, Some(note));
+    // HUD 2 slid in, with the focus: its card, the middle one, either way.
+    press(&mut m, Key::Char('2'));
+    wait(&mut m, 1000);
+    assert!(hud(&m, '2').shown);
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(second));
+    assert_eq!(opened_on(&mut m, false), (Some(id('2')), Some(1)));
+    assert_eq!(opened_on(&mut m, true), (Some(id('2')), Some(1)));
+    // The focus on a window that is no HUD's.
+    let finder = m
+        .driver_mut()
+        .add_window(OTHER, "Finder", Rect::new(900.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(OTHER, Some(finder));
+    assert_eq!(opened_on(&mut m, false), (Some(id('1')), Some(0)));
+    assert_eq!(opened_on(&mut m, true), (Some(id('3')), Some(2)));
+}
+
+/// R10.7: with no HUDs, TAB leaves HUD mode open.
+#[test]
+fn with_no_huds_tab_leaves_hud_mode_open() {
+    let (mut m, _, _) = setup();
+    press(&mut m, Key::Tab);
+    assert!(m.rolodex().is_none() && m.mode_open(), "no HUDs");
 }
 
 /// R10.7: one card doesn't roll.
