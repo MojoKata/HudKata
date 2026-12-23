@@ -21,6 +21,10 @@ A2.1. **The prefix** (R3).
   and all, but HUD mode takes the keys by taking the keyboard (A2.10), so nothing needs swallowing.
 - **Secure input:** while it is on, the monitors see no keys, so the double tap stops; a click on the
   HUD window still opens HUD mode, which takes the keyboard as its own window.
+- **Listening first:** the monitors, and the handlers of Ctrl+C and of the Settings window's SIGHUP,
+  are set up before HudKata starts, as on Linux, so a tap the moment its state shows is seen, and a
+  signal while it starts waits for it. Set up after, the huds test's prefix pressed as HudKata's
+  restart showed went unseen once on Apple silicon.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size
