@@ -21,7 +21,7 @@ pub struct Entry {
     pub path: Option<String>,
     /// The `WM_CLASS` its windows have (`StartupWMClass=`), if it says.
     pub wm_class: Option<String>,
-    /// Whether it is listed among the apps: not `NoDisplay`, nor run in a terminal.
+    /// Whether it is listed among the apps: not `NoDisplay`.
     pub listed: bool,
 }
 
@@ -67,7 +67,8 @@ fn unescape(v: &str) -> String {
 }
 
 /// The entry `id` holds in `text`: none unless it is an app's (`Type=Application`) with an `Exec`,
-/// and not `Hidden` (an entry the user deleted).
+/// not `Hidden` (an entry the user deleted), nor run in a terminal (`Terminal=true`: HudKata has no
+/// terminal to give it, and its window would be the terminal's).
 pub fn parse(id: &str, text: &str) -> Option<Entry> {
     let mut inside = false;
     let mut get = std::collections::HashMap::new();
@@ -83,7 +84,10 @@ pub fn parse(id: &str, text: &str) -> Option<Entry> {
         }
     }
     let yes = |k: &str| get.get(k).is_some_and(|v| v == "true");
-    if get.get("Type").map(String::as_str) != Some("Application") || yes("Hidden") {
+    if get.get("Type").map(String::as_str) != Some("Application")
+        || yes("Hidden")
+        || yes("Terminal")
+    {
         return None;
     }
     let exec = unescape(get.get("Exec").filter(|e| !e.is_empty())?);
@@ -103,7 +107,7 @@ pub fn parse(id: &str, text: &str) -> Option<Entry> {
             .get("StartupWMClass")
             .filter(|c| !c.is_empty())
             .map(|c| unescape(c)),
-        listed: !yes("NoDisplay") && !yes("Terminal"),
+        listed: !yes("NoDisplay"),
     })
 }
 
@@ -377,8 +381,6 @@ mod tests {
         assert_eq!(e.path.as_deref(), Some("/tmp"));
         assert_eq!(e.name, "x", "no name: its id");
         assert!(!e.listed);
-        let terminal = "[Desktop Entry]\nType=Application\nExec=htop\nTerminal=true\n";
-        assert!(!parse("htop.desktop", terminal).unwrap().listed);
     }
 
     #[test]
@@ -397,6 +399,8 @@ mod tests {
         );
         let hidden = "[Desktop Entry]\nType=Application\nExec=x\nHidden=true\n";
         assert_eq!(parse("a.desktop", hidden), None, "deleted by the user");
+        let terminal = "[Desktop Entry]\nType=Application\nExec=htop\nTerminal=true\n";
+        assert_eq!(parse("htop.desktop", terminal), None, "run in a terminal");
         assert_eq!(parse("a.desktop", "Type=Application\nExec=x\n"), None);
     }
 
@@ -525,6 +529,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(system.join("notes.txt"), "not an entry").unwrap();
+        std::fs::write(
+            system.join("htop.desktop"),
+            "[Desktop Entry]\nType=Application\nExec=htop\nName=htop\nTerminal=true\n",
+        )
+        .unwrap();
         let apps = Apps {
             folders: vec![mine.clone(), system.clone(), root.join("none")],
         };
@@ -553,6 +562,8 @@ mod tests {
             "an unlisted one too"
         );
         assert_eq!(apps.find("gimp"), None);
+        assert_eq!(apps.find("htop"), None, "run in a terminal: not one");
+        assert_eq!(apps.by_id("htop.desktop"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

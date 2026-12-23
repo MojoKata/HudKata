@@ -40,7 +40,7 @@ are kept or dropped together.
 - **Launchers** (R2.4): a dim id, chosen, sets up a launcher there, its fields those above, with
   Start the app on. Its **App**'s **Choose…** lists the user's apps: on macOS the system's open
   panel, on Applications and limited to apps; on Linux the apps' desktop entries, from the XDG data
-  folders, with a field to find one by name. Once its app is chosen its id is no longer dim, and
+  folders, but those run in a terminal (`Terminal=true`), with a field to find one by name. Once its app is chosen its id is no longer dim, and
   Save makes it. A HUD with no window can be given another app the same way.
 
 The rest come with their features: the way it slides (R5.5), the prefix's side, and **Reduce
