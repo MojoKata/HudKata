@@ -38,6 +38,10 @@ pub struct Window {
     pub document: Option<String>,
     /// Whether it is minimized.
     pub minimized: bool,
+    /// Whether it is a splash screen, a dialog or a utility window, or one transient for another: on
+    /// Linux, by its `_NET_WM_WINDOW_TYPE` and `WM_TRANSIENT_FOR`; never on macOS. Not one a HUD
+    /// binds as its app's window (R2.4).
+    pub secondary: bool,
 }
 
 /// A key pressed while one of HudKata's own windows has the keyboard.

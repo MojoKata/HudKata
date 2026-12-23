@@ -148,6 +148,7 @@ pub fn window(w: WindowRef) -> Option<Window> {
         title: string(&el, "AXTitle").unwrap_or_default(),
         document: string(&el, "AXDocument"),
         minimized: boolean(&el, "AXMinimized").unwrap_or(false),
+        secondary: false,
     })
 }
 

@@ -41,7 +41,9 @@ R2.3. **Knowing the window again.** A HUD knows its window in two ways:
 R2.4. **A window that has gone, and launchers.** When a HUD's id (R10.4) finds no window:
 
 - if its app runs and has a window that matches its fingerprint (R2.3), the HUD binds the best one
-  (the front-most that matches its title pattern, else its front-most) and slides it in from its
+  (the front-most that matches its title pattern, else its front-most; never a splash screen, a
+  dialog or a utility window, on Linux by its `_NET_WM_WINDOW_TYPE`, nor one transient for
+  another, so a window the app shows as it starts isn't the one bound) and slides it in from its
   edge, as its id slides any HUD in: its picture taken where it stands, the window put out of
   sight, then slid in;
 - else, if its app runs, HudKata asks it for a window, as a click on its Dock icon does (on macOS

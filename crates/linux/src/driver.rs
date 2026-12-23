@@ -1264,6 +1264,7 @@ impl Driver for LinuxDriver {
             title: self.x.title(c),
             document: None,
             minimized: self.x.hidden(c),
+            secondary: self.x.secondary(c),
         })
     }
     fn number(&self, w: WindowRef) -> Option<u32> {

@@ -1644,6 +1644,29 @@ fn on_linux_asking_shows_its_minimized_window_else_runs_its_entry() {
     );
 }
 
+/// R2.4: a launcher binds its app's main window, never a splash screen or a dialog it shows first.
+#[test]
+fn a_launcher_waits_past_a_splash_or_a_dialog() {
+    let (mut m, _, _) = setup();
+    installed(&mut m, None, None);
+    launcher(&mut m, '2', vec![]);
+    press(&mut m, Key::Char('2'));
+    let at = Rect::new(250.0, 200.0, 500.0, 300.0);
+    let splash = m.driver_mut().add_window(KWRITE, "KWrite", at);
+    m.driver_mut().win_mut(splash).w.secondary = true;
+    wait(&mut m, 250);
+    assert!(hud(&m, '2').window.is_none() && hud(&m, '2').launching());
+    let main = m.driver_mut().add_window(KWRITE, "Untitled — KWrite", at);
+    let dialog = m.driver_mut().add_window(KWRITE, "Tip of the day", at);
+    m.driver_mut().win_mut(dialog).w.secondary = true;
+    wait(&mut m, 250);
+    assert_eq!(
+        hud(&m, '2').window,
+        Some(main),
+        "not the dialog in front of it"
+    );
+}
+
 /// R2.3, R2.4: of a process's windows, a launcher binds only its app's: a browser's process shows
 /// its web apps' windows too, each its own app.
 #[test]

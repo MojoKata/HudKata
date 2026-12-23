@@ -183,6 +183,7 @@ impl Fake {
             title: title.into(),
             document: None,
             minimized: false,
+            secondary: false,
         };
         self.windows.insert(
             0,

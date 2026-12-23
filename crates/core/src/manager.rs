@@ -1385,7 +1385,9 @@ impl<D: Driver> Manager<D> {
     }
 
     /// The window HUD `s` had (R2.3): while its process lives, the window with its number, on any
-    /// Space; else, of its app's windows on any running copy, the one its fingerprint scores best.
+    /// Space; else, of its app's windows on any running copy, the one its fingerprint scores best:
+    /// for its id (not `strong_only`), of its app's main windows, splash screens and dialogs left
+    /// out (R2.4).
     fn find(&self, s: &SavedHud, strong_only: bool) -> Option<(WindowRef, Pid, u32, String)> {
         let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
         if s.window_number != 0
@@ -1420,6 +1422,11 @@ impl<D: Driver> Manager<D> {
                 let Some(win) = self.driver.window(w) else {
                     continue;
                 };
+                // Asked for by its id, a HUD takes its app's window, never a splash screen or a
+                // dialog it shows (R2.4).
+                if win.secondary && !strong_only {
+                    continue;
+                }
                 let rank = order
                     .iter()
                     .position(|f| fingerprint::same_frame(*f, win.frame));

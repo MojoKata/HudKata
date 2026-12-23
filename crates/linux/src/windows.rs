@@ -211,6 +211,23 @@ impl X {
                 .any(|c| self.top_level(c) == Some(top) && dock(c))
     }
 
+    /// Whether `w` is a splash screen, a dialog or a utility window (`_NET_WM_WINDOW_TYPE`), or
+    /// transient for another (`WM_TRANSIENT_FOR`): not an app's main window (R2.4).
+    pub fn secondary(&self, w: Window) -> bool {
+        let a = &self.atoms;
+        let types = self.cardinals(w, a._NET_WM_WINDOW_TYPE, AtomEnum::ATOM);
+        let transient = self.cardinals(w, AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW);
+        secondary(
+            &types,
+            &transient,
+            &[
+                a._NET_WM_WINDOW_TYPE_SPLASH,
+                a._NET_WM_WINDOW_TYPE_DIALOG,
+                a._NET_WM_WINDOW_TYPE_UTILITY,
+            ],
+        )
+    }
+
     /// The window manager's states of `w` (`_NET_WM_STATE`).
     pub fn states(&self, w: Window) -> Vec<u32> {
         self.cardinals(w, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
@@ -253,5 +270,29 @@ impl X {
             }
             w = t.parent;
         }
+    }
+}
+
+/// Whether a window of `types` (`_NET_WM_WINDOW_TYPE`), transient for `transient`
+/// (`WM_TRANSIENT_FOR`), is a secondary one: of one of the `secondary` types, or transient for a
+/// window.
+fn secondary(types: &[u32], transient: &[u32], kinds: &[u32]) -> bool {
+    types.iter().any(|t| kinds.contains(t)) || transient.iter().any(|w| *w != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    /// R2.4: a splash screen, a dialog, a utility window, or one transient for another, is secondary.
+    #[test]
+    fn a_secondary_window_is_its_type_or_transient() {
+        let kinds = [1, 2, 3];
+        assert!(super::secondary(&[2], &[], &kinds));
+        assert!(super::secondary(&[9, 3], &[], &kinds), "any of its types");
+        assert!(super::secondary(&[], &[42], &kinds), "transient");
+        assert!(
+            !super::secondary(&[9], &[0], &kinds),
+            "normal, transient for none"
+        );
+        assert!(!super::secondary(&[], &[], &kinds));
     }
 }
