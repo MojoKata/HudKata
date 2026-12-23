@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use crate::driver::{
-    CardView, Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef,
-    Pid, PressTarget, RolodexView, SectorView, Timer, WindowRef,
+    CardView, Choice, Driver, Event, FrameView, FullScreen, Key, KeyPress, MenuEntry, PickerView,
+    PictureRef, Pid, PressTarget, RolodexView, SectorView, Timer, WindowRef,
 };
 use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
@@ -122,6 +122,8 @@ pub struct Hud {
     settle: u64,
     keyboard_had: Option<Pid>,
     frame_lowered: Option<bool>,
+    /// The app in full screen its display had as it last slid in, that it slid in over (R6.4).
+    over_full_screen: Option<Pid>,
 }
 
 impl Hud {
@@ -161,6 +163,7 @@ impl Hud {
             settle: 0,
             keyboard_had: None,
             frame_lowered: None,
+            over_full_screen: None,
         }
     }
 
@@ -172,6 +175,11 @@ impl Hud {
     /// Whether its window is being waited for, its app started or asked for one (R2.4).
     pub fn launching(&self) -> bool {
         self.launching.is_some()
+    }
+
+    /// The app in full screen it shows over (R6.4): one filled its display as it slid in.
+    pub fn over_full_screen(&self) -> Option<Pid> {
+        self.over_full_screen.filter(|_| self.shown)
     }
 
     /// Its app, as kept: its bundle id on macOS; on Linux a `WM_CLASS` or a desktop entry's id.
@@ -332,6 +340,7 @@ impl<D: Driver> Manager<D> {
                     "away": format!("{:?}", h.away),
                     "frame": store::kept(h.frame),
                     "framed": h.frame_lowered.is_some(),
+                    "overFullScreen": h.over_full_screen().is_some(),
                 })
             })
             .collect();
@@ -1343,6 +1352,13 @@ impl<D: Driver> Manager<D> {
         let Some(w) = self.huds[i].window else {
             return "in: no window".into();
         };
+        // An app in full screen on its display (R6.4): over it, where the platform lets a HUD slide
+        // there; where it doesn't, a short notice, the HUD staying out of sight.
+        let over = self.full_screen_under(i);
+        if over.is_some() && !self.driver.slides_over_full_screen() {
+            return self.not_over_full_screen(i);
+        }
+        self.huds[i].over_full_screen = over.map(|f| f.app);
         self.huds[i].focus_before = self.focus_now(i);
         let size = (self.huds[i].frame.w, self.huds[i].frame.h);
         let target = self.docked(i, size).unwrap_or(self.huds[i].frame);
@@ -1426,7 +1442,7 @@ impl<D: Driver> Manager<D> {
         };
         let away = self.huds[i].away;
         format!(
-            "in from the {} ({away:?}{}{how})",
+            "in from the {} ({away:?}{}{how}){}",
             edge.name(),
             if here {
                 ""
@@ -1434,8 +1450,42 @@ impl<D: Driver> Manager<D> {
                 ", on its Space"
             } else {
                 ", not in view"
+            },
+            if over.is_some() {
+                ", over a full-screen app"
+            } else {
+                ""
             }
         )
+    }
+
+    /// The app in full screen on HUD `i`'s display, filling it, unless that is the HUD's own window
+    /// (R6.4).
+    fn full_screen_under(&self, i: usize) -> Option<FullScreen> {
+        let d = self.display_of(i)?;
+        let own = self.huds[i].window.and_then(|w| self.driver.number(w));
+        self.driver
+            .full_screen(&d)
+            .filter(|f| own != Some(f.number))
+    }
+
+    /// Whether HUD `i` can't slide in: an app in full screen fills its display, where the platform
+    /// lets no HUD slide over one (R6.4).
+    fn kept_out_by_full_screen(&self, i: usize) -> bool {
+        !self.driver.slides_over_full_screen() && self.full_screen_under(i).is_some()
+    }
+
+    /// The short notice that HUD `i` can't slide in over the app in full screen on its display, by its
+    /// edge there (R6.4).
+    fn not_over_full_screen(&mut self, i: usize) -> String {
+        let (id, edge) = (self.huds[i].id, self.huds[i].edge);
+        if let Some(d) = self.display_of(i) {
+            self.driver.notice(
+                &format!("HUD {id} can't slide in over a full-screen app"),
+                places::notice(&d, edge),
+            );
+        }
+        "not in: an app in full screen, a notice instead".into()
     }
 
     /// Out of sight with no slide, the user having gone to another Space (R6.3.2): parked, even an
@@ -1843,6 +1893,17 @@ impl<D: Driver> Manager<D> {
             .or_else(|| self.driver.window(w).map(|w| w.frame));
         self.attach(i, w, app, original);
         self.learn_again_unless_matched(i, &found);
+        // An app in full screen on its display, where no HUD can slide over one: bound where it
+        // stands, a short notice saying why it doesn't slide in (R6.4).
+        if self.kept_out_by_full_screen(i) {
+            let did = self.not_over_full_screen(i);
+            self.note(format!(
+                "HUD {id} bound again, {}: where it stands, {did}",
+                found.how
+            ));
+            self.save_now();
+            return self.status_menu();
+        }
         let park = self.others(i) > 0;
         let did = match self.driver.window(w).filter(|_| self.in_view(i)) {
             // Not written down, it can't go out of sight to slide in: it is docked where it is.

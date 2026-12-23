@@ -120,6 +120,16 @@ pub fn fitted(size: (f64, f64), area: Rect) -> (f64, f64) {
     (size.0.min(area.w), size.1.min(area.h))
 }
 
+/// Whether a window at `frame` fills `display`, as an app in full screen does (R6.4): it covers the
+/// whole display, menu bar and panels too, to the point (a window spanning displays covers each).
+pub fn fills(display: &Display, frame: Rect) -> bool {
+    let d = display.frame;
+    frame.x <= d.x + 1.0
+        && frame.y <= d.y + 1.0
+        && frame.x + frame.w >= d.x + d.w - 1.0
+        && frame.y + frame.h >= d.y + d.h - 1.0
+}
+
 /// Where a notice for a HUD on `edge` of `display` goes (R2.4): 360 by 44 points, 24 in from that
 /// edge of its usable area, centered along it.
 pub fn notice(display: &Display, edge: Edge) -> Rect {
@@ -241,6 +251,31 @@ mod tests {
         assert_eq!(capped((2000.0, 300.0), &d), (1296.0, 300.0));
         assert_eq!(fitted((2000.0, 300.0), d.usable), (1440.0, 300.0));
         assert_eq!(fitted((200.0, 2000.0), d.usable), (200.0, 875.0));
+    }
+
+    /// R6.4: a window in full screen fills its display, to the point, or covers it; one a little
+    /// short of an edge, or on another display, doesn't.
+    #[test]
+    fn a_full_screen_window_fills_its_display() {
+        let ds = three();
+        let main = &ds[0];
+        assert!(fills(main, main.frame));
+        assert!(
+            fills(main, Rect::new(0.5, -0.5, 1440.0, 900.0)),
+            "to the point"
+        );
+        let spanning = Rect::new(0.0, 0.0, 1440.0 + ds[2].frame.w, 900.0);
+        assert!(fills(main, spanning), "spanning two");
+        assert!(!fills(main, main.usable), "short of the menu bar");
+        for short in [
+            Rect::new(2.0, 0.0, 1438.0, 900.0),
+            Rect::new(0.0, 2.0, 1440.0, 898.0),
+            Rect::new(0.0, 0.0, 1438.0, 900.0),
+            Rect::new(0.0, 0.0, 1440.0, 898.0),
+        ] {
+            assert!(!fills(main, short), "short of an edge: {short:?}");
+        }
+        assert!(!fills(&ds[1], main.frame), "another display");
     }
 
     /// R2.4: a notice near the edge it would have come from.

@@ -802,6 +802,7 @@ mod linux {
         }
 
         rolodex(&mut run, &x, &dir, w);
+        full_screen(&mut run, &x, &dir, w);
 
         // R7.2: Settings… in the HUD window's menu opens the Settings window, drawn; chosen again, the
         // same window comes to the front. Start at login was turned on elsewhere: its box says so.
@@ -1585,6 +1586,165 @@ mod linux {
             "HUD 2 given back, HUD 1 in view again",
             gone && run.hud("1")["shown"] == true,
             json!({ "huds": run.state()["huds"] }),
+        );
+    }
+
+    /// Where `w` is in KWin's stacking (`_NET_CLIENT_LIST_STACKING`), bottom first.
+    fn managed(x: &X, w: Window) -> Option<usize> {
+        x.stacking().iter().position(|c| *c == w)
+    }
+
+    /// The color the screen shows at `at`, as the compositor drew it: red, green, blue.
+    fn on_screen(x: &X, at: (f64, f64)) -> Option<[u8; 3]> {
+        use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+        let r = x
+            .conn
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                x.root,
+                at.0 as i16,
+                at.1 as i16,
+                1,
+                1,
+                !0,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        let b = r.data.get(..3)?;
+        Some([b[2], b[1], b[0]])
+    }
+
+    /// R6.4: with HUD 1 out of sight, a second KWrite in full screen, filling the display with the
+    /// focus: the prefix shows the HUD window and HUD mode over it; HUD 1's id slides HUD 1 in over
+    /// it, with the focus, stacked over it, which stays in full screen; again, HUD 1 slides out and
+    /// the focus goes back to it, over everything again, still in full screen. Then it's closed, and
+    /// HUD 1 is in view again, as before.
+    fn full_screen(run: &mut Run, x: &X, dir: &Path, w: Window) {
+        sleep(600);
+        activate(x, w);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, ONE);
+        let out = run.until(|r| r.hud("1")["shown"] == false);
+        let note = dir.join("full-screen.txt");
+        std::fs::write(&note, "A HudKata test window, in full screen.\n").expect("its note");
+        let before = x.clients();
+        let mut app = Command::new("kwrite")
+            .arg(&note)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a KWrite to put in full screen starts");
+        let fs = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while Instant::now() < end && found.is_none() {
+                found = x.clients().into_iter().find(|c| !before.contains(c));
+                sleep(50);
+            }
+            found
+        };
+        let Some(fs) = fs else {
+            run.check("a KWrite to put in full screen", false, json!(null));
+            let _ = app.kill();
+            let _ = app.wait();
+            return;
+        };
+        let display = hudkata_core::geometry::Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64);
+        activate(x, fs);
+        let _ = x.set_full_screen(fs, true);
+        let filled = run.until(|_| {
+            x.full_screen(fs) && frame(x, fs) == Some(display) && x.active() == Some(fs)
+        });
+        run.check(
+            "HUD 1 out, a KWrite in full screen fills the display, with the focus",
+            out && filled,
+            json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(x, fs)), "fullScreen": x.full_screen(fs), "active": x.active() }),
+        );
+
+        // The HUD window and HUD mode, over it.
+        let spot = run.state()["hudWindow"].as_array().and_then(|a| {
+            Some((
+                a.first()?.as_f64()?,
+                a.get(1)?.as_f64()?,
+                a.get(2)?.as_f64()?,
+                a.get(3)?.as_f64()?,
+            ))
+        });
+        let hud_window = spot.and_then(|s| hud_window_at(x, s));
+        let over = |x: &X| {
+            hud_window
+                .and_then(|h| stacked(x, h))
+                .zip(stacked(x, fs))
+                .is_some_and(|(h, f)| h > f)
+        };
+        // Its tab, dark, where the app in full screen shows light.
+        let tab = spot.map(|(hx, hy, _, _)| (hx + 32.0, hy + 90.0));
+        let dark = |x: &X| tab.and_then(|t| on_screen(x, t)).is_some_and(|c| c[0] < 60);
+        run.check(
+            "the HUD window shows over it",
+            over(x) && run.until(|_| dark(x)),
+            json!({ "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs), "screen": tab.and_then(|t| on_screen(x, t)) }),
+        );
+        prefix(x);
+        let opened = run.mode(true);
+        run.check(
+            "the prefix opens HUD mode over it",
+            opened && over(x),
+            json!({ "modeOpen": run.state()["modeOpen"], "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs) }),
+        );
+
+        // HUD 1 in over it, and out.
+        tap(x, ONE);
+        let shown = run.until(|r| r.hud("1")["shown"] == true)
+            && run.until(|_| {
+                x.active() == Some(w)
+                    && managed(x, w)
+                        .zip(managed(x, fs))
+                        .is_some_and(|(h, f)| h > f)
+            });
+        let docked = frame(x, w).is_some_and(|f| f.y.abs() < 2.0 && f.x < x.size.0 as f64);
+        run.check(
+            "HUD 1's id slides it in over the app in full screen, with the focus, stacked over it",
+            shown
+                && docked
+                && run.hud("1")["overFullScreen"] == true
+                && x.full_screen(fs)
+                && frame(x, fs) == Some(display),
+            json!({ "hud": run.hud("1"), "active": x.active(), "it": managed(x, w), "fullScreen": managed(x, fs), "inFullScreen": x.full_screen(fs), "frame": format!("{:?}", frame(x, w)) }),
+        );
+        sleep(600);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, ONE);
+        let gone = run.until(|r| r.hud("1")["shown"] == false)
+            && run.until(|_| {
+                x.active() == Some(fs) && managed(x, fs) == Some(x.stacking().len() - 1)
+            });
+        run.check(
+            "again, HUD 1 slides out, the app in full screen given the focus back, over everything, as it was",
+            gone
+                && run.hud("1")["overFullScreen"] == false
+                && x.full_screen(fs)
+                && frame(x, fs) == Some(display),
+            json!({ "hud": run.hud("1"), "active": x.active(), "it": managed(x, fs), "of": x.stacking().len(), "inFullScreen": x.full_screen(fs), "frame": format!("{:?}", frame(x, fs)) }),
+        );
+
+        let _ = app.kill();
+        let _ = app.wait();
+        let _ = run.until(|_| !x.clients().contains(&fs));
+        sleep(400);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, ONE);
+        let _ = run.until(|r| r.hud("1")["shown"] == true);
+        let _ = x.activate(w);
+        sleep(600);
+        run.check(
+            "the app in full screen closed, HUD 1 in view again",
+            run.hud("1")["shown"] == true,
+            run.hud("1"),
         );
     }
 

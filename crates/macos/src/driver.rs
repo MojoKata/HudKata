@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    Driver, Event, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
+    RolodexView, SectorView, Timer, Window, WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -234,6 +234,29 @@ impl Driver for MacDriver {
     fn number(&self, w: WindowRef) -> Option<u32> {
         let n = self.listed(w)?.number;
         Some(n)
+    }
+    fn full_screen(&self, display: &Display) -> Option<FullScreen> {
+        // The window server's front-most app window filling the display, in full screen on a Space
+        // of its own as Accessibility says (A2.6).
+        let ours = std::process::id() as Pid;
+        cg::on_screen()
+            .into_iter()
+            .filter(|l| {
+                l.layer == 0
+                    && l.owner != ours
+                    && l.alpha > 0.0
+                    && hudkata_core::places::fills(display, l.frame)
+            })
+            .find(|l| windows::in_full_screen(l.owner, l.frame))
+            .map(|l| FullScreen {
+                app: l.owner,
+                number: l.number,
+            })
+    }
+    fn slides_over_full_screen(&self) -> bool {
+        // A2.6 is open: whether a HUD's window can show on a full-screen app's Space is for the
+        // final look to find, so its id there shows a notice (R6.4).
+        false
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
         let listed = cg::all()

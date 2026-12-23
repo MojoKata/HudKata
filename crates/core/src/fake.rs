@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::driver::{
-    Driver, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    Driver, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
+    RolodexView, SectorView, Timer, Window, WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
@@ -42,6 +42,8 @@ pub struct Win {
     pub here: bool,
     /// Gone.
     pub closed: bool,
+    /// In full screen (R6.4): as its frame fills a display, the display has an app in full screen.
+    pub full_screen: bool,
 }
 
 /// What holds the keyboard, as the Linux driver grabs it for HudKata's own windows.
@@ -135,8 +137,8 @@ pub struct Fake {
     pub press: Option<PressTarget>,
     /// Windows watched.
     pub watched: Vec<WindowRef>,
-    /// Plays Linux rather than macOS: hides no apps, parks past every display, and lists a window or
-    /// not.
+    /// Plays Linux rather than macOS: hides no apps, parks past every display, lists a window or
+    /// not, and slides a HUD in over an app in full screen.
     pub plays_linux: bool,
     /// Windows left out of the taskbar, the pager and the switcher.
     pub unlisted: Vec<WindowRef>,
@@ -248,6 +250,7 @@ impl Fake {
                     number: r.0 as u32 + 1000,
                     here: true,
                     closed: false,
+                    full_screen: false,
                 },
             ),
         );
@@ -469,6 +472,27 @@ impl Driver for Fake {
         let (_, win) = self.windows.iter().find(|(r, x)| *r == w && !x.closed)?;
         let hidden = self.app_hidden(win.w.app);
         (win.here && !hidden && !win.w.minimized).then_some(win.number)
+    }
+    fn full_screen(&self, display: &Display) -> Option<FullScreen> {
+        self.windows
+            .iter()
+            .map(|(_, x)| x)
+            .find(|x| {
+                x.full_screen
+                    && x.w.app != US
+                    && !x.closed
+                    && x.here
+                    && !x.w.minimized
+                    && !self.app_hidden(x.w.app)
+                    && crate::places::fills(display, x.w.frame)
+            })
+            .map(|x| FullScreen {
+                app: x.w.app,
+                number: x.number,
+            })
+    }
+    fn slides_over_full_screen(&self) -> bool {
+        self.plays_linux
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
         self.windows
