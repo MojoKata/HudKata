@@ -1408,6 +1408,38 @@ fn a_window_bound_without_its_title_learns_the_pattern_again() {
     assert_eq!(hud(&m, '1').pattern.as_deref(), Some("Drafts"));
 }
 
+/// R2.3: a `?` or `*` in a title is the title's own in its pattern, not a wildcard: `What?` doesn't
+/// stand for `Whats`.
+#[test]
+fn a_titles_own_wildcards_are_escaped() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    m.driver_mut().win_mut(note).w.title = "What? *".into();
+    bind(&mut m);
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some(r"What\? \*"));
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let elsewhere = Rect::new(300.0, 300.0, 500.0, 300.0);
+    let whats = m.driver_mut().add_window(TEXT, "Whats up", elsewhere);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(whats));
+    assert!(
+        m.events.iter().any(|e| e.contains("by its app alone")),
+        "not by its title"
+    );
+    // Set by hand, then emptied: learned again from its title now, escaped too.
+    m.driver_mut().win_mut(whats).w.title = "Why?".into();
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: Some("x".into()),
+    }]));
+    m.handle(Event::Requested(vec![Request::Pattern {
+        id: "1".into(),
+        pattern: None,
+    }]));
+    assert_eq!(hud(&m, '1').pattern.as_deref(), Some(r"Why\?"));
+}
+
 /// R7.2: Settings opens on the HUD whose window has the focus; with none, on no HUD in particular.
 #[test]
 fn settings_open_on_the_focused_hud() {

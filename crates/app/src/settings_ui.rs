@@ -193,7 +193,7 @@ impl Row {
             pinned: h.pinned,
             duration_ms: h.duration_ms.min(1000),
             slide_out: h.slide_out_when_focus_leaves,
-            pattern: h.pattern_or_title().to_string(),
+            pattern: h.pattern_or_title(),
             pattern_edited: false,
             kept: h,
         })
@@ -745,7 +745,12 @@ impl Window {
                         "Learned from its titles; type to set your own."
                     };
                     ui.label(RichText::new(how).weak());
-                    ui.label(RichText::new("* any text, ? one character, any case.").weak());
+                    ui.label(
+                        RichText::new(
+                            "* any text, ? one character, any case; \\* and \\? themselves.",
+                        )
+                        .weak(),
+                    );
                 });
                 ui.end_row();
             });

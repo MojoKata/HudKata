@@ -1354,7 +1354,7 @@ impl<D: Driver> Manager<D> {
         let print = Fingerprint {
             document: s.document.clone(),
             title: s.title.clone(),
-            pattern: s.pattern_or_title().to_string(),
+            pattern: s.pattern_or_title(),
             frame: store::frame_of(&s.frame),
         };
         let mut found: Vec<(WindowRef, Pid)> = Vec::new();
@@ -1575,7 +1575,7 @@ impl<D: Driver> Manager<D> {
         {
             let learned = match &h.pattern {
                 Some(p) => crate::pattern::learn(p, t),
-                None => t.clone(),
+                None => crate::pattern::escape(t),
             };
             self.huds[i].pattern = Some(learned);
         }
@@ -2100,7 +2100,8 @@ impl<D: Driver> Manager<D> {
                             .and_then(|w| self.driver.window(w))
                             .map(|w| w.title)
                             .filter(|t| !t.is_empty())
-                            .or_else(|| h.saved.as_ref().map(|s| s.title.clone())),
+                            .or_else(|| h.saved.as_ref().map(|s| s.title.clone()))
+                            .map(|t| crate::pattern::escape(&t)),
                     };
                     self.note(format!(
                         "HUD {id}: its title pattern {}",
