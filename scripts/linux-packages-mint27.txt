@@ -7,6 +7,7 @@ x11-utils
 xdotool
 dbus-x11
 kwin-x11
+kwin-style-breeze
 kwrite
 fonts-dejavu-core
 kf6-breeze-icon-theme

@@ -777,13 +777,19 @@ impl<D: Driver> Manager<D> {
     // MARK: The rolodex (R10.7)
 
     /// TAB in HUD mode: HUD mode closes, the HUD it had the focus from still remembered, and the
-    /// rolodex opens on the display under the mouse, every HUD a card in id order, the first selected,
-    /// or, `from_last` (Shift+TAB), the last. Each card is its window's picture: the one it took as it
+    /// rolodex opens on the display under the mouse, every HUD a card in id order, that HUD's card
+    /// selected, in front, whether TAB or Shift+TAB opened it, if it is shown; with no HUD shown with
+    /// the focus, the first, or, `from_last` (Shift+TAB), the last. A HUD out of sight isn't
+    /// focused, though its window, parked, may still hold the focus (as KWin leaves it). Each card is its window's picture: the one it took as it
     /// slid out (R5.1), or, for a HUD in view, one taken now, kept only while the rolodex is open
     /// (R8.4); none, its window gone, its app's icon. With no HUDs, or no display under the mouse,
     /// HUD mode stays open.
     fn open_rolodex(&mut self, from_last: bool) {
-        let Some(deck) = Deck::new(self.huds.iter().map(|h| h.id).collect(), from_last) else {
+        let ids = self.huds.iter().map(|h| h.id).collect();
+        let focused = self
+            .remembered_hud()
+            .filter(|&id| self.index(id).is_some_and(|i| self.huds[i].shown));
+        let Some(deck) = Deck::new(ids, focused, from_last) else {
             return self.note("TAB: no HUDs".into());
         };
         let displays = self.driver.displays();

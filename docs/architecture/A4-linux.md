@@ -92,9 +92,10 @@ slide.
   (the feel, the slide on real hardware) is checked on the owner's machine.
 - **The second set-up** is Linux Mint's current release, Mint 27 "Adrien" (on Ubuntu 26.04.1 LTS),
   with the latest KDE Plasma it can run on X11, Plasma 6.6's KWin (`kwin-x11` 6.6.4; #59). Mint has
-  no KDE edition: KWin is installed on top, and its archive has KWin and the frameworks it needs but
-  not the Plasma desktop (`plasma-desktop`), nor a window decoration (Breeze's or Aurorae), so
-  KWin draws no title bars there (`_NET_FRAME_EXTENTS` all 0). It is the same driver, tested by the
+  no KDE edition: KWin is installed on top, from the Ubuntu archive Mint is built on, with Breeze's
+  window decoration (`kwin-style-breeze`), as a KDE desktop has it, so KWin draws its title bars
+  there (`_NET_FRAME_EXTENTS`), but not the Plasma desktop (`plasma-desktop`), which nothing tested
+  needs. It is the same driver, tested by the
   same tests in a container of Mint's own image (`tests/linux/mint27.Dockerfile`), on CI's
   `linux-mint` job and with `HUDKATA_DISTRO=mint27 scripts/linux.sh`.
 - **What KWin 6.6 does differently** (Mint 27, the X11 calls, Dec 22): what A4.1 relies on is
