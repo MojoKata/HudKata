@@ -16,9 +16,9 @@
 use std::time::Duration;
 
 use crate::driver::{
-    CardView, Choice, Cover, Driver, Event, FrameView, Key, KeyPress, LayerRef, MenuEntry,
-    OverFullScreen, PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView, Start,
-    Timer, WindowRef,
+    CardView, Choice, Cover, DockSeen, Driver, Event, FrameView, Key, KeyPress, LayerRef,
+    MenuEntry, OverFullScreen, PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView,
+    Start, Timer, WindowRef,
 };
 use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
@@ -336,6 +336,8 @@ pub struct Manager<D: Driver> {
     away: Vec<(WindowRef, OutOfSight)>,
     loading: bool,
     spot: Option<(Rect, bool)>,
+    /// The Dock's frame as it was last read, none while it is hidden (R10.1).
+    dock_seen: Option<Rect>,
     keyboard_watch: bool,
     launch_generation: u64,
     /// The system's reduce-motion setting, as the driver last told it (R9.1).
@@ -380,6 +382,7 @@ impl<D: Driver> Manager<D> {
             away: Vec::new(),
             loading: false,
             spot: None,
+            dock_seen: None,
             keyboard_watch: false,
             launch_generation: 0,
             system_reduces_motion: false,
@@ -834,7 +837,14 @@ impl<D: Driver> Manager<D> {
 
     fn place_hud_window(&mut self) {
         let displays = self.driver.displays();
-        let spot = places::hud_window_spot(&displays, self.driver.dock());
+        // A Dock that couldn't be read hasn't gone: it is where it was last seen, until read again
+        // (every few seconds, and as the displays change).
+        match self.driver.dock() {
+            DockSeen::Shown(r) => self.dock_seen = Some(r),
+            DockSeen::Hidden => self.dock_seen = None,
+            DockSeen::Unread => {}
+        }
+        let spot = places::hud_window_spot(&displays, self.dock_seen);
         if self.spot != Some(spot) {
             self.spot = Some(spot);
             self.driver.place_hud_window(spot.0, spot.1);

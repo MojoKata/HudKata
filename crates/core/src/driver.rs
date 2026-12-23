@@ -68,6 +68,19 @@ pub enum Cover {
     Above,
 }
 
+/// What the platform saw of the Dock (R10.1), asked where it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DockSeen {
+    /// It shows, at this frame.
+    Shown(Rect),
+    /// It doesn't show: hidden, or none (Linux).
+    #[default]
+    Hidden,
+    /// It couldn't be read: the Dock didn't answer, or had nothing to say (busy, or between
+    /// layouts). Not that it has gone: it is where it was last seen.
+    Unread,
+}
+
 /// Where a HUD shows when an app in full screen fills its display (R6.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverFullScreen {
@@ -396,8 +409,8 @@ pub trait Driver {
 
     /// The displays, the main one first.
     fn displays(&self) -> Vec<Display>;
-    /// The Dock's frame, if it shows.
-    fn dock(&self) -> Option<Rect>;
+    /// The Dock: its frame, if it shows; or that it couldn't be read.
+    fn dock(&self) -> DockSeen;
 
     /// HudKata's own process.
     fn our_app(&self) -> Pid;

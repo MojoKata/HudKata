@@ -1,6 +1,7 @@
 //! The displays, in points from the main display's top left (Accessibility's coordinates), and where
 //! the Dock is.
 
+use hudkata_core::driver::DockSeen;
 use hudkata_core::geometry::Rect;
 use hudkata_core::places::Display;
 use objc2::MainThreadMarker;
@@ -89,17 +90,32 @@ pub fn captured(mtm: MainThreadMarker, d: &Display) -> bool {
         .any(|s| to_ax(s.frame(), h) == d.frame && CGDisplayIsCaptured(display_id(&s)))
 }
 
-/// The Dock's bar, as Accessibility has it (an AXList among the Dock's children), if it shows on a
-/// display; none while it's hidden.
-pub fn dock(mtm: MainThreadMarker) -> Option<Rect> {
+/// The Dock's bar, as Accessibility has it (an AXList among the Dock's children): shown, if it is on
+/// a display; hidden, its bar off them all. Unread when the Dock gives no bar: it isn't running (it
+/// restarts), it doesn't answer, or its bar is between layouts, as it may be while it changes (an
+/// app hidden, the Dock moved). Unread isn't hidden, so the HUD window doesn't go flush under a
+/// Dock that is there (R10.1).
+pub fn dock(mtm: MainThreadMarker) -> DockSeen {
     let dock = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
         "com.apple.dock",
     ));
-    let pid = dock.iter().next()?.processIdentifier();
+    let Some(pid) = dock
+        .iter()
+        .find(|a| !a.isTerminated())
+        .map(|a| a.processIdentifier())
+    else {
+        return DockSeen::Unread;
+    };
+    let Ok(bars) = ax::children_frames(pid, "AXList") else {
+        return DockSeen::Unread;
+    };
+    if bars.is_empty() {
+        return DockSeen::Unread;
+    }
     let screens: Vec<Rect> = displays(mtm).into_iter().map(|d| d.frame).collect();
-    ax::children_frames(pid, "AXList")
-        .into_iter()
+    bars.into_iter()
         .find(|f| f.w > 20.0 && f.h > 20.0 && screens.iter().any(|s| s.intersects(*f)))
+        .map_or(DockSeen::Hidden, DockSeen::Shown)
 }
 
 /// The pixels a point of the display holding most of `r`.

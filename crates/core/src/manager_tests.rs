@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::driver::{
-    Choice, Driver, Event, Key, KeyPress, MenuEntry, PressTarget, Timer, WindowRef,
+    Choice, DockSeen, Driver, Event, Key, KeyPress, MenuEntry, PressTarget, Timer, WindowRef,
 };
 use crate::fake::{Fake, Holder, US};
 use crate::geometry::Rect;
@@ -940,7 +940,74 @@ fn sectors_and_their_menu() {
 #[test]
 fn the_hud_window_follows_the_dock() {
     let (mut m, _, _) = setup();
-    m.driver_mut().dock = Some(Rect::new(100.0, 830.0, 1340.0, 70.0));
+    m.driver_mut().dock = DockSeen::Shown(Rect::new(100.0, 830.0, 1340.0, 70.0));
+    wait(&mut m, 3100);
+    assert_eq!(
+        m.driver().hud_window,
+        Some((Rect::new(1376.0, 722.0, 64.0, 108.0), false))
+    );
+}
+
+/// R10.1: a Dock that couldn't be read (the Dock busy, or between layouts) hasn't gone: the HUD
+/// window stays beside it as it was last seen, and still follows the displays; seen hidden, the HUD
+/// window is flush with the corner again.
+#[test]
+fn a_dock_not_read_is_where_it_was_last_seen() {
+    let (mut m, _, _) = setup();
+    m.driver_mut().dock = DockSeen::Shown(Rect::new(100.0, 830.0, 1340.0, 70.0));
+    wait(&mut m, 3100);
+    let beside = Some((Rect::new(1376.0, 722.0, 64.0, 108.0), false));
+    assert_eq!(m.driver().hud_window, beside);
+    m.driver_mut().dock = DockSeen::Unread;
+    wait(&mut m, 3100);
+    assert_eq!(m.driver().hud_window, beside, "not read: where it was");
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(
+        m.driver().hud_window,
+        beside,
+        "not read as the displays change"
+    );
+    // A display joins on the right: the corner is its, which the Dock last seen doesn't reach.
+    let mut right = m.driver().displays[0].clone();
+    right.key = "right".into();
+    right.frame = Rect::new(1440.0, 0.0, 1280.0, 800.0);
+    right.usable = right.frame;
+    m.driver_mut().displays.push(right);
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(
+        m.driver().hud_window,
+        Some((Rect::new(2656.0, 692.0, 64.0, 108.0), true)),
+        "the new corner, flush"
+    );
+    m.driver_mut().displays.pop();
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(
+        m.driver().hud_window,
+        beside,
+        "back beside the Dock last seen"
+    );
+    m.driver_mut().dock = DockSeen::Hidden;
+    wait(&mut m, 3100);
+    assert_eq!(
+        m.driver().hud_window,
+        Some((Rect::new(1376.0, 792.0, 64.0, 108.0), true)),
+        "seen hidden: flush"
+    );
+}
+
+/// R10.1: the Dock not read as HudKata starts: the HUD window is flush with the corner, and beside
+/// the Dock once it is read.
+#[test]
+fn a_dock_not_read_as_hudkata_starts_is_read_again() {
+    let mut f = Fake::new();
+    f.dock = DockSeen::Unread;
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(
+        m.driver().hud_window,
+        Some((Rect::new(1376.0, 792.0, 64.0, 108.0), true))
+    );
+    m.driver_mut().dock = DockSeen::Shown(Rect::new(100.0, 830.0, 1340.0, 70.0));
     wait(&mut m, 3100);
     assert_eq!(
         m.driver().hud_window,
