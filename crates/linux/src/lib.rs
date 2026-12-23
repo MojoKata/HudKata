@@ -17,6 +17,7 @@ pub mod overlay;
 pub mod panel;
 pub mod picture;
 pub mod slide;
+pub mod tray;
 pub mod views;
 pub mod windows;
 pub mod x;
