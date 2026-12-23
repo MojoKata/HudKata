@@ -72,6 +72,7 @@ TART_URL=https://github.com/openai/tart/releases/download/$TART_VERSION/tart.tar
 TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411
 # ghcr.io/cirruslabs/macos-tahoe-base:latest as it was on Dec 22, 2026 (built Dec 5)
 IMAGE=ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a
+# The runner's version as installed: it updates itself from GitHub past this (DEVELOP.md)
 RUNNER_VERSION=2.339.1
 RUNNER_SHA256=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
 RUSTUP_VERSION=1.29.4

@@ -152,7 +152,13 @@ scripts/mac-runner.sh --remove   # the same, then the runner deregistered and th
 ```
 
 Tart, the image (by its digest), GitHub's runner and rustup are pinned in the script and each
-download checked by its SHA-256. The VM grants Accessibility, Screen Recording and Apple Events as
+download checked by its SHA-256. **The runner updates itself** past its pin: when GitHub releases a
+newer one, the runner downloads it from GitHub and restarts on it between jobs, a download the
+script's SHA-256 doesn't check, so the pin is only the version it starts from. The script leaves
+that on: a runner kept back (`--disableupdate`) gets no jobs from GitHub once it is 30 days behind a
+release. A rerun of the script after an update sees the runner's new files and restarts the VM, its
+grants written again for the new runner's paths (its Node.js); it never takes the runner back to the
+pin. The VM grants Accessibility, Screen Recording and Apple Events as
 GitHub's image does, writing them to its TCC databases, which Cirrus Labs' image allows by having
 SIP off (if it ever doesn't, the script stops and says what to click, once, in the VM).
 
