@@ -1185,3 +1185,240 @@ fn a_single_tap_key_can_be_the_prefix() {
     set(&mut m, "none");
     assert_eq!(m.driver().solo, None);
 }
+
+// MARK: The rolodex (R10.7)
+
+const MAIL: i32 = 30;
+
+/// Three HUDs: 1, KWrite's note, shown with the focus; 2, a second window, slid out; 3, a window that
+/// has gone. The mouse on the main display.
+fn three_huds() -> (Manager<Fake>, WindowRef, WindowRef) {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let second = m
+        .driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(second));
+    press(&mut m, Key::Down);
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    press(&mut m, Key::Char('2'));
+    assert!(!hud(&m, '2').shown);
+    m.driver_mut().app(MAIL, "Mail");
+    let inbox = m
+        .driver_mut()
+        .add_window(MAIL, "Inbox", Rect::new(300.0, 200.0, 500.0, 400.0));
+    m.driver_mut().focus(MAIL, Some(inbox));
+    press(&mut m, Key::Left);
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    m.driver_mut().win_mut(inbox).closed = true;
+    m.handle(Event::Closed(inbox));
+    assert!(hud(&m, '3').window.is_none());
+    m.driver_mut().focus(TEXT, Some(note));
+    m.driver_mut().pointer = (700.0, 400.0);
+    (m, note, second)
+}
+
+fn rkey(m: &mut Manager<Fake>, k: Key) {
+    m.handle(Event::RolodexKey(KeyPress::plain(k)));
+}
+
+fn selected(m: &Manager<Fake>) -> Option<HudId> {
+    m.rolodex().map(|(_, s)| s)
+}
+
+/// R10.7: TAB in HUD mode closes it and opens the rolodex: every HUD a card in id order, the first
+/// selected; a HUD in view its picture taken now, one out of sight the one it took as it slid out, one
+/// whose window has gone its app's icon.
+#[test]
+fn tab_opens_the_rolodex_with_every_hud_a_card() {
+    let (mut m, _, _) = three_huds();
+    let held = m.driver().pictures.clone();
+    press(&mut m, Key::Tab);
+    assert!(!m.mode_open() && m.driver().mode.is_none());
+    let (ids, sel) = m.rolodex().expect("open");
+    assert_eq!((ids, sel), (&[id('1'), id('2'), id('3')][..], id('1')));
+    let view = m.driver().rolodex.clone().expect("drawn");
+    assert_eq!(view.selected, 0);
+    assert_eq!(view.display.key, "main");
+    let pics: Vec<_> = view.cards.iter().map(|c| c.picture.map(|p| p.0)).collect();
+    let fresh = pics[0].expect("HUD 1, in view: a picture now");
+    assert!(!held.contains(&fresh) && m.driver().pictures.contains(&fresh));
+    assert!(held.contains(&pics[1].expect("HUD 2, out: its own")));
+    assert_eq!(pics[2], None, "HUD 3: its window has gone");
+    assert_eq!(view.cards[2].app, None);
+    assert_eq!(view.cards[2].bundle.as_deref(), Some("com.example.Mail"));
+    assert_eq!(view.cards[0].app, Some(TEXT));
+    assert!(
+        m.report()
+            .contains("\"rolodex\":{\"cards\":[\"1\",\"2\",\"3\"]")
+    );
+    // It has the keyboard: a shown HUD's focus isn't judged gone meanwhile (R4.7).
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 1000);
+    assert!(hud(&m, '1').shown);
+}
+
+/// R10.7: ↓, TAB and the wheel roll forward, ↑ and Shift+TAB back, round the deck, each animated.
+#[test]
+fn the_keys_and_the_wheel_roll_the_rolodex_round() {
+    let (mut m, _, _) = three_huds();
+    press(&mut m, Key::Tab);
+    rkey(&mut m, Key::Down);
+    assert_eq!(selected(&m), Some(id('2')));
+    rkey(&mut m, Key::Tab);
+    assert_eq!(selected(&m), Some(id('3')));
+    rkey(&mut m, Key::Tab);
+    assert_eq!(selected(&m), Some(id('1')), "round to the first");
+    rkey(&mut m, Key::Up);
+    assert_eq!(selected(&m), Some(id('3')), "round to the last");
+    m.handle(Event::RolodexKey(KeyPress {
+        key: Key::Tab,
+        mods: Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        },
+    }));
+    assert_eq!(selected(&m), Some(id('2')));
+    m.handle(Event::RolodexScroll(-1));
+    assert_eq!(selected(&m), Some(id('1')));
+    m.handle(Event::RolodexScroll(2));
+    assert_eq!(selected(&m), Some(id('3')));
+    assert_eq!(m.driver().rolls, vec![1, 1, 1, -1, -1, -1, 2]);
+    rkey(&mut m, Key::Char('x'));
+    rkey(&mut m, Key::Left);
+    assert_eq!(selected(&m), Some(id('3')), "other keys do nothing");
+    assert!(m.rolodex().is_some());
+}
+
+/// R10.7, R3.2, R8.4: Enter slides in the card in front, as its id would; the rolodex closes, the
+/// picture taken for it dropped.
+#[test]
+fn enter_slides_in_the_selected_hud() {
+    let (mut m, _, second) = three_huds();
+    press(&mut m, Key::Tab);
+    let fresh = m.driver().rolodex.as_ref().unwrap().cards[0]
+        .picture
+        .unwrap()
+        .0;
+    rkey(&mut m, Key::Down);
+    rkey(&mut m, Key::Return);
+    assert!(m.rolodex().is_none() && m.driver().rolodex.is_none());
+    assert!(hud(&m, '2').shown && !m.driver().out_of_sight(second));
+    assert!(!m.driver().pictures.contains(&fresh), "dropped");
+    // Closed, its events do nothing.
+    rkey(&mut m, Key::Return);
+    m.handle(Event::RolodexScroll(1));
+    m.handle(Event::RolodexClick(Some(id('1'))));
+    assert!(hud(&m, '1').shown && hud(&m, '2').shown);
+}
+
+/// R10.7: a click on a card chooses it, as Enter; a HUD whose window has gone is bound again, as its
+/// id would.
+#[test]
+fn a_click_on_a_card_chooses_it() {
+    let (mut m, _, second) = three_huds();
+    press(&mut m, Key::Tab);
+    m.handle(Event::RolodexClick(Some(id('2'))));
+    assert!(m.rolodex().is_none());
+    assert!(hud(&m, '2').shown && !m.driver().out_of_sight(second));
+    press(&mut m, Key::Tab);
+    m.handle(Event::RolodexClick(Some(id('3'))));
+    assert!(m.rolodex().is_none());
+    assert!(hud(&m, '3').window.is_none(), "still gone: nothing to bind");
+}
+
+/// R10.7, R10.5: Esc, or a click outside the cards, closes it, the focus back to the window HUD mode
+/// had it from; another window taking the keyboard closes it, leaving the focus there.
+#[test]
+fn esc_or_a_click_outside_closes_the_rolodex() {
+    let (mut m, note, other) = three_huds();
+    press(&mut m, Key::Tab);
+    m.driver_mut().calls.clear();
+    rkey(&mut m, Key::Escape);
+    assert!(m.rolodex().is_none() && m.driver().rolodex.is_none());
+    assert!(m.driver().calls.contains(&format!("raise {}", note.0)));
+    assert!(hud(&m, '1').shown && !hud(&m, '2').shown, "nothing slid");
+    press(&mut m, Key::Tab);
+    m.handle(Event::RolodexClick(None));
+    assert!(m.rolodex().is_none());
+    press(&mut m, Key::Tab);
+    m.driver_mut().calls.clear();
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::RolodexResigned);
+    assert!(m.rolodex().is_none());
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("raise")));
+    // HUD mode's own resigning doesn't close it.
+    press(&mut m, Key::Tab);
+    m.handle(Event::HudWindowResigned);
+    assert!(m.rolodex().is_some());
+}
+
+/// R10.7: the prefix, or a click on the HUD window, closes it, as Esc; so does quitting.
+#[test]
+fn the_prefix_closes_the_rolodex() {
+    let (mut m, _, _) = three_huds();
+    press(&mut m, Key::Tab);
+    prefix(&mut m);
+    assert!(
+        m.rolodex().is_none() && !m.mode_open(),
+        "closed, HUD mode not opened"
+    );
+    press(&mut m, Key::Tab);
+    m.handle(Event::HudWindowClick);
+    assert!(m.rolodex().is_none() && !m.mode_open());
+    press(&mut m, Key::Tab);
+    m.handle(Event::Quit);
+    assert!(m.driver().rolodex.is_none() && m.driver().quit);
+}
+
+/// R10.7: Shift+TAB opens it on the last card; with no HUDs, TAB leaves HUD mode open.
+#[test]
+fn shift_tab_opens_on_the_last_and_no_huds_none() {
+    let (mut m, _, _) = setup();
+    press(&mut m, Key::Tab);
+    assert!(m.rolodex().is_none() && m.mode_open(), "no HUDs");
+    key(&mut m, Key::Escape);
+    let (mut m, _, _) = three_huds();
+    prefix(&mut m);
+    m.handle(Event::ModeKey(KeyPress {
+        key: Key::Tab,
+        mods: Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        },
+    }));
+    assert_eq!(selected(&m), Some(id('3')));
+    assert_eq!(m.driver().rolodex.as_ref().unwrap().selected, 2);
+}
+
+/// R10.7: one card doesn't roll.
+#[test]
+fn one_card_does_not_roll() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Tab);
+    rkey(&mut m, Key::Down);
+    m.handle(Event::RolodexScroll(1));
+    assert_eq!(selected(&m), Some(id('1')));
+    assert!(m.driver().rolls.is_empty());
+}
+
+/// R10.7: it opens on the display under the mouse.
+#[test]
+fn the_rolodex_opens_on_the_display_under_the_mouse() {
+    let (mut m, _, _) = three_huds();
+    m.driver_mut().displays.push(Display {
+        key: "right".into(),
+        name: "Studio".into(),
+        frame: Rect::new(1440.0, 0.0, 1280.0, 800.0),
+        usable: Rect::new(1440.0, 25.0, 1280.0, 775.0),
+        scale: 2.0,
+    });
+    m.driver_mut().pointer = (2000.0, 300.0);
+    press(&mut m, Key::Tab);
+    assert_eq!(m.driver().rolodex.as_ref().unwrap().display.key, "right");
+    rkey(&mut m, Key::Escape);
+    m.driver_mut().displays.clear();
+    press(&mut m, Key::Tab);
+    assert!(m.rolodex().is_none(), "no display: none");
+}

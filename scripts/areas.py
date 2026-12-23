@@ -24,7 +24,7 @@ AREAS = {
     "slide": (["crates/core/src/slide.rs", "crates/core/src/slide/*"], True),
     "huds": (["crates/core/src/manager.rs", "crates/core/src/toggle.rs", "crates/core/src/fingerprint.rs",
               "crates/core/src/store.rs", "crates/core/src/driver.rs"], True),
-    "hud mode": (["crates/core/src/prefix.rs", "crates/core/src/rings.rs"], True),
+    "hud mode": (["crates/core/src/prefix.rs", "crates/core/src/rings.rs", "crates/core/src/rolodex.rs"], True),
     "settings": (["crates/core/src/settings.rs"], True),
     "test support": (["crates/core/src/props.rs", "crates/core/src/fake.rs", "crates/core/src/manager_tests.rs"], True),
     "macos": (["crates/macos/*"], False),

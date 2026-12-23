@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::driver::{
-    Driver, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView, Timer,
-    Window, WindowRef,
+    Driver, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    SectorView, Timer, Window, WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
@@ -80,6 +80,12 @@ pub struct Fake {
     pub hud_window_key: bool,
     /// The id picker, if open.
     pub picker: Option<PickerView>,
+    /// The rolodex, if open.
+    pub rolodex: Option<RolodexView>,
+    /// The rolls asked of the rolodex, each by how many cards.
+    pub rolls: Vec<i32>,
+    /// Where the mouse is.
+    pub pointer: (f64, f64),
     /// The frames shown.
     pub frames: BTreeMap<HudId, FrameView>,
     /// The HUD window's spot.
@@ -253,7 +259,11 @@ impl Driver for Fake {
         US
     }
     fn keyboard_app(&self) -> Option<Pid> {
-        if self.mode.is_some() || self.picker.is_some() || self.hud_window_key {
+        if self.mode.is_some()
+            || self.picker.is_some()
+            || self.rolodex.is_some()
+            || self.hud_window_key
+        {
             Some(US)
         } else {
             self.keyboard
@@ -393,6 +403,9 @@ impl Driver for Fake {
     fn mouse_down(&self) -> bool {
         self.mouse
     }
+    fn mouse_at(&self) -> (f64, f64) {
+        self.pointer
+    }
     fn press_target(&self, _at: (f64, f64), _app: Pid, _w: WindowRef) -> PressTarget {
         self.press.unwrap_or(PressTarget::Other)
     }
@@ -475,6 +488,16 @@ impl Driver for Fake {
     }
     fn close_picker(&mut self) {
         self.picker = None;
+    }
+    fn open_rolodex(&mut self, view: RolodexView) {
+        self.rolls.clear();
+        self.rolodex = Some(view);
+    }
+    fn roll_rolodex(&mut self, by: i32) {
+        self.rolls.push(by);
+    }
+    fn close_rolodex(&mut self) {
+        self.rolodex = None;
     }
     fn show_frame(&mut self, view: FrameView) {
         self.frames.insert(view.id, view);
