@@ -2,6 +2,8 @@
 //! (a key, a window moving, a timer) is posted here, on the main thread, and handed on in order. A
 //! call the manager makes that waits (a slide) lets the system run meanwhile; what is posted then
 //! waits its turn, but a window's moves and resizes, which are HudKata's own doing then, are dropped.
+//! A slide takes what waits ([`take`]), handles what it can (R4.6), and puts the rest back
+//! ([`put_back`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -62,4 +64,20 @@ pub fn post(event: Event) {
     QUEUE.with(|q| q.borrow_mut().push_back(event));
     BUSY.with(|b| b.set(true));
     drain();
+}
+
+/// The events waiting their turn, taken, oldest first.
+pub fn take() -> Vec<Event> {
+    QUEUE.with(|q| q.borrow_mut().drain(..).collect())
+}
+
+/// Puts `events` back, in their order, before any posted since: handled once the event being handled
+/// is.
+pub fn put_back(events: Vec<Event>) {
+    QUEUE.with(|q| {
+        let mut q = q.borrow_mut();
+        for e in events.into_iter().rev() {
+            q.push_front(e);
+        }
+    });
 }

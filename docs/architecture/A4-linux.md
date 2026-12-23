@@ -27,7 +27,9 @@ slide.
 - **The slide** (`crates/linux/src/slide.rs`, Dec 21): the picture is a child window of the overlay
   whose background is the window's pixmap, so each frame is one move request and the X server copies
   the pixels. A 250 ms slide out of the top and back in ran its 16 frames 16.7 ms apart, the longest
-  16.8 ms, in the container. Out of sight, the window is parked past every display rather than
+  16.8 ms, in the container. HudKata's own slide moves the picture a frame at a time as the core waits
+  on it, reading X's events between frames, so a press can reverse it (R4.6) from where the picture
+  is. Out of sight, the window is parked past every display rather than
   minimized: KWin lets it go there, and it stays mapped, so its picture is current when it slides
   back in, and no minimize animation can show; while it's there it's left out of the taskbar, the
   pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's

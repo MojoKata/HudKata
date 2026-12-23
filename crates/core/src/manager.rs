@@ -4,8 +4,11 @@
 //! restart (R1.4, R2.3, R2.8), a window that has gone and launchers, which start their app (R2.4),
 //! the windows out of sight written down, and brought back after a crash (R2.7), and quitting (R7.3).
 //!
-//! The manager is handed one [`Event`] at a time. A call to the driver that waits (a slide) lets the
-//! platform run meanwhile; what happens then reaches the manager after, as events of their own.
+//! The manager is handed one [`Event`] at a time. A call to the driver that waits (a window going) lets
+//! the platform run meanwhile; what happens then reaches the manager after, as events of their own. A
+//! slide runs in a loop of the manager's, which hands on at once what the user does that a slide
+//! allows (the prefix, HUD mode, the rolodex, and the sliding HUD's id, which reverses it, R4.6), and
+//! leaves the rest for after it, in order.
 
 use std::time::Duration;
 
@@ -20,7 +23,7 @@ use crate::places::{self, Display, HUD_WINDOW};
 use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
 use crate::rolodex::Deck;
-use crate::slide::{Direction, Edge, SlideDuration};
+use crate::slide::{Direction, Edge, Slide, SlideDuration};
 use crate::store::{self, OutOfSight, SavedHud};
 use crate::toggle::{State, Toggle, toggle};
 
@@ -44,6 +47,10 @@ pub const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 pub const LAUNCH_POLL: Duration = Duration::from_millis(200);
 /// How long an app HudKata started may run showing no window before it is asked for one (R2.4).
 pub const ASK_AFTER: Duration = Duration::from_secs(3);
+/// How often a slide looks at what was posted while it runs (R4.6).
+pub const SLIDE_LOOK: Duration = Duration::from_millis(10);
+/// How long past its end a slide is waited for, at most, should the picture never say it arrived.
+const SLIDE_GRACE: Duration = Duration::from_secs(1);
 
 /// How a HUD's window is out of sight (R5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +187,17 @@ impl Hud {
     }
 }
 
+/// A slide under way (R4.6): the HUD's, its clock, which a press of its id reverses, and the frame
+/// it slides to, or from, past its edge.
+#[derive(Clone, Copy, Debug)]
+struct Sliding {
+    id: HudId,
+    slide: Slide,
+    shown: Rect,
+    edge: Edge,
+    duration: SlideDuration,
+}
+
 /// The rolodex, while it's open (R10.7): its deck, and the pictures taken for it of HUDs in view,
 /// dropped as it closes (R8.4).
 struct Rolodex {
@@ -203,6 +221,8 @@ pub struct Manager<D: Driver> {
     picker_gen: u64,
     picker_at: Option<(f64, f64)>,
     rolodex: Option<Rolodex>,
+    /// The slide under way, while one is (R4.6).
+    sliding: Option<Sliding>,
     last_saved: Option<String>,
     /// The windows out of sight, each with how to bring it back, as written down (R2.7).
     away: Vec<(WindowRef, OutOfSight)>,
@@ -234,6 +254,7 @@ impl<D: Driver> Manager<D> {
             picker_gen: 0,
             picker_at: None,
             rolodex: None,
+            sliding: None,
             last_saved: None,
             away: Vec::new(),
             loading: false,
@@ -734,6 +755,19 @@ impl<D: Driver> Manager<D> {
         }
         match k.key {
             Key::Escape => match self.remembered_hud() {
+                // Sliding in, it slides back out (R4.6); sliding out, it goes already.
+                Some(id) if self.sliding.is_some_and(|s| s.id == id) => {
+                    self.close_mode(false);
+                    let did = if self
+                        .sliding
+                        .is_some_and(|s| s.slide.direction() == Direction::In)
+                    {
+                        self.reverse_slide()
+                    } else {
+                        "going already".into()
+                    };
+                    self.note(format!("Esc: HUD {id} out: {did}"));
+                }
                 Some(id) if self.hud(id).is_some_and(|h| h.shown) => {
                     self.close_mode(false);
                     self.note(format!("Esc: HUD {id} out"));
@@ -1084,17 +1118,16 @@ impl<D: Driver> Manager<D> {
         let Some(i) = self.index(id) else {
             return self.note(format!("no HUD {id}"));
         };
-        if self.huds[i].window.is_none() {
-            return self.bind_again(id);
-        }
-        if self.huds[i].shown && !self.in_view(i) {
-            let did = self.go_to_it(i);
-            return self.note(format!("HUD {id}: {did}"));
-        }
-        let state = if self.huds[i].shown {
-            State::Shown
-        } else {
-            State::OutOfSight
+        let state = match self.sliding.filter(|s| s.id == id) {
+            Some(s) if s.slide.direction() == Direction::In => State::SlidingIn,
+            Some(_) => State::SlidingOut,
+            None if self.huds[i].window.is_none() => return self.bind_again(id),
+            None if self.huds[i].shown && !self.in_view(i) => {
+                let did = self.go_to_it(i);
+                return self.note(format!("HUD {id}: {did}"));
+            }
+            None if self.huds[i].shown => State::Shown,
+            None => State::OutOfSight,
         };
         let did = match toggle(state, self.has_focus(i)) {
             Toggle::SlideIn => self.slide_in(i),
@@ -1105,7 +1138,7 @@ impl<D: Driver> Manager<D> {
                 self.driver.activate(app);
                 "the focus".into()
             }
-            Toggle::Reverse => "busy".into(),
+            Toggle::Reverse => self.reverse_slide(),
         };
         self.note(format!("HUD {id}: {did}"));
     }
@@ -1213,7 +1246,8 @@ impl<D: Driver> Manager<D> {
 
     /// The picture over the window, the window out of sight under it, then the picture out past the
     /// edge (R4.2, R5.3); with no picture to be had, out of sight at once (R5.1). Then the focus back
-    /// to the window that had it before the HUD slid in (R3.3).
+    /// to the window that had it before the HUD slid in (R3.3). Reversed on the way (R4.6), it ends
+    /// as a slide in does.
     fn slide_out(&mut self, i: usize) -> String {
         let Some(w) = self.huds[i].window else {
             return "out: no window".into();
@@ -1266,12 +1300,29 @@ impl<D: Driver> Manager<D> {
             self.huds[i].hide_when_free = holder;
         }
         let edge = self.huds[i].edge;
-        if picture.is_some() {
+        let ended = if picture.is_some() {
             self.driver.overlay_shadow(true);
             self.driver.pump(0.02);
-            let duration = self.huds[i].duration.get();
-            self.driver
-                .overlay_slide(win.frame, Some(edge), Direction::Out, duration);
+            self.run_slide(i, Direction::Out, win.frame)
+        } else {
+            Direction::Out
+        };
+        if ended == Direction::In {
+            // Reversed (R4.6): back in under the picture, as a slide in ends, crossed off the list.
+            // Told to go with the focus, the window that had it before still has the focus to come
+            // back to; gone as the focus left it (R4.7), the window with the focus now does.
+            if !had_focus {
+                self.huds[i].focus_before = self.focus_now(i);
+            }
+            let (here, there) = self.arrive(i, w, win.frame, true);
+            return format!(
+                "out of the {}, reversed: in again ({:?}{}) (HUD {id})",
+                edge.name(),
+                self.huds[i].away,
+                where_it_came(here, there)
+            );
+        }
+        if picture.is_some() {
             self.driver.overlay_hide();
         }
         self.huds[i].shown = false;
@@ -1338,7 +1389,8 @@ impl<D: Driver> Manager<D> {
 
     /// The picture in from past the edge, the window back under it, then the picture gone (R4.2,
     /// R5.3). The window first made to fit its display (R6.1), on its display or, that one gone, the
-    /// main one (R6.5). Without a picture, the window alone, at once (R5.1).
+    /// main one (R6.5). Without a picture, the window alone, at once (R5.1). Reversed on the way
+    /// (R4.6), the picture goes back out, the window never having come back.
     fn slide_in(&mut self, i: usize) -> String {
         let Some(w) = self.huds[i].window else {
             return "in: no window".into();
@@ -1362,10 +1414,41 @@ impl<D: Driver> Manager<D> {
             self.driver
                 .overlay_show(d, p, window_in, target, Some(edge), true, None);
             self.driver.pump(0.02);
-            let duration = self.huds[i].duration.get();
-            self.driver
-                .overlay_slide(target, None, Direction::In, duration);
+            if self.run_slide(i, Direction::In, target) == Direction::Out {
+                // Reversed (R4.6): the picture back past the edge, the window never brought back,
+                // so still out of sight as it was, and still written down (R2.7); the focus back to
+                // the window that had it, as a slide out gives it (R3.3).
+                self.driver.overlay_hide();
+                self.give_focus_back(i);
+                return format!(
+                    "in from the {}, reversed: out again ({:?})",
+                    edge.name(),
+                    self.huds[i].away
+                );
+            }
         }
+        let (here, there) = self.arrive(i, w, target, picture.is_some());
+        let how = if picture.is_some() {
+            ""
+        } else if at_once {
+            ", at once: 0 ms"
+        } else {
+            ", at once"
+        };
+        let away = self.huds[i].away;
+        format!(
+            "in from the {} ({away:?}{}{how})",
+            edge.name(),
+            where_it_came(here, there)
+        )
+    }
+
+    /// HUD `w`'s window back into view at `target`, under the picture if one slid: shown again where
+    /// it was hidden, moved back and listed where it was parked (R5.2); in front, its app the active
+    /// one (R3.3); then the picture gone (A1.5), the window crossed off the list (R2.7), its frame
+    /// (R4.9). How a slide in ends, and a slide out reversed (R4.6). Whether it was in view at once,
+    /// and whether it came into view at all.
+    fn arrive(&mut self, i: usize, w: WindowRef, target: Rect, picture: bool) -> (bool, bool) {
         let app = self.huds[i].app;
         if self.huds[i].away == Away::Parked {
             self.huds[i].hide_when_free = None;
@@ -1405,7 +1488,7 @@ impl<D: Driver> Manager<D> {
         self.driver.raise(w);
         self.driver.activate(app);
         let there = here || self.wait_in_view(i, 2.5);
-        if picture.is_some() {
+        if picture {
             // The window's own shadow is back: the picture's goes, then the picture.
             self.driver.overlay_shadow(false);
             self.driver.pump(0.1);
@@ -1417,24 +1500,162 @@ impl<D: Driver> Manager<D> {
         self.cross_off(w);
         self.decorate(i, None);
         self.watch_keyboard();
-        let how = if picture.is_some() {
-            ""
-        } else if at_once {
-            ", at once: 0 ms"
-        } else {
-            ", at once"
-        };
-        let away = self.huds[i].away;
-        format!(
-            "in from the {} ({away:?}{}{how})",
-            edge.name(),
-            if here {
-                ""
-            } else if there {
-                ", on its Space"
-            } else {
-                ", not in view"
+        (here, there)
+    }
+
+    /// The picture of HUD `i` slid `direction`, to `shown` or from it past the HUD's edge, as its
+    /// duration says (R4.3), the slide's clock the core's (R4.5); and meanwhile, what was posted
+    /// looked at every [`SLIDE_LOOK`] (R4.6). What the user does that only works HudKata's own windows
+    /// (the prefix, HUD mode, the rolodex) is handled at once, and so is anything that would toggle
+    /// this HUD (its id, its sector, its card, its line in the menu bar item's menu, Esc on it),
+    /// which reverses the slide from where it is ([`Self::reverse_slide`]). Everything else is put
+    /// back, in order, for after the slide (a window's moves, the focus, the timers, another HUD's
+    /// id): once one of the user's waits, so does every one of the user's after it, so HudKata does
+    /// what was asked in the order it was asked. Which way the slide ended.
+    fn run_slide(&mut self, i: usize, direction: Direction, shown: Rect) -> Direction {
+        debug_assert!(self.sliding.is_none(), "one slide at a time");
+        let (id, edge, duration) = (self.huds[i].id, self.huds[i].edge, self.huds[i].duration);
+        let slide = Slide::new(direction, self.driver.now(), duration);
+        let beyond = (direction == Direction::Out).then_some(edge);
+        self.driver
+            .overlay_slide(shown, beyond, direction, duration.get());
+        self.sliding = Some(Sliding {
+            id,
+            slide,
+            shown,
+            edge,
+            duration,
+        });
+        let mut later = Vec::new();
+        let mut held = false;
+        let mut over_since = None;
+        loop {
+            for e in self.driver.take_posted() {
+                match (held, self.while_sliding(id, &e)) {
+                    (false, Some(true)) => self.handle(e),
+                    (_, Some(_)) => {
+                        held = true;
+                        later.push(e);
+                    }
+                    (_, None) => later.push(e),
+                }
             }
+            let now = self.driver.now();
+            let left = self.sliding.expect("sliding").slide.left(now);
+            // A picture that never says it arrived isn't waited for long past the slide's end.
+            if left.is_zero() {
+                let since = *over_since.get_or_insert(now);
+                if now.saturating_sub(since) >= SLIDE_GRACE {
+                    break;
+                }
+            } else {
+                over_since = None;
+            }
+            if !self
+                .driver
+                .overlay_wait(left.clamp(Duration::from_millis(1), SLIDE_LOOK))
+            {
+                break;
+            }
+        }
+        let ended = self.sliding.take().expect("sliding").slide.direction();
+        self.driver.put_back(later);
+        ended
+    }
+
+    /// Whether `e`, posted while HUD `id` slides, is the user's, and if so whether it is handled at
+    /// once (R4.6): see [`Self::run_slide`]. None, it isn't the user's, and waits.
+    fn while_sliding(&self, id: HudId, e: &Event) -> Option<bool> {
+        let toggles = |other: HudId| Some(other == id);
+        match e {
+            Event::Flags(..)
+            | Event::Solo(..)
+            | Event::KeyDown
+            | Event::HudWindowClick
+            | Event::ModePointer(_)
+            | Event::HudWindowResigned
+            | Event::RolodexScroll(_)
+            | Event::RolodexResigned
+            | Event::RolodexClick(None)
+            | Event::Timer(Timer::CloseMode(_)) => Some(true),
+            Event::SectorClick(other) | Event::RolodexClick(Some(other)) => toggles(*other),
+            Event::Chose(Choice::Toggle(other)) => toggles(*other),
+            Event::ModeKey(k) => Some(self.mode_key_while_sliding(id, *k)),
+            Event::RolodexKey(k) => Some(match k.key {
+                Key::Return => self
+                    .rolodex
+                    .as_ref()
+                    .is_none_or(|r| r.deck.selected_id() == id),
+                _ => true,
+            }),
+            Event::HudWindowMenu
+            | Event::SectorMenu(_)
+            | Event::TabClick(_)
+            | Event::TabGrab(..)
+            | Event::TabDrag(..)
+            | Event::TabMenu(_)
+            | Event::Chose(_)
+            | Event::PickerKey(_)
+            | Event::PickerClick(_)
+            | Event::Quit => Some(false),
+            // A press elsewhere, the mouse near the picker: the user's, but asking nothing of
+            // HudKata, so they hold nothing up.
+            _ => None,
+        }
+    }
+
+    /// Whether a key in HUD mode is handled while HUD `id` slides (R4.6): one that only works HUD
+    /// mode, or opens the rolodex; the sliding HUD's id; Esc on it, or on no HUD. Another HUD's id,
+    /// Esc on another, the arrows, ⌫ and quitting wait for the slide's end.
+    fn mode_key_while_sliding(&self, id: HudId, k: KeyPress) -> bool {
+        if !self.mode_open {
+            return true;
+        }
+        let Modifiers {
+            cmd, ctrl, option, ..
+        } = k.mods;
+        if cmd && matches!(k.key, Key::Char('q' | 'Q')) {
+            return false;
+        }
+        if cmd || ctrl || option {
+            return true;
+        }
+        match k.key {
+            Key::Char(c) => match HudId::from_char(c) {
+                Some(other) => other == id || self.index(other).is_none(),
+                None => true,
+            },
+            Key::Escape => match self.remembered_hud() {
+                Some(other) => other == id || !self.hud(other).is_some_and(|h| h.shown),
+                None => true,
+            },
+            Key::Delete | Key::ForwardDelete | Key::Up | Key::Down | Key::Left | Key::Right => {
+                false
+            }
+            Key::Tab | Key::Return | Key::Other => true,
+        }
+    }
+
+    /// The slide under way reversed (R4.6): back the other way from where the picture is now, in
+    /// the share of the HUD's duration the distance back is of the whole way.
+    fn reverse_slide(&mut self) -> String {
+        let s = self.sliding.as_mut().expect("a slide to reverse");
+        let now = self.driver.now();
+        let at = s.slide.progress(now);
+        s.slide = s.slide.reverse(now, s.duration);
+        let s = *s;
+        let direction = s.slide.direction();
+        let beyond = (direction == Direction::Out).then_some(s.edge);
+        self.driver
+            .overlay_slide(s.shown, beyond, direction, s.slide.length());
+        format!(
+            "reversed {:.0}% in: {} again over {} ms",
+            at * 100.0,
+            match direction {
+                Direction::In => "in",
+                Direction::Out => "out",
+            },
+            s.slide.length().as_millis()
         )
     }
 
@@ -2930,6 +3151,17 @@ struct Found {
     how: String,
     /// How its fingerprint scored it; none, the very window, by its number.
     score: Option<Score>,
+}
+
+/// Where a window that slid in came: in view at once (nothing said), on its Space, or not in view.
+fn where_it_came(here: bool, there: bool) -> &'static str {
+    if here {
+        ""
+    } else if there {
+        ", on its Space"
+    } else {
+        ", not in view"
+    }
 }
 
 /// A slide's duration from what's kept or asked for, in milliseconds: no longer than 1000 (R4.3).
