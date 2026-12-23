@@ -163,13 +163,17 @@ pub fn draw(
     at: f64,
 ) -> Option<Canvas> {
     let mut c = Canvas::new(area.w as u32, area.h as u32)?;
-    draw_into(&mut c, fonts, stage, area, cards, at);
+    let mut scratch = Pixmap::new(c.pixmap.width(), c.pixmap.height())?;
+    draw_into(&mut c, &mut scratch, fonts, stage, area, cards, at);
     Some(c)
 }
 
-/// The same, into `c`, cleared first: the one canvas a rolodex keeps, drawn again each frame.
+/// The same, into `c`, cleared first: the one canvas a rolodex keeps, drawn again each frame. A card
+/// that fades is drawn whole in `scratch`, as large as `c`, and laid on `c` once at its fade, so its
+/// strips' overlaps don't show as stripes.
 pub fn draw_into(
     c: &mut Canvas,
+    scratch: &mut Pixmap,
     fonts: &mut Fonts,
     stage: &Stage,
     area: Rect,
@@ -182,7 +186,11 @@ pub fn draw_into(
     for p in placed(count, at) {
         let card = &cards[p.card];
         let fade = alpha(count, p.slot);
-        card_strips(c, stage, area, card, p.slot, fade);
+        if fade >= 1.0 {
+            card_strips(&mut c.pixmap, stage, area, card, p.slot);
+        } else {
+            faded(&mut c.pixmap, scratch, stage, area, card, p.slot, fade);
+        }
         if p.slot.abs() < 0.5 {
             front = Some((p, 1.0 - 2.0 * p.slot.abs()));
         }
@@ -195,7 +203,54 @@ pub fn draw_into(
     }
 }
 
-fn card_strips(c: &mut Canvas, stage: &Stage, area: Rect, card: &Card, slot: f64, fade: f64) {
+/// A card fading: drawn opaque in `scratch`, over the part of it the card can reach, cleared first,
+/// then that part laid on `onto` at `fade`, once.
+fn faded(
+    onto: &mut Pixmap,
+    scratch: &mut Pixmap,
+    stage: &Stage,
+    area: Rect,
+    card: &Card,
+    slot: f64,
+    fade: f64,
+) {
+    let q = stage.quad(&stage.pose(slot), card.rect);
+    let (w, h) = (onto.width() as f64, onto.height() as f64);
+    // Its corners' reach, a strip's overlap and the edges' smoothing past it, in whole pixels.
+    let x0 = (q.iter().map(|p| p.0).fold(f64::MAX, f64::min) - area.x - 2.0).floor();
+    let y0 = (q.iter().map(|p| p.1).fold(f64::MAX, f64::min) - area.y - 2.0).floor();
+    let x1 = (q.iter().map(|p| p.0).fold(f64::MIN, f64::max) - area.x + 2.0).ceil();
+    let y1 = (q.iter().map(|p| p.1).fold(f64::MIN, f64::max) - area.y + 2.0).ceil();
+    let Some(reach) = tiny_skia::Rect::from_ltrb(
+        x0.max(0.0) as f32,
+        y0.max(0.0) as f32,
+        x1.min(w) as f32,
+        y1.min(h) as f32,
+    ) else {
+        return;
+    };
+    let clear = Paint {
+        blend_mode: tiny_skia::BlendMode::Clear,
+        ..Paint::default()
+    };
+    scratch.fill_rect(reach, &clear, Transform::identity(), None);
+    card_strips(scratch, stage, area, card, slot);
+    let paint = Paint {
+        shader: Pattern::new(
+            scratch.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Nearest,
+            fade as f32,
+            Transform::identity(),
+        ),
+        anti_alias: false,
+        ..Paint::default()
+    };
+    onto.fill_rect(reach, &paint, Transform::identity(), None);
+}
+
+/// A card drawn opaque in `c`, strip by strip.
+fn card_strips(c: &mut Pixmap, stage: &Stage, area: Rect, card: &Card, slot: f64) {
     let pose = stage.pose(slot);
     let r = card.rect;
     let q = stage.quad(&pose, r);
@@ -239,13 +294,13 @@ fn card_strips(c: &mut Canvas, stage: &Stage, area: Rect, card: &Card, slot: f64
                 card.look.as_ref(),
                 SpreadMode::Pad,
                 FilterQuality::Bilinear,
-                fade as f32,
+                1.0,
                 map,
             ),
             anti_alias: true,
             ..Paint::default()
         };
-        c.pixmap.fill_path(
+        c.fill_path(
             &path,
             &paint,
             FillRule::Winding,
@@ -265,6 +320,7 @@ pub struct RolodexUi {
     roll: Roll,
     start: Instant,
     canvas: Canvas,
+    scratch: Pixmap,
     bgra: Vec<u8>,
 }
 
@@ -307,6 +363,8 @@ impl RolodexUi {
             NAME.as_bytes(),
         )?;
         let canvas = Canvas::new(area.w as u32, area.h as u32).ok_or("no canvas")?;
+        let scratch =
+            Pixmap::new(canvas.pixmap.width(), canvas.pixmap.height()).ok_or("no canvas")?;
         let mut ui = Self {
             backdrop,
             panel,
@@ -315,6 +373,7 @@ impl RolodexUi {
             roll: Roll::still(selected as f64),
             start: Instant::now(),
             canvas,
+            scratch,
             bgra: Vec::new(),
         };
         ui.panel.raise(x)?;
@@ -333,6 +392,7 @@ impl RolodexUi {
         let at = self.roll.at(self.start.elapsed());
         draw_into(
             &mut self.canvas,
+            &mut self.scratch,
             fonts,
             &self.stage,
             self.panel.frame,
@@ -477,7 +537,8 @@ mod tests {
         let mut bgra = Vec::new();
         c.bgra_into(&mut bgra);
         let room = bgra.as_ptr();
-        draw_into(&mut c, &mut fonts, &s, area, &cards, 0.6);
+        let mut scratch = Pixmap::new(c.pixmap.width(), c.pixmap.height()).unwrap();
+        draw_into(&mut c, &mut scratch, &mut fonts, &s, area, &cards, 0.6);
         let fresh = draw(&mut fonts, &s, area, &cards, 0.6).unwrap();
         assert!(
             c.pixmap.data() == fresh.pixmap.data(),
@@ -510,6 +571,36 @@ mod tests {
         let p = (leaving[2].0 - 10.0, leaving[2].1 - 10.0);
         let px = at(&c, area, p);
         assert!(px.3 > 40 && px.3 < 90, "{px:?}");
+        // Across the whole card, its strips' seams and all, it fades evenly: no stripes. Along a line
+        // just above its bottom, every pixel that only it covers.
+        let others: Vec<[(f64, f64); 4]> = placed(3, 0.75)
+            .iter()
+            .filter(|q| q.slot > -0.5)
+            .map(|q| s.quad(&s.pose(q.slot), cards[q.card].rect))
+            .collect();
+        let alone = |p: (f64, f64)| {
+            [(0.0, 0.0), (3.0, 0.0), (-3.0, 0.0), (0.0, 3.0), (0.0, -3.0)]
+                .iter()
+                .map(|d| (p.0 + d.0, p.1 + d.1))
+                .all(|p| {
+                    hudkata_core::rolodex::inside(&leaving, p)
+                        && !others.iter().any(|q| hudkata_core::rolodex::inside(q, p))
+                })
+        };
+        let (bl, br) = (leaving[3], leaving[2]);
+        let mut seen = Vec::new();
+        for i in 0..=(br.0 - bl.0) as usize {
+            let t = i as f64 / (br.0 - bl.0);
+            let p = (bl.0 + i as f64 + 0.5, bl.1 + (br.1 - bl.1) * t - 8.0);
+            if alone(p) {
+                seen.push((p.0, at(&c, area, p).3));
+            }
+        }
+        assert!(seen.len() > 200, "{} pixels", seen.len());
+        let (lo, hi) = seen
+            .iter()
+            .fold((255, 0), |(lo, hi), (_, a)| (lo.min(*a), hi.max(*a)));
+        assert!(hi - lo <= 2, "alpha {lo} to {hi}: {seen:?}");
     }
 
     /// R10.7: a picture's look, the X server's blue-green-red made red-green-blue, sized to its card.
