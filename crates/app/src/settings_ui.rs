@@ -2,16 +2,17 @@
 //! (`egui`) runs its own event loop beside HudKata's. Two tabs:
 //!
 //! - **Settings:** the prefix (or none), and a modifier's side, with R3.6's notes on macOS (Ctrl's
-//!   double tap is also Dictation's; secure input on hides the taps), starting at login, Reduce motion (R9.1), and on
-//!   macOS the permissions
-//!   HudKata uses (R8.1), each with whether it has it and a button to its place in System Settings.
+//!   double tap is also Dictation's; secure input on hides the taps), starting at login, Reduce
+//!   motion (R9.1), and on macOS the permissions HudKata uses (R8.1), each with whether it has it
+//!   and a button to its place in System Settings.
 //! - **HUDs:** the id picker, drawn as the real one is (`hudkata_core::picker`), to choose a HUD, and
 //!   that HUD's fields: its app, its window's title, edge, display (when there is more than one),
 //!   pin, its slide's duration (R4.3), the way it slides (R5.5), whether it slides out when the
-//!   focus leaves (R4.7), its title pattern (R2.3), and whether its id starts its app when it isn't running (R2.4). It opens on
-//!   `--hud`'s HUD, the one whose window had the focus, else the lowest. An id no HUD has, chosen,
-//!   sets up a launcher (R2.4): a HUD with no window yet, its app chosen with "Choose…" (on macOS
-//!   an open panel of the applications; on Linux the apps' desktop entries), which Save makes.
+//!   focus leaves (R4.7), its title pattern (R2.3), and whether its id starts its app when it isn't
+//!   running (R2.4). It opens on `--hud`'s HUD, the one whose window had the focus, else the
+//!   lowest. An id no HUD has, chosen, sets up a launcher (R2.4): a HUD with no window yet, its app
+//!   chosen with "Choose…" (on macOS an open panel of the applications; on Linux the apps' desktop
+//!   entries), which Save makes.
 //!
 //! Save writes the settings (`settings.json`), the HUDs' changes as requests (a file of their own),
 //! and starting at login to the system, tells the running HudKata to read them (SIGHUP), and closes;
@@ -1006,6 +1007,19 @@ impl Window {
                 ui.checkbox(&mut r.pinned, "");
                 ui.end_row();
 
+                // R4.3: 0 to 1000 ms, in steps of 50.
+                ui.label("Duration");
+                ui.vertical(|ui| {
+                    let s = ui.add(
+                        egui::Slider::new(&mut r.duration_ms, 0..=1000)
+                            .step_by(STEP_MS as f64)
+                            .suffix(" ms"),
+                    );
+                    places.push(("duration", s.rect));
+                    ui.label(RichText::new("0 ms: at once").weak());
+                });
+                ui.end_row();
+
                 // R5.5: the way it slides on this platform, and those further down R5.1's list.
                 ui.label("Slides by");
                 ui.vertical(|ui| {
@@ -1035,19 +1049,6 @@ impl Window {
                         }
                         ui.label(RichText::new(said).weak());
                     }
-                });
-                ui.end_row();
-
-                // R4.3: 0 to 1000 ms, in steps of 50.
-                ui.label("Duration");
-                ui.vertical(|ui| {
-                    let s = ui.add(
-                        egui::Slider::new(&mut r.duration_ms, 0..=1000)
-                            .step_by(STEP_MS as f64)
-                            .suffix(" ms"),
-                    );
-                    places.push(("duration", s.rect));
-                    ui.label(RichText::new("0 ms: at once").weak());
                 });
                 ui.end_row();
 
