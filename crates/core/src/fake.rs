@@ -1,11 +1,11 @@
 //! A fake driver (A1.2): apps and windows as records, a clock that moves only when told, and every
 //! call written down, so the manager's tests run without a display.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use crate::driver::{
-    Driver, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
     SectorView, Timer, Window, WindowRef,
 };
 use crate::geometry::Rect;
@@ -78,8 +78,19 @@ pub struct Fake {
     pub timers: Vec<(Duration, Timer)>,
     /// Every call that changes something, in words.
     pub calls: Vec<String>,
-    /// Each slide's duration, in order.
+    /// Each slide's duration, in order: a reversal's too (R4.6).
     pub durations: Vec<Duration>,
+    /// When the picture's slide ends, while it slides.
+    pub slide_end: Option<Duration>,
+    /// Events the platform posts, each at a time: what comes while a slide runs (R4.6).
+    pub posted: Vec<(Duration, Event)>,
+    /// Events to post that long into the next slide to start, as it starts: a key's own stamp
+    /// (`Flags`, `Solo`) counts from the slide's start too.
+    pub into_slide: Vec<(Duration, Event)>,
+    /// Events put back by a slide, to be handled after the event that slid ([`Fake::next_queued`]).
+    pub queued: VecDeque<Event>,
+    /// The picture never says it has arrived: a slide waited on goes on waiting.
+    pub stuck: bool,
     /// What was logged.
     pub logs: Vec<String>,
     /// How many pictures to fail before one is had.
@@ -305,6 +316,11 @@ impl Fake {
 
     fn call(&mut self, s: String) {
         self.calls.push(s);
+    }
+
+    /// The next event a slide put back, as the platform hands it on once the one before is handled.
+    pub fn next_queued(&mut self) -> Option<Event> {
+        self.queued.pop_front()
     }
 }
 
@@ -588,10 +604,58 @@ impl Driver for Fake {
     ) {
         self.call(format!("slide {direction:?} to {to:?} beyond {beyond:?}"));
         self.durations.push(duration);
-        self.now += duration;
+        if self.slide_end.is_none() {
+            let now = self.now;
+            self.posted.extend(self.into_slide.drain(..).map(|(d, e)| {
+                let e = match e {
+                    Event::Flags(held, at) => Event::Flags(held, now + at),
+                    Event::Solo(key, down, at) => Event::Solo(key, down, now + at),
+                    e => e,
+                };
+                (now + d, e)
+            }));
+        }
+        self.slide_end = Some(self.now + duration);
+    }
+    fn overlay_wait(&mut self, max: Duration) -> bool {
+        let Some(end) = self.slide_end else {
+            return false;
+        };
+        if self.stuck {
+            self.now += max;
+            return true;
+        }
+        // On to the slide's end, or the next event posted before it, no further than `max`.
+        let next = self
+            .posted
+            .iter()
+            .map(|(at, _)| *at)
+            .filter(|at| *at > self.now)
+            .min()
+            .unwrap_or(end);
+        self.now = self.now.max((self.now + max).min(end).min(next));
+        if self.now >= end {
+            self.slide_end = None;
+        }
+        self.slide_end.is_some()
+    }
+    fn take_posted(&mut self) -> Vec<Event> {
+        self.posted.sort_by_key(|(at, _)| *at);
+        let n = self
+            .posted
+            .iter()
+            .take_while(|(at, _)| *at <= self.now)
+            .count();
+        self.posted.drain(..n).map(|(_, e)| e).collect()
+    }
+    fn put_back(&mut self, events: Vec<Event>) {
+        for e in events.into_iter().rev() {
+            self.queued.push_front(e);
+        }
     }
     fn overlay_hide(&mut self) {
         self.overlay = None;
+        self.slide_end = None;
     }
     fn place_hud_window(&mut self, spot: Rect, flush: bool) {
         self.hud_window = Some((spot, flush));

@@ -2,6 +2,7 @@
 //! the events X tells HudKata, translated for the core ([`LinuxDriver::translate`]). Events and timers
 //! wait in a queue of their own ([`post`], [`due`]): what's posted while the core handles one waits its
 //! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
+//! A slide takes what waits, handles what it can (R4.6), and puts the rest back.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -215,6 +216,16 @@ struct Grab {
     dragging: bool,
 }
 
+/// The picture's slide while it runs (R4.5): a frame at a time, as the core waits on it, from where
+/// the picture was as it started, so a slide started over one running reverses it (R4.6).
+struct Sliding {
+    slide: Slide,
+    start: Instant,
+    beyond: Rect,
+    shown: Rect,
+    next: Instant,
+}
+
 /// The driver.
 pub struct LinuxDriver {
     x: X,
@@ -228,6 +239,8 @@ pub struct LinuxDriver {
     pictures: HashMap<u64, Held>,
     next_picture: u64,
     overlay: Option<Overlay>,
+    /// The picture's slide, while it runs.
+    sliding: Option<Sliding>,
     hud_window: Option<HudWindow>,
     mode: Vec<hudwindow::SectorView>,
     hints: HashMap<HudId, String>,
@@ -315,6 +328,7 @@ impl LinuxDriver {
             pictures: HashMap::new(),
             next_picture: 0,
             overlay: None,
+            sliding: None,
             hud_window: None,
             mode: Vec::new(),
             hints: HashMap::new(),
@@ -1107,38 +1121,66 @@ impl LinuxDriver {
                     post(ev);
                 }
             }
-            if Instant::now() >= end {
+            self.step_slide();
+            let now = Instant::now();
+            if now >= end {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2).min(end - Instant::now()));
+            let frame = self
+                .sliding
+                .as_ref()
+                .map_or(Duration::MAX, |s| s.next.saturating_duration_since(now));
+            std::thread::sleep(Duration::from_millis(2).min(end - now).min(frame));
         }
     }
 
+    /// Starts the picture sliding from `from` to `to`, `direction` saying which end is shown: a
+    /// frame now, the rest as the core waits ([`Self::step_slide`]).
     fn slide_overlay(&mut self, from: Rect, to: Rect, direction: Direction, duration: Duration) {
         let Some(overlay) = self.overlay.as_ref() else {
             return;
         };
         let Some(d) = SlideDuration::new(duration) else {
             let _ = overlay.move_to(&self.x, to);
+            self.sliding = None;
             return;
         };
         let (beyond, shown) = match direction {
             Direction::In => (from, to),
             Direction::Out => (to, from),
         };
-        let slide = Slide::new(direction, Duration::ZERO, d);
         let start = Instant::now();
-        let mut next = start;
-        loop {
-            let now = start.elapsed();
-            let _ = overlay.move_to(&self.x, slide.frame(now, beyond, shown));
-            if slide.finished(now) {
-                break;
-            }
-            next += FRAME;
-            if let Some(wait) = next.checked_duration_since(Instant::now()) {
-                std::thread::sleep(wait);
-            }
+        self.sliding = Some(Sliding {
+            slide: Slide::new(direction, Duration::ZERO, d),
+            start,
+            beyond,
+            shown,
+            next: start,
+        });
+        self.step_slide();
+    }
+
+    /// The picture moved to where its slide is now, once a frame; the slide over once it has
+    /// arrived.
+    fn step_slide(&mut self) {
+        let Some(s) = self.sliding.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        if now < s.next {
+            return;
+        }
+        let t = now - s.start;
+        let at = s.slide.frame(t, s.beyond, s.shown);
+        let done = s.slide.finished(t);
+        while s.next <= now {
+            s.next += FRAME;
+        }
+        if done {
+            self.sliding = None;
+        }
+        if let Some(o) = self.overlay.as_ref() {
+            let _ = o.move_to(&self.x, at);
         }
     }
 }
@@ -1536,6 +1578,7 @@ impl Driver for LinuxDriver {
         let Some(held) = self.pictures.get(&p.0).copied() else {
             return;
         };
+        self.sliding = None;
         if !self
             .overlay
             .as_ref()
@@ -1578,7 +1621,37 @@ impl Driver for LinuxDriver {
         };
         self.slide_overlay(from, end, direction, duration);
     }
+    fn overlay_wait(&mut self, max: Duration) -> bool {
+        let end = Instant::now() + max;
+        loop {
+            self.step_slide();
+            if self.sliding.is_none() {
+                return false;
+            }
+            let now = Instant::now();
+            if now >= end {
+                return true;
+            }
+            self.read_for((end - now).min(Duration::from_millis(2)).as_secs_f64());
+        }
+    }
+    fn take_posted(&mut self) -> Vec<Event> {
+        // The tray's choices too, which the event loop otherwise reads (R7.1).
+        for ev in self.tray_events() {
+            post(ev);
+        }
+        QUEUE.with(|q| q.borrow_mut().drain(..).collect())
+    }
+    fn put_back(&mut self, events: Vec<Event>) {
+        QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            for e in events.into_iter().rev() {
+                q.push_front(e);
+            }
+        });
+    }
     fn overlay_hide(&mut self) {
+        self.sliding = None;
         if let Some(o) = self.overlay.as_mut() {
             let _ = o.hide(&self.x);
         }

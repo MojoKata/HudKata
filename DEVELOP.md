@@ -43,9 +43,8 @@ found by trying it, not by reading. So the order is:
    run, on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)); KDE Plasma 6 on Wayland,
    through the KWin script ([#60](https://github.com/MojoKata/HudKata/issues/60)); GNOME on Wayland,
    through the GNOME Shell extension ([#61](https://github.com/MojoKata/HudKata/issues/61)).
-5. **The rest of the requirements,** for later, each with its issue: reversing a slide (R4.6,
-   [#55](https://github.com/MojoKata/HudKata/issues/55)), windows brought back after a crash (R2.7,
-   [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
+5. **The rest of the requirements,** for later, each with its issue: windows brought back after a
+   crash (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
    [#57](https://github.com/MojoKata/HudKata/issues/57)), and full-screen apps (R6.4,
    [#58](https://github.com/MojoKata/HudKata/issues/58), once the final look answers A2.6).
 6. **Windows,** with a small proof of concept first for A3's open questions (moving once a refresh, a
