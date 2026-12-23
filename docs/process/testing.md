@@ -131,8 +131,11 @@ its `ci` job is the one check the master branch requires.
   pressing the keys and the mouse through the HID event tap as a person would (`crates/macos/src/synth.rs`),
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
-  panicked. It ends with the Settings window (`hudkata settings`): it opens, Discard closes it with
-  nothing written, and Save writes the settings and closes it. Then it packages HudKata's `.dmg`
+  panicked. A HUD's window closed, TextEdit still running, its id asks TextEdit for a window and
+  slides the one it makes in (R2.4). It ends with the Settings window (`hudkata settings`): it
+  opens, Discard closes it with nothing written, and Save writes the settings and closes it; and a
+  launcher for TextEdit, saved as the Settings window saves one, TextEdit quit, its id starting
+  TextEdit and sliding its window in. Then it packages HudKata's `.dmg`
   (`packaging/package.sh`), so a change that breaks the packaging fails before it merges, and checks
   Start at login on the app as installed, in Applications: turned on, read back from the system
   (`SMAppService`), and turned off (`hudkata --login`).
@@ -161,7 +164,9 @@ its `ci` job is the one check the master branch requires.
   and then Scroll Lock, tapped once, become the prefix; with the
   keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
   leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the HUD window's menu brings the window back, and so does
-  SIGTERM, as at logout.
+  SIGTERM, as at logout; started again, a launcher for KWrite saved as the Settings window saves
+  one (R2.4), KWrite closed, its id starts KWrite from its desktop entry and slides its window in,
+  docked at the top.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`

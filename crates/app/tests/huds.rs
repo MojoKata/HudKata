@@ -242,6 +242,16 @@ mod mac {
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         quit_app("TextEdit");
         sleep(1000);
+        // Asked for a window (R2.4), TextEdit makes an untitled document, not its open panel.
+        let _ = Command::new("defaults")
+            .args([
+                "write",
+                "com.apple.TextEdit",
+                "NSShowAppCentricOpenPanelInsteadOfUntitledFile",
+                "-bool",
+                "false",
+            ])
+            .status();
         let _ = Command::new("open")
             .args(["-a", "TextEdit"])
             .arg(&note)
@@ -741,8 +751,9 @@ mod mac {
             }
         }
 
-        // R2.3, R2.4: its window closed, a HUD's id says it has gone; the document opened again, its id
-        // finds it and slides it in from its edge.
+        // R2.3, R2.4: its window closed, TextEdit still running with none, a HUD's id asks it for a
+        // window, as a click on its Dock icon does, and slides the one it makes in; that closed too,
+        // the document opened again, its id finds it and slides it in from its edge.
         activate("TextEdit");
         run.bind(code::UP, "1");
         let closed = windows::focused_window(text).is_some_and(windows::close);
@@ -751,18 +762,20 @@ mod mac {
         id_key(1);
         let said = |r: &Run| {
             r.state()["events"].as_array().is_some_and(|e| {
-                e.iter().any(|x| {
-                    x.as_str()
-                        .is_some_and(|s| s.contains("its window has gone"))
-                })
+                e.iter()
+                    .any(|x| x.as_str().is_some_and(|s| s.contains("asked for a window")))
             })
         };
-        let noticed = run.until(said);
+        let asked = run.until(said);
+        let given = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true));
         run.check(
-            "its window closed, its id says it has gone",
-            lost && noticed,
+            "its window closed, its id asks TextEdit for a window and slides it in",
+            lost && asked && given,
             run.hud("1"),
         );
+        sleep(800);
+        let closed = windows::focused_window(text).is_some_and(windows::close);
+        let _ = closed && run.until(|r| r.hud("1")["bound"] == false);
         let _ = Command::new("open")
             .args(["-a", "TextEdit"])
             .arg(&note)
@@ -924,6 +937,41 @@ mod mac {
                 json!({ "closed": closed, "settings": written }),
             );
         }
+
+        // R2.4: a launcher for TextEdit, set up by a saved request (as Settings saves one); TextEdit
+        // quit; the launcher's id starts TextEdit and slides its window in.
+        run.start_app();
+        let up = run.until(|r| r.state() != Value::Null);
+        quit_app("TextEdit");
+        let quit = run.until(|_| pid_of("TextEdit").is_none());
+        let _ = std::fs::create_dir_all(dir.join("requests"));
+        let _ = std::fs::write(
+            dir.join("requests/1.json"),
+            json!([{ "kind": "launcher", "id": "9", "app": "com.apple.TextEdit", "name": "TextEdit" }])
+                .to_string(),
+        );
+        if let Some(child) = &run.app {
+            let _ = Command::new("kill")
+                .args(["-HUP", &child.id().to_string()])
+                .status();
+        }
+        let made = run.until(|r| r.hud("9")["startApp"] == true && r.hud("9")["bound"] == false);
+        run.check(
+            "a launcher for TextEdit, saved, is a HUD with no window that starts its app",
+            up && quit && made,
+            run.hud("9"),
+        );
+        synth::prefix();
+        id_key(9);
+        let started = run.until(|_| pid_of("TextEdit").is_some());
+        let slid = run.until(|r| r.hud("9")["bound"] == true && r.shown("9") == Some(true));
+        run.check(
+            "its id starts TextEdit and slides its window in",
+            started && slid,
+            json!({ "hud": run.hud("9"), "events": run.state()["events"] }),
+        );
+        let stopped = run.stop_app();
+        run.check("HudKata quits", stopped, json!(null));
 
         let mut errors = String::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
