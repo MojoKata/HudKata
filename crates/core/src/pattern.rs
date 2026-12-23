@@ -8,9 +8,13 @@
 /// the title's shape (`Untitled` and `notes.txt` share a `t`, which says nothing): it becomes `*`.
 const SHORTEST: usize = 3;
 
-/// Above this many title characters times pattern characters, learning gives up on finding what is
-/// kept, and the pattern becomes `*`.
+/// Above this many title characters times pattern characters, learning compares only the first
+/// [`LONGEST`] of each, and what follows becomes `*`.
 const MOST: usize = 1 << 20;
+
+/// How much of a long title and pattern learning compares.
+const LONGEST: usize = 1000;
+const _: () = assert!((LONGEST + 1) * (LONGEST + 1) <= MOST);
 
 fn lower(s: &str) -> Vec<char> {
     s.chars().flat_map(char::to_lowercase).collect()
@@ -76,17 +80,20 @@ fn pieces(pattern: &str) -> Vec<Piece> {
 
 /// `pattern` taught `title`, a title its window showed: unchanged if it already stands for it; else
 /// the characters both keep in order, the most there are, each stretch the two don't share a `*`.
-/// The result stands for `title` and for every title `pattern` did.
+/// The result stands for `title` and for every title `pattern` did. Two too long to compare whole
+/// are compared over their first [`LONGEST`] characters, and the rest of either is a `*`.
 pub fn learn(pattern: &str, title: &str) -> String {
     if matches(pattern, title) {
         return pattern.to_string();
     }
-    let p = pieces(pattern);
-    let t: Vec<char> = title.chars().collect();
-    let (n, m) = (p.len(), t.len());
-    if (n + 1) * (m + 1) > MOST {
-        return "*".into();
+    let mut p = pieces(pattern);
+    let mut t: Vec<char> = title.chars().collect();
+    let cut = (p.len() + 1) * (t.len() + 1) > MOST;
+    if cut {
+        p.truncate(LONGEST);
+        t.truncate(LONGEST);
     }
+    let (n, m) = (p.len(), t.len());
     // kept[i][j]: the most characters of p[i..] and t[j..] that can be kept, in order.
     let w = m + 1;
     let mut kept = vec![0u32; (n + 1) * w];
@@ -124,7 +131,7 @@ pub fn learn(pattern: &str, title: &str) -> String {
             }
         }
     }
-    if i < n || j < m {
+    if i < n || j < m || cut {
         gap(&mut out);
     }
     tidy(&out)
@@ -234,11 +241,23 @@ mod tests {
         assert!(tells("*a*") && tells("Inbox (*) — Mail"));
     }
 
+    /// R2.3: titles too long to compare whole keep what their first stretch shares, the rest `*`.
     #[test]
-    fn a_title_too_long_to_compare_teaches_everything() {
+    fn a_long_title_keeps_what_its_start_shares() {
         let long = "x".repeat(2000);
         assert_eq!(learn(&long, &"y".repeat(2000)), "*");
         assert_eq!(learn(&long, &long), long);
+        let (a, b) = (
+            format!("{}1", "x".repeat(1500)),
+            format!("{}2", "x".repeat(1500)),
+        );
+        let p = learn(&a, &b);
+        assert_eq!(p, format!("{}*", "x".repeat(LONGEST)));
+        assert!(matches(&p, &a) && matches(&p, &b));
+        let short = "a".repeat(400);
+        let p = learn(&"a".repeat(3000), &format!("{short}b"));
+        assert_eq!(p, format!("{short}*"), "the pattern alone too long");
+        assert!(matches(&p, &"a".repeat(3000)));
     }
 
     mod props {
