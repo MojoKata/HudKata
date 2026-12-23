@@ -13,7 +13,7 @@ use block2::RcBlock;
 use hudkata_core::driver::Event;
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
-use hudkata_core::rolodex::{BACKDROP, Frames, Roll, Stage, alpha, placed};
+use hudkata_core::rolodex::{BACKDROP, Frames, Roll, Stage, Wheel, alpha, placed};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -186,7 +186,7 @@ fn tick(shown: Weak<RefCell<Shown>>) {
 #[derive(Default)]
 pub struct RolodexIvars {
     shown: RefCell<Weak<RefCell<Shown>>>,
-    scrolled: Cell<f64>,
+    wheel: Cell<Wheel>,
 }
 
 define_class!(
@@ -225,19 +225,22 @@ define_class!(
             });
             post(Event::RolodexClick(card));
         }
-        // The wheel away from the viewer rolls back, toward forward; a trackpad's fine steps add up.
+        // The wheel away from the viewer rolls back, toward forward, whichever way the system
+        // scrolls (as on X11); a scroll sideways, nothing; a trackpad's fine steps add up.
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, e: &NSEvent) {
-            let dy = if e.hasPreciseScrollingDeltas() {
+            let cards = if e.hasPreciseScrollingDeltas() {
                 e.scrollingDeltaY() / SCROLL_STEP
+            } else if e.deltaY() == 0.0 {
+                return;
             } else {
                 e.deltaY().signum()
             };
-            let sum = self.ivars().scrolled.get() + dy;
-            let steps = sum.trunc();
-            self.ivars().scrolled.set(sum - steps);
-            if steps != 0.0 {
-                post(Event::RolodexScroll(-steps as i32));
+            let mut wheel = self.ivars().wheel.get();
+            let steps = wheel.scroll(cards, e.isDirectionInvertedFromDevice());
+            self.ivars().wheel.set(wheel);
+            if steps != 0 {
+                post(Event::RolodexScroll(steps));
             }
         }
     }
@@ -331,7 +334,7 @@ impl Rolodex {
         }));
         shown.borrow().lay();
         *self.view.ivars().shown.borrow_mut() = Rc::downgrade(&shown);
-        self.view.ivars().scrolled.set(0.0);
+        self.view.ivars().wheel.set(Wheel::default());
         self.shown = Some(shown);
         self.panel.makeKeyAndOrderFront(None);
         self.panel.makeFirstResponder(Some(&self.view));

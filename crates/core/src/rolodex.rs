@@ -412,6 +412,31 @@ impl Roll {
     }
 }
 
+/// The scroll wheel in the rolodex (R10.7): its travel as cards to roll, the wheel toward the user
+/// forward, as X11's wheel buttons have it, whichever way the system is set to scroll; a trackpad's
+/// fine steps added up, what is left kept for the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wheel {
+    carried: f64,
+}
+
+impl Wheel {
+    /// A scroll of `cards` up and down (a wheel's notch one, a trackpad's travel a fraction), as the
+    /// device reports it: toward the user negative; `inverted`, the system set to scroll the other
+    /// way ("natural" scrolling), which flips it. How many cards to roll, forward positive; none for
+    /// no travel up and down (a scroll sideways).
+    pub fn scroll(&mut self, cards: f64, inverted: bool) -> i32 {
+        if cards == 0.0 || !cards.is_finite() {
+            return 0;
+        }
+        let toward_user = if inverted { cards } else { -cards };
+        let sum = self.carried + toward_user;
+        let steps = sum.trunc();
+        self.carried = sum - steps;
+        steps as i32
+    }
+}
+
 /// A roll's frames, drawn one at a time while it lasts (R10.7): one chain of them, however many rolls
 /// come meanwhile, so a run of keys doesn't draw each frame once a key. A driver asks
 /// [`Frames::start`] as a roll begins, arming its frame timer only when told to, and [`Frames::next`]
@@ -703,6 +728,24 @@ mod tests {
         assert_eq!(r.target(), 4.0);
         assert_eq!(r.at(t0 + ROLL * 3), 4.0);
         assert!(r.done(t0 + ROLL * 3));
+    }
+
+    /// R10.7: the wheel toward the user rolls forward whichever way the system scrolls; a scroll
+    /// sideways rolls nothing; a trackpad's fine steps add up to a card.
+    #[test]
+    fn the_wheel_toward_the_user_rolls_forward() {
+        let mut w = Wheel::default();
+        assert_eq!(w.scroll(-1.0, false), 1, "toward the user, as reported");
+        assert_eq!(w.scroll(1.0, false), -1);
+        assert_eq!(w.scroll(1.0, true), 1, "natural scrolling: flipped");
+        assert_eq!(w.scroll(-1.0, true), -1);
+        assert_eq!(w.scroll(0.0, false), 0, "sideways");
+        assert_eq!(w.scroll(-0.0, true), 0);
+        assert_eq!(w.scroll(f64::NAN, false), 0);
+        assert_eq!(w.scroll(-0.4, false), 0);
+        assert_eq!(w.scroll(-0.4, false), 0);
+        assert_eq!(w.scroll(-0.4, false), 1, "fine steps add up");
+        assert_eq!(w.scroll(-2.0, false), 2);
     }
 
     /// R10.7: rolls begun while a roll's frames run join that chain; once it ends, the next roll
