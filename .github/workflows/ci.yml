@@ -50,6 +50,9 @@ env:
 
 jobs:
   tested:
+    # Not on a push to a fork's own master: those runs test nothing a pull request hasn't, and on a
+    # free account they hold the runners the fork's lane runs need (Dec 22)
+    if: github.repository == 'MojoKata/HudKata' || github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -394,7 +397,7 @@ jobs:
           if-no-files-found: ignore
 
   ci:
-    if: always()
+    if: always() && (github.repository == 'MojoKata/HudKata' || github.event_name != 'push')
     needs: [tested, unit, macos, linux, linux-mint]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
