@@ -112,7 +112,11 @@ from under the menu bar (R4.2.2) and under the Dock. Sliding out (R4.2.3), the p
 level instead, ordered just above the HUD's window by its number (`order(.above, relativeTo:)`, which
 takes another app's window), so it lies under whatever covers that window. The picture is a `CALayer`, and the slide a Core
 Animation animation of its position, run by the window server: about 60 frames a second on the
-runners' 60 Hz display.
+runners' 60 Hz display. Reversed (R4.6), the running animation is taken off with the layer left where
+its presentation shows it, and the new one starts from there. While it runs the core's wait hands
+on the app's own events (`nextEventMatchingMask:` and `sendEvent:`, as the event loop would), so the
+keys in HUD mode, clicks on HudKata's windows and the event monitors (the prefix) post what the
+slide looks at.
 
 - **The handover can't be seen.** The picture without its shadow over the window changed 0–8
   pixels (frames compared at 256 wide, below the menu bar) for TextEdit, Safari and Electron; over
@@ -127,6 +131,19 @@ runners' 60 Hz display.
 - **What the system changes:** the menu bar, as the hidden app's name gives way to the next app's,
   and the title bars of the windows that turn active or inactive with it. That is the system's, and
   not the HUD's to hide.
+- **Reduced motion** (R9.1): the same picture, fading instead of sliding. Accessibility can't set
+  another app's window's alpha (and the private call that can needs the Dock's connection, A2.3),
+  so what fades is HudKata's own picture of it, with the same handover as a slide: going out, the
+  picture over the window, the window out of sight under it, then the picture's layer's opacity
+  animated to clear where the window was; coming in, the picture clear where the window comes,
+  its opacity animated to whole, then the window back under it and the picture gone. Core Animation
+  runs it, 100 ms, easing as the slide would, and the core waits on it as on a slide, so the HUD's
+  id reverses it (R4.6): the running animation taken off with the opacity its presentation shows, a
+  new one started from there in the share of 100 ms the alpha back is. The system's setting is
+  `NSWorkspace.accessibilityDisplayShouldReduceMotion`, read as HudKata starts and again at each
+  `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, and told to the core
+  (`crates/macos/src/monitors.rs`). The rolodex under reduced motion lays its cards out in their new
+  places at once, with no frames between.
 
 A2.6. **Spaces and full screen.** There is no public way to move another app's window to the Space
 the user is on, and the private one no longer works for apps other than the Dock. So a HUD's window

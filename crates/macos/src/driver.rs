@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
     Driver, Event, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
-    RolodexView, SectorView, Timer, Window, WindowRef,
+    RolodexView, SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -14,11 +14,11 @@ use hudkata_core::places::Display;
 use hudkata_core::slide::{Direction, Edge};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
-    NSWorkspaceOpenConfiguration,
+    NSApplication, NSApplicationActivationOptions, NSEvent, NSEventMask, NSRunningApplication,
+    NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
 
 use crate::cg::{self, Listed};
 use crate::dispatch::post;
@@ -426,7 +426,7 @@ impl Driver for MacDriver {
         p: PictureRef,
         window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         shadow: bool,
         above: Option<WindowRef>,
     ) {
@@ -447,7 +447,7 @@ impl Driver for MacDriver {
                 .or_else(|| self.listed(w).map(|l| l.number))
         });
         if let Some(o) = self.overlay.as_mut() {
-            o.show(&image, window_in, at, beyond, shadow, above);
+            o.show(&image, window_in, at, start, shadow, above);
         }
     }
     fn overlay_shadow(&mut self, on: bool) {
@@ -465,6 +465,46 @@ impl Driver for MacDriver {
         if let Some(o) = self.overlay.as_mut() {
             o.slide(to, beyond, direction, duration);
         }
+    }
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+        if let Some(o) = self.overlay.as_mut() {
+            o.fade(direction, duration);
+        }
+    }
+    fn overlay_wait(&mut self, max: Duration) -> bool {
+        let Some(left) = self.overlay.as_ref().and_then(Overlay::left) else {
+            return false;
+        };
+        // The app's own events handed on as well as the run loop run, as its event loop would: the
+        // keys in HUD mode and the rolodex, clicks on HudKata's windows, and the event monitors
+        // (the prefix's taps) post what a slide looks at (R4.6).
+        let end = Instant::now() + max.min(left);
+        let app = NSApplication::sharedApplication(self.mtm);
+        loop {
+            let wait = end.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                break;
+            }
+            let until = NSDate::dateWithTimeIntervalSinceNow(wait.as_secs_f64());
+            // SAFETY: a constant Foundation defines.
+            let mode = unsafe { NSDefaultRunLoopMode };
+            match app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&until),
+                mode,
+                true,
+            ) {
+                Some(e) => app.sendEvent(&e),
+                None => break,
+            }
+        }
+        self.overlay.as_ref().and_then(Overlay::left).is_some()
+    }
+    fn take_posted(&mut self) -> Vec<Event> {
+        crate::dispatch::take()
+    }
+    fn put_back(&mut self, events: Vec<Event>) {
+        crate::dispatch::put_back(events);
     }
     fn overlay_hide(&mut self) {
         if let Some(o) = self.overlay.as_mut() {
@@ -523,8 +563,8 @@ impl Driver for MacDriver {
         self.rolodex
             .open(view.display.frame, view.display.scale, cards, view.selected);
     }
-    fn roll_rolodex(&mut self, by: i32) {
-        self.rolodex.roll(by);
+    fn roll_rolodex(&mut self, by: i32, animated: bool) {
+        self.rolodex.roll(by, animated);
     }
     fn close_rolodex(&mut self) {
         self.rolodex.close();

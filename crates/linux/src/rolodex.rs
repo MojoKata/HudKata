@@ -436,9 +436,10 @@ impl RolodexUi {
             .put(x, (p.width() as u16, p.height() as u16), &self.bgra)
     }
 
-    /// Rolls on `by` cards, from where it is.
-    pub fn roll(&mut self, by: i32) {
-        self.roll.toward(self.start.elapsed(), f64::from(by));
+    /// Rolls on `by` cards, from where it is: `animated`, turning, a frame at a time; else, under
+    /// reduced motion, the cards in their new places at once (R9.1).
+    pub fn roll(&mut self, by: i32, animated: bool) {
+        self.roll.on(self.start.elapsed(), f64::from(by), animated);
     }
 
     /// Whether a roll is under way.

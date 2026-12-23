@@ -11,7 +11,7 @@ use crate::id::HudId;
 use crate::manager::{Away, Manager};
 use crate::places::Display;
 use crate::prefix::Modifiers;
-use crate::slide::Edge;
+use crate::slide::{Direction, Edge, FADE};
 
 const TEXT: i32 = 10;
 const OTHER: i32 = 20;
@@ -1148,6 +1148,7 @@ fn a_quick_prefix_handled_late_is_still_the_prefix() {
     m.handle(Event::Configure(
         crate::settings::Settings {
             prefix: Some("pause".into()),
+            ..Default::default()
         },
         crate::prefix::Modifier::Ctrl,
     ));
@@ -1166,6 +1167,7 @@ fn settings_set_the_prefix_and_requests_move_a_hud() {
     bind(&mut m);
     let none = Settings {
         prefix: Some("none".into()),
+        ..Default::default()
     };
     m.handle(Event::Configure(none, crate::prefix::Modifier::Cmd));
     prefix(&mut m);
@@ -1219,6 +1221,7 @@ fn a_single_tap_key_can_be_the_prefix() {
         m.handle(Event::Configure(
             Settings {
                 prefix: Some(p.into()),
+                ..Default::default()
             },
             crate::prefix::Modifier::Cmd,
         ))
@@ -1291,8 +1294,8 @@ fn selected(m: &Manager<Fake>) -> Option<HudId> {
     m.rolodex().map(|(_, s)| s)
 }
 
-/// R10.7: TAB in HUD mode closes it and opens the rolodex: every HUD a card in id order, the first
-/// selected; a HUD in view its picture taken now, one out of sight the one it took as it slid out, one
+/// R10.7: TAB in HUD mode closes it and opens the rolodex: every HUD a card in id order, HUD 1's,
+/// whose window has the focus, selected; a HUD in view its picture taken now, one out of sight the one it took as it slid out, one
 /// whose window has gone its app's icon.
 #[test]
 fn tab_opens_the_rolodex_with_every_hud_a_card() {
@@ -1507,24 +1510,60 @@ fn the_prefix_closes_the_rolodex() {
     assert!(m.driver().rolodex.is_none() && m.driver().quit);
 }
 
-/// R10.7: Shift+TAB opens it on the last card; with no HUDs, TAB leaves HUD mode open.
-#[test]
-fn shift_tab_opens_on_the_last_and_no_huds_none() {
-    let (mut m, _, _) = setup();
-    press(&mut m, Key::Tab);
-    assert!(m.rolodex().is_none() && m.mode_open(), "no HUDs");
-    key(&mut m, Key::Escape);
-    let (mut m, _, _) = three_huds();
-    prefix(&mut m);
+/// The prefix, then TAB, or, `shift`, Shift+TAB: the card the rolodex opened on, and its place.
+fn opened_on(m: &mut Manager<Fake>, shift: bool) -> (Option<HudId>, Option<usize>) {
+    prefix(m);
     m.handle(Event::ModeKey(KeyPress {
         key: Key::Tab,
         mods: Modifiers {
-            shift: true,
+            shift,
             ..Modifiers::NONE
         },
     }));
-    assert_eq!(selected(&m), Some(id('3')));
-    assert_eq!(m.driver().rolodex.as_ref().unwrap().selected, 2);
+    let at = (selected(m), m.driver().rolodex.as_ref().map(|v| v.selected));
+    rkey(m, Key::Escape);
+    at
+}
+
+/// R10.7: TAB and Shift+TAB both open it on the card of the shown HUD whose window has the focus, in
+/// front; with no HUD's window focused, or only one out of sight, whose window parked may still hold
+/// it, TAB opens it on the first card and Shift+TAB on the last.
+#[test]
+fn tab_and_shift_tab_open_on_the_focused_huds_card() {
+    let (mut m, note, second) = three_huds();
+    assert_eq!(opened_on(&mut m, false), (Some(id('1')), Some(0)));
+    assert_eq!(
+        opened_on(&mut m, true),
+        (Some(id('1')), Some(0)),
+        "HUD 1's, not the last"
+    );
+    // HUD 2 out of sight, its window still holding the focus.
+    m.driver_mut().focus(TEXT, Some(second));
+    assert_eq!(opened_on(&mut m, false), (Some(id('1')), Some(0)));
+    assert_eq!(opened_on(&mut m, true), (Some(id('3')), Some(2)));
+    m.driver_mut().focus(TEXT, Some(note));
+    // HUD 2 slid in, with the focus: its card, the middle one, either way.
+    press(&mut m, Key::Char('2'));
+    wait(&mut m, 1000);
+    assert!(hud(&m, '2').shown);
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(second));
+    assert_eq!(opened_on(&mut m, false), (Some(id('2')), Some(1)));
+    assert_eq!(opened_on(&mut m, true), (Some(id('2')), Some(1)));
+    // The focus on a window that is no HUD's.
+    let finder = m
+        .driver_mut()
+        .add_window(OTHER, "Finder", Rect::new(900.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(OTHER, Some(finder));
+    assert_eq!(opened_on(&mut m, false), (Some(id('1')), Some(0)));
+    assert_eq!(opened_on(&mut m, true), (Some(id('3')), Some(2)));
+}
+
+/// R10.7: with no HUDs, TAB leaves HUD mode open.
+#[test]
+fn with_no_huds_tab_leaves_hud_mode_open() {
+    let (mut m, _, _) = setup();
+    press(&mut m, Key::Tab);
+    assert!(m.rolodex().is_none() && m.mode_open(), "no HUDs");
 }
 
 /// R10.7: one card doesn't roll.
@@ -3039,6 +3078,853 @@ fn not_written_down_a_window_isnt_put_away_and_one_back_is_noted() {
     );
 }
 
+/// HudKata's own Reduce motion, set as the Settings window saves it (R7.2).
+fn own_reduce_motion(m: &mut Manager<Fake>, on: bool) {
+    m.handle(Event::Configure(
+        crate::settings::Settings {
+            reduce_motion: on,
+            ..Default::default()
+        },
+        crate::prefix::Modifier::Cmd,
+    ));
+}
+
+/// R9.1: with HudKata's own Reduce motion on, a HUD fades out where its window was and in where it
+/// comes, in 100 ms whatever its slide's duration, the picture never past the edge; off again, it
+/// slides.
+#[test]
+fn reduced_motion_fades_a_hud_where_it_is_instead_of_sliding() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let shown = frame(&m, note);
+    m.handle(Event::Requested(vec![Request::Duration {
+        id: "1".into(),
+        ms: 500,
+    }]));
+    own_reduce_motion(&mut m, true);
+    assert!(m.motion_reduced());
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    let calls = m.driver().calls.clone();
+    let over = calls
+        .iter()
+        .position(|c| c == &format!("overlay 1 at {shown:?} Over shadow false"))
+        .unwrap_or_else(|| panic!("the picture over the window: {calls:?}"));
+    let fade = calls.iter().position(|c| c == "fade Out").unwrap();
+    assert!(over < fade, "{calls:?}");
+    assert!(!calls.iter().any(|c| c.starts_with("slide")), "{calls:?}");
+    assert!(m.driver().overlay.is_none(), "the overlay hidden after");
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && frame(&m, note) == shown);
+    let calls = m.driver().calls.clone();
+    let clear = calls
+        .iter()
+        .position(|c| c == &format!("overlay 1 at {shown:?} Clear shadow true"))
+        .unwrap_or_else(|| panic!("the picture clear where the window comes: {calls:?}"));
+    let fade = calls.iter().position(|c| c == "fade In").unwrap();
+    let back = calls.iter().position(|c| c == "shadow false").unwrap();
+    assert!(clear < fade && fade < back, "{calls:?}");
+    assert!(!calls.iter().any(|c| c.starts_with("slide")), "{calls:?}");
+    assert_eq!(
+        m.driver().fades,
+        vec![(Direction::Out, ms(100)), (Direction::In, ms(100))]
+    );
+    assert!(m.driver().durations.is_empty(), "no slide");
+    let faded = m
+        .events
+        .iter()
+        .filter(|e| e.contains("faded where it is: reduced motion)"))
+        .count();
+    assert_eq!(faded, 2, "{:?}", m.events);
+    // Off again: it slides, for its own duration.
+    own_reduce_motion(&mut m, false);
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(m.driver().durations, vec![ms(500), ms(500)]);
+    assert_eq!(m.driver().fades.len(), 2);
+}
+
+/// R9.1: the system's reduce-motion setting fades a HUD as HudKata's own does; HudKata's own on
+/// reduces motion whatever the system says, and off follows it; the report says each.
+#[test]
+fn the_systems_reduce_motion_or_hudkatas_own_reduces_it() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let reduced = |m: &Manager<Fake>| {
+        let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+        (
+            r["reduceMotion"]["system"] == true,
+            r["reduceMotion"]["own"] == true,
+            r["reduceMotion"]["reduced"] == true,
+        )
+    };
+    assert_eq!(reduced(&m), (false, false, false));
+    m.handle(Event::ReduceMotion(true));
+    assert_eq!(reduced(&m), (true, false, true));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "the system's reduce motion: on")
+    );
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().out_of_sight(note));
+    assert_eq!(m.driver().fades, vec![(Direction::Out, ms(100))]);
+    own_reduce_motion(&mut m, true);
+    m.handle(Event::ReduceMotion(false));
+    assert_eq!(
+        reduced(&m),
+        (false, true, true),
+        "HudKata's own, whatever the system says"
+    );
+    press(&mut m, Key::Char('1'));
+    assert_eq!(m.driver().fades.len(), 2);
+    own_reduce_motion(&mut m, false);
+    assert_eq!(reduced(&m), (false, false, false));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HudKata's own reduce motion: off")
+    );
+    press(&mut m, Key::Char('1'));
+    assert_eq!(
+        m.driver().fades.len(),
+        2,
+        "off, following the system: a slide"
+    );
+    assert_eq!(m.driver().durations, vec![ms(200)]);
+    // Told again as it is, nothing changes.
+    let told = m.events.len();
+    m.handle(Event::ReduceMotion(false));
+    assert_eq!(m.events.len(), told);
+}
+
+/// R9.1, R4.3: a slide set to take no time still shows and hides a HUD at once under reduced motion,
+/// with no picture to fade.
+#[test]
+fn reduced_motion_leaves_a_slide_of_no_time_at_once() {
+    use crate::settings::Request;
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::Requested(vec![Request::Duration {
+        id: "1".into(),
+        ms: 0,
+    }]));
+    m.handle(Event::ReduceMotion(true));
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().out_of_sight(note));
+    press(&mut m, Key::Char('1'));
+    assert!(!m.driver().out_of_sight(note));
+    assert!(m.driver().fades.is_empty() && m.driver().durations.is_empty());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.contains("in from") && e.ends_with(", at once: 0 ms)"))
+    );
+}
+
+/// R9.1, R10.7: under reduced motion the rolodex doesn't turn: each roll puts the cards in their
+/// new places at once.
+#[test]
+fn under_reduced_motion_the_rolodex_rolls_at_once() {
+    let (mut m, _, _) = three_huds();
+    m.handle(Event::ReduceMotion(true));
+    press(&mut m, Key::Tab);
+    rkey(&mut m, Key::Down);
+    m.handle(Event::RolodexScroll(-1));
+    assert_eq!(selected(&m), Some(id('1')));
+    assert_eq!(m.driver().jumps, vec![1, -1]);
+    assert!(m.driver().rolls.is_empty(), "nothing turned");
+}
+
+// MARK: Reversing a slide (R4.6)
+
+/// HUD 1's slide set to take `n` ms (R4.3).
+fn slide_for(m: &mut Manager<Fake>, n: u32) {
+    m.handle(Event::Requested(vec![crate::settings::Request::Duration {
+        id: "1".into(),
+        ms: n,
+    }]));
+}
+
+/// `e`, posted `n` ms into the next slide to start, as the platform posts what comes while it runs.
+fn into_slide(m: &mut Manager<Fake>, n: u64, e: Event) {
+    m.driver_mut().into_slide.push((ms(n), e));
+}
+
+/// The prefix's taps from `n` ms into the next slide, then `k` in HUD mode 300 ms in.
+fn press_into_slide(m: &mut Manager<Fake>, n: u64, k: Key) {
+    let mut t = n;
+    for _ in 0..2 {
+        into_slide(m, t, Event::Flags(Modifiers::CMD, ms(t)));
+        t += 50;
+        into_slide(m, t, Event::Flags(Modifiers::NONE, ms(t)));
+        t += 100;
+    }
+    into_slide(m, n + 300, Event::ModeKey(KeyPress::plain(k)));
+}
+
+/// The events a slide put back, handled in their turn, as the platform hands them on.
+fn handle_queued(m: &mut Manager<Fake>) {
+    while let Some(e) = m.driver_mut().next_queued() {
+        m.handle(e);
+    }
+}
+
+fn reversals(m: &Manager<Fake>) -> usize {
+    m.events
+        .iter()
+        .filter(|e| e.contains(": reversed "))
+        .count()
+}
+
+/// HUD 1 bound, its slide 1000 ms, shown with the focus, in from Finder's window, which had the
+/// focus before; past the 600 ms in which the focus moving doesn't count.
+fn shown_slowly() -> (Manager<Fake>, WindowRef, WindowRef) {
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    slide_for(&mut m, 1000);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    wait(&mut m, 700);
+    m.driver_mut().durations.clear();
+    m.driver_mut().calls.clear();
+    (m, note, other)
+}
+
+/// R4.6, R3.2: the id pressed while its HUD slides out reverses it from where the picture is: back
+/// in, in view, its app shown again, crossed off the list (R2.7), its frame (R4.9), the focus its,
+/// HUD mode closed.
+#[test]
+fn the_id_during_a_slide_out_brings_it_back_in() {
+    let (mut m, note, _) = shown_slowly();
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    let h = hud(&m, '1');
+    assert!(h.shown && !m.driver().out_of_sight(note));
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(away(&m).is_empty(), "crossed off the list");
+    assert!(m.driver().frames.contains_key(&id('1')), "its frame");
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    assert!(!m.mode_open() && m.driver().overlay.is_none());
+    assert_eq!(m.driver().durations.len(), 2, "out, then back in");
+    assert!(m.driver().queued.is_empty());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("HUD 1: out of the top, reversed: in again (AppHidden)"))
+    );
+}
+
+/// R4.6, R3.3: the id pressed while its HUD slides in reverses it back out, the window never brought
+/// back: still out of sight, its app still hidden, still written down (R2.7); the focus back to the
+/// window that had it, as a slide out gives it; no frame.
+#[test]
+fn the_id_during_a_slide_in_sends_it_back_out() {
+    let (mut m, note, other) = shown_slowly();
+    press(&mut m, Key::Char('1'));
+    let listed = away(&m);
+    assert_eq!(listed.len(), 1);
+    m.driver_mut().calls.clear();
+    let writes = m.driver().away_writes.len();
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert!(m.driver().app_hidden(TEXT));
+    assert_eq!(away(&m), listed, "still written down");
+    assert_eq!(m.driver().away_writes.len(), writes, "never crossed off");
+    assert!(!m.driver().calls.contains(&format!("show {TEXT}")));
+    assert!(!m.driver().calls.contains(&format!("activate {TEXT}")));
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    assert!(m.driver().calls.contains(&format!("raise {}", other.0)));
+    assert!(!m.driver().frames.contains_key(&id('1')));
+    assert!(m.driver().overlay.is_none() && !m.mode_open());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: in from the top, reversed: out again (AppHidden)")
+    );
+    // Its id again: in, as from out of sight.
+    wait(&mut m, 100);
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+}
+
+/// R4.6, R5.2, A4.1: a parked window whose slide out is reversed is moved back to its frame and
+/// listed again, and crossed off.
+#[test]
+fn a_parked_slide_out_reversed_is_moved_back_and_listed() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    slide_for(&mut m, 1000);
+    let docked = frame(&m, note);
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert!(
+        m.driver()
+            .calls
+            .iter()
+            .any(|c| c.starts_with(&format!("move {} to 1540", note.0))),
+        "parked under the picture"
+    );
+    assert_eq!(reversals(&m), 1);
+    assert_eq!(frame(&m, note), docked);
+    assert!(!m.driver().unlisted.contains(&note), "listed again");
+    assert!(away(&m).is_empty());
+    assert!(hud(&m, '1').shown);
+}
+
+/// R4.6: reversed twice, a slide goes the first way again, and ends as that slide ends: out of
+/// sight, the focus given back.
+#[test]
+fn reversing_twice_goes_the_first_way_again() {
+    let (mut m, note, other) = shown_slowly();
+    press_into_slide(&mut m, 400, Key::Char('1'));
+    press_into_slide(&mut m, 750, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 2, "{:?}", m.events);
+    assert_eq!(m.driver().durations.len(), 3);
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(away(&m).len(), 1);
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    assert!(m.driver().calls.contains(&format!("raise {}", other.0)));
+    // In again, reversed twice: in.
+    wait(&mut m, 100);
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press_into_slide(&mut m, 450, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 4, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(away(&m).is_empty());
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+}
+
+/// R4.6: a reversal takes the HUD's duration in proportion to the distance back, not to the time
+/// gone: 300 ms into a slide out, which eases in, less than 30% of the way, so less than 300 ms;
+/// into a slide in, which eases out, more.
+#[test]
+fn a_reversal_takes_the_time_in_proportion_to_the_distance() {
+    use crate::slide::Direction;
+    let (mut m, _, _) = shown_slowly();
+    into_slide(&mut m, 300, Event::HudWindowClick);
+    into_slide(&mut m, 300, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
+    let before = m.driver().now;
+    press(&mut m, Key::Char('1'));
+    let full = ms(1000);
+    let back = m.driver().durations[1];
+    let want = full.mul_f64(Direction::Out.ease(0.3));
+    assert!(
+        back.abs_diff(want) <= Duration::from_micros(1),
+        "{back:?} {want:?}"
+    );
+    assert!(back < ms(300));
+    // The time gone: the prefix and the picture shown, the 300 ms, the reversal, the handover.
+    let gone = m.driver().now - before;
+    assert!(
+        gone >= ms(300) + back && gone < ms(300) + back + ms(500),
+        "{gone:?}"
+    );
+    let n = format!(
+        "HUD 1: reversed {:.0}% in: in again over {} ms",
+        (1.0 - Direction::Out.ease(0.3)) * 100.0,
+        back.as_millis()
+    );
+    assert!(m.events.contains(&n), "{n} in {:?}", m.events);
+
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().durations.clear();
+    into_slide(&mut m, 300, Event::HudWindowClick);
+    into_slide(&mut m, 300, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
+    press(&mut m, Key::Char('1'));
+    let back = m.driver().durations[1];
+    let want = full.mul_f64(Direction::In.ease(0.3));
+    assert!(
+        back.abs_diff(want) <= Duration::from_micros(1),
+        "{back:?} {want:?}"
+    );
+    assert!(back > ms(300));
+}
+
+/// R4.6, R10.3, R10.7, R7.1: its sector clicked, its card chosen in the rolodex, or its line in the
+/// menu bar item's menu, while it slides: each reverses it, as its id does.
+#[test]
+fn its_sector_its_card_and_its_menu_line_reverse_it_too() {
+    let (mut m, note, _) = shown_slowly();
+    // Its sector, HUD mode opened by a click on the HUD window.
+    into_slide(&mut m, 100, Event::HudWindowClick);
+    into_slide(&mut m, 200, Event::SectorClick(id('1')));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.mode_open());
+    // Its card: TAB opens the rolodex, Enter chooses the card in front, HUD 1's.
+    wait(&mut m, 700);
+    into_slide(&mut m, 100, Event::HudWindowClick);
+    into_slide(&mut m, 150, Event::ModeKey(KeyPress::plain(Key::Tab)));
+    into_slide(&mut m, 250, Event::RolodexKey(KeyPress::plain(Key::Return)));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 2, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && m.rolodex().is_none());
+    // A click on its card.
+    wait(&mut m, 700);
+    into_slide(&mut m, 100, Event::HudWindowClick);
+    into_slide(&mut m, 150, Event::ModeKey(KeyPress::plain(Key::Tab)));
+    into_slide(&mut m, 250, Event::RolodexClick(Some(id('1'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 3, "{:?}", m.events);
+    assert!(hud(&m, '1').shown);
+    // Its line in the menu bar item's menu.
+    wait(&mut m, 700);
+    into_slide(&mut m, 200, Event::Chose(Choice::Toggle(id('1'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 4, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(m.driver().queued.is_empty());
+}
+
+/// R4.6, R10.4: Esc on a HUD sliding out leaves it going; on one sliding in, it sends it back out, as
+/// Esc slides out a shown one. (HUD mode stays open through a slide only when its line in the menu
+/// bar item's menu slid it.)
+#[test]
+fn esc_on_a_sliding_hud_sends_it_out() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    slide_for(&mut m, 1000);
+    wait(&mut m, 700);
+    prefix(&mut m);
+    into_slide(&mut m, 200, Event::ModeKey(KeyPress::plain(Key::Escape)));
+    m.handle(Event::Chose(Choice::Toggle(id('1'))));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "Esc: HUD 1 out: going already")
+    );
+    assert_eq!(reversals(&m), 0, "{:?}", m.events);
+    assert!(!hud(&m, '1').shown && !m.mode_open());
+    // Parked, its window still has the focus here, for HUD mode to remember.
+    m.driver_mut().focus(TEXT, Some(note));
+    wait(&mut m, 100);
+    prefix(&mut m);
+    into_slide(&mut m, 200, Event::ModeKey(KeyPress::plain(Key::Escape)));
+    m.handle(Event::Chose(Choice::Toggle(id('1'))));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("Esc: HUD 1 out: reversed "))
+    );
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+}
+
+/// R4.6: what the user does for another HUD while one slides waits for the slide's end, and so does
+/// everything of the user's after it, in order, even the sliding HUD's id: HUDs move in the order
+/// asked. The prefix before it is handled at once: HUD mode opens.
+#[test]
+fn another_huds_id_waits_for_the_slide_and_holds_what_follows() {
+    let (mut m, _, other) = shown_slowly();
+    // HUD 2 is Finder's window: HUD 1 goes as the focus leaves it, HUD 2 by its id, and HUD 1
+    // comes back in.
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Down);
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    wait(&mut m, 1400);
+    press(&mut m, Key::Char('2'));
+    assert!(!hud(&m, '1').shown && !hud(&m, '2').shown, "{:?}", m.events);
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    press_into_slide(&mut m, 100, Key::Char('2'));
+    press_into_slide(&mut m, 500, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 0, "{:?}", m.events);
+    assert!(!hud(&m, '1').shown, "its slide ran to its end");
+    assert!(m.mode_open(), "the prefix opened HUD mode at once");
+    let queued: Vec<Event> = m.driver().queued.iter().cloned().collect();
+    let keys: Vec<&Event> = queued
+        .iter()
+        .filter(|e| matches!(e, Event::ModeKey(_)))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            &Event::ModeKey(KeyPress::plain(Key::Char('2'))),
+            &Event::ModeKey(KeyPress::plain(Key::Char('1')))
+        ]
+    );
+    assert_eq!(
+        queued.len(),
+        6,
+        "the second prefix's taps wait too: {queued:?}"
+    );
+    handle_queued(&mut m);
+    assert!(hud(&m, '2').shown, "then HUD 2's id, in");
+}
+
+/// R4.6, R4.7: what isn't the user's (the focus moving, a window moving, a timer) waits for the
+/// slide's end, in order, and doesn't reverse it.
+#[test]
+fn the_focus_and_the_windows_wait_for_the_slide() {
+    let (mut m, note, _) = shown_slowly();
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 100);
+    into_slide(&mut m, 100, Event::FocusMoved(TEXT));
+    into_slide(&mut m, 200, Event::Moved(note));
+    into_slide(&mut m, 300, Event::Timer(Timer::Settle(id('1'), 0)));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 0);
+    assert!(hud(&m, '1').shown, "{:?}", m.events);
+    let queued: Vec<Event> = m.driver().queued.iter().cloned().collect();
+    assert_eq!(
+        queued,
+        vec![
+            Event::FocusMoved(TEXT),
+            Event::Moved(note),
+            Event::Timer(Timer::Settle(id('1'), 0))
+        ]
+    );
+    handle_queued(&mut m);
+    assert!(
+        hud(&m, '1').shown,
+        "the focus moving just after it slid in doesn't count"
+    );
+}
+
+/// R4.6, R3.3, R4.7: a HUD whose slide out, as the focus left it, is reversed notes the window the
+/// focus went to: slid out by its id later, the focus goes back there.
+#[test]
+fn reversed_back_in_after_the_focus_left_it_gives_the_focus_back_there() {
+    const MAIL: i32 = 30;
+    let (mut m, _, _) = shown_slowly();
+    m.driver_mut().app(MAIL, "Mail");
+    let mail = m
+        .driver_mut()
+        .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
+    m.driver_mut().focus(MAIL, Some(mail));
+    m.handle(Event::FocusMoved(TEXT));
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    wait(&mut m, 600);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: the focus left it; sliding out")
+    );
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    assert_eq!(
+        m.driver().frontmost,
+        Some(MAIL),
+        "the focus back where it had gone"
+    );
+}
+
+/// R4.6, R3.3: a HUD slid out by its id with the focus, reversed back in, keeps the window that had
+/// the focus before it came in: slid out later, the focus goes back there.
+#[test]
+fn reversed_back_in_it_still_gives_the_focus_back_to_the_window_before() {
+    let (mut m, _, other) = shown_slowly();
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1);
+    m.driver_mut().calls.clear();
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    assert!(m.driver().calls.contains(&format!("raise {}", other.0)));
+}
+
+/// R4.6, R4.7: HUD 2 brought in over HUD 1, which has the focus, and reversed: HUD 1 keeps the
+/// focus, given back to it, and stays.
+#[test]
+fn another_hud_reversed_on_its_way_in_leaves_the_first_with_the_focus() {
+    let (mut m, note, other) = shown_slowly();
+    // HUD 2 is Finder's window, out of sight; HUD 1 shown, with the focus.
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Down);
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('2'));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    m.handle(Event::Requested(vec![crate::settings::Request::Duration {
+        id: "2".into(),
+        ms: 1000,
+    }]));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown && !hud(&m, '2').shown);
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    press_into_slide(&mut m, 100, Key::Char('2'));
+    press(&mut m, Key::Char('2'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(!hud(&m, '2').shown && m.driver().out_of_sight(other));
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(note));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 1000);
+    assert!(hud(&m, '1').shown, "HUD 1 stays: the focus never left it");
+}
+
+/// R4.6, R4.9: a pinned HUD reversed back in stays pinned, its frame back, flipped.
+#[test]
+fn a_pinned_hud_reversed_back_in_stays_pinned() {
+    let (mut m, _, _) = shown_slowly();
+    m.handle(Event::TabClick(id('1')));
+    assert!(hud(&m, '1').pinned);
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1);
+    assert!(hud(&m, '1').pinned && hud(&m, '1').shown);
+    assert!(m.driver().frames.get(&id('1')).is_some_and(|f| f.pinned));
+}
+
+/// R4.6: what a slide handles at once (HUD mode and the rolodex worked, keys that do nothing) and
+/// what waits: a window's moves, not holding the user's; the arrows, and everything of the user's
+/// after them, the sliding HUD's id too.
+#[test]
+fn what_a_slide_handles_at_once_and_what_waits() {
+    let (mut m, note, _) = shown_slowly();
+    let k = |key| Event::ModeKey(KeyPress::plain(key));
+    let cmd = |c| {
+        Event::ModeKey(KeyPress {
+            key: Key::Char(c),
+            mods: Modifiers::CMD,
+        })
+    };
+    let r = |key| Event::RolodexKey(KeyPress::plain(key));
+    let posted = [
+        Event::HudWindowClick,
+        Event::ModePointer(None),
+        Event::KeyDown,
+        k(Key::Char('!')),
+        k(Key::Char('z')),
+        cmd('x'),
+        k(Key::Return),
+        k(Key::Tab),
+        r(Key::Down),
+        r(Key::Other),
+        Event::RolodexScroll(1),
+        Event::RolodexClick(None),
+        Event::Moved(note),
+        Event::HudWindowClick,
+        k(Key::Escape),
+        Event::HudWindowClick,
+        k(Key::Up),
+        k(Key::Char('1')),
+        Event::TabClick(id('1')),
+        cmd('q'),
+    ];
+    for (n, e) in posted.into_iter().enumerate() {
+        into_slide(&mut m, 100 + 10 * n as u64, e);
+    }
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 0, "{:?}", m.events);
+    assert!(!hud(&m, '1').shown);
+    for said in [
+        "key ! does nothing",
+        "no HUD Z",
+        "a key with a modifier does nothing",
+        "a key that does nothing yet",
+        "rolodex (1 cards; HUD 1 selected)",
+        "a key that does nothing in the rolodex",
+        "rolodex closed: a click outside",
+    ] {
+        assert!(m.events.iter().any(|e| e == said), "{said}: {:?}", m.events);
+    }
+    assert!(m.mode_open(), "the last click opened HUD mode");
+    let queued: Vec<Event> = m.driver().queued.iter().cloned().collect();
+    assert_eq!(
+        queued,
+        vec![
+            Event::Moved(note),
+            k(Key::Up),
+            k(Key::Char('1')),
+            Event::TabClick(id('1')),
+            cmd('q'),
+        ]
+    );
+    assert!(!m.driver().quit);
+}
+
+/// A picture that never says it has arrived isn't waited for long past its slide's end.
+#[test]
+fn a_picture_that_never_arrives_isnt_waited_for_long() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.driver_mut().stuck = true;
+    let before = m.driver().now;
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    let gone = m.driver().now - before;
+    assert!(gone >= ms(1200) && gone < ms(1700), "{gone:?}");
+}
+
+// MARK: Reversing a fade (R9.1, R4.6)
+
+/// HUD 1 bound, its slide 500 ms, HudKata's own Reduce motion on, shown with the focus, in from
+/// Finder's window; past the 600 ms in which the focus moving doesn't count.
+fn shown_faded() -> (Manager<Fake>, WindowRef, WindowRef) {
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    slide_for(&mut m, 500);
+    own_reduce_motion(&mut m, true);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    wait(&mut m, 700);
+    m.driver_mut().fades.clear();
+    m.driver_mut().calls.clear();
+    (m, note, other)
+}
+
+/// R9.1, R4.6: the id pressed while its HUD fades out reverses the fade from the alpha it has, back
+/// in where it is, in the share of 100 ms the alpha back is of the whole: 40 ms into a fade out,
+/// which eases in, less than 40% of the way, so less than 40 ms. It ends as a slide out reversed
+/// does: in view, its app shown again, crossed off the list (R2.7), its frame, the focus its. No
+/// slide at all.
+#[test]
+fn the_id_during_a_fade_out_brings_it_back_in_where_it_is() {
+    let (mut m, note, _) = shown_faded();
+    into_slide(&mut m, 40, Event::HudWindowClick);
+    into_slide(&mut m, 40, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    let back = FADE.mul_f64(Direction::Out.ease(0.4));
+    let fades = m.driver().fades.clone();
+    assert_eq!(fades.len(), 2, "{fades:?}");
+    assert_eq!(fades[0], (Direction::Out, FADE));
+    assert_eq!(fades[1].0, Direction::In);
+    assert!(
+        fades[1].1.abs_diff(back) <= Duration::from_micros(1),
+        "{:?} {back:?}",
+        fades[1].1
+    );
+    assert!(back < ms(40));
+    let n = format!(
+        "HUD 1: reversed {:.0}% in: in again over {} ms, fading",
+        (1.0 - Direction::Out.ease(0.4)) * 100.0,
+        back.as_millis()
+    );
+    assert!(m.events.contains(&n), "{n} in {:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(away(&m).is_empty(), "crossed off the list");
+    assert!(m.driver().frames.contains_key(&id('1')), "its frame");
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    assert!(!m.mode_open() && m.driver().overlay.is_none());
+    assert!(m.driver().durations.is_empty(), "no slide");
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("slide")));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("HUD 1: out of the top, reversed: in again (AppHidden)"))
+    );
+}
+
+/// R9.1, R4.6, R3.3: the id pressed while its HUD fades in reverses it back out from the alpha it
+/// has, in the share of 100 ms: 40 ms into a fade in, which eases out, more than 40% of the way, so
+/// more than 40 ms back. The window never came back: still out of sight, its app hidden, still
+/// written down; the focus back to the window that had it.
+#[test]
+fn the_id_during_a_fade_in_sends_it_back_out() {
+    let (mut m, note, _) = shown_faded();
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    let listed = away(&m);
+    wait(&mut m, 100);
+    m.driver_mut().fades.clear();
+    let writes = m.driver().away_writes.len();
+    into_slide(&mut m, 40, Event::Chose(Choice::Toggle(id('1'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    let back = FADE.mul_f64(Direction::In.ease(0.4));
+    let fades = m.driver().fades.clone();
+    assert_eq!(fades.len(), 2, "{fades:?}");
+    assert_eq!(fades[0], (Direction::In, FADE));
+    assert_eq!(fades[1].0, Direction::Out);
+    assert!(
+        fades[1].1.abs_diff(back) <= Duration::from_micros(1),
+        "{:?} {back:?}",
+        fades[1].1
+    );
+    assert!(back > ms(40));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert!(m.driver().app_hidden(TEXT));
+    assert_eq!(away(&m), listed, "still written down");
+    assert_eq!(m.driver().away_writes.len(), writes, "never crossed off");
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    assert!(!m.driver().frames.contains_key(&id('1')));
+    assert!(m.driver().overlay.is_none());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: in from the top, reversed: out again (AppHidden)")
+    );
+    // Its id again: in, faded.
+    wait(&mut m, 100);
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().fades.last(), Some(&(Direction::In, FADE)));
+}
+
+/// R9.1, R4.6: a fade reversed twice goes on from where it is each time, and what waits for a slide
+/// waits for a fade: another HUD's id, put back for after it, in order.
+#[test]
+fn a_fade_reversed_twice_ends_where_it_began_and_others_wait() {
+    let (mut m, note, _) = shown_faded();
+    // Back in from 30 ms (12 ms back), out again 6 ms into that, then another HUD's id.
+    into_slide(&mut m, 30, Event::Chose(Choice::Toggle(id('1'))));
+    into_slide(&mut m, 36, Event::Chose(Choice::Toggle(id('1'))));
+    into_slide(&mut m, 38, Event::Chose(Choice::Toggle(id('2'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 2, "{:?}", m.events);
+    let directions: Vec<Direction> = m.driver().fades.iter().map(|(d, _)| *d).collect();
+    assert_eq!(
+        directions,
+        vec![Direction::Out, Direction::In, Direction::Out]
+    );
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(
+        m.driver().queued.iter().cloned().collect::<Vec<_>>(),
+        vec![Event::Chose(Choice::Toggle(id('2')))],
+        "another HUD's id waits"
+    );
+}
+
+/// R9.1, R4.6, R10.4: Esc on a HUD fading in sends it back out, as on one sliding in.
+#[test]
+fn esc_on_a_hud_fading_in_sends_it_back_out() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    own_reduce_motion(&mut m, true);
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    m.driver_mut().focus(TEXT, Some(note));
+    wait(&mut m, 700);
+    prefix(&mut m);
+    into_slide(&mut m, 40, Event::ModeKey(KeyPress::plain(Key::Escape)));
+    m.handle(Event::Chose(Choice::Toggle(id('1'))));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("Esc: HUD 1 out: reversed ") && e.ends_with(", fading"))
+    );
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+}
+
 const GAME: i32 = 30;
 
 /// A game in full screen on the display at `frame`, in front, with the focus (R6.4).
@@ -3191,5 +4077,54 @@ fn a_window_found_again_slides_in_over_an_app_in_full_screen_where_allowed() {
     assert_eq!(h.window, Some(again));
     assert!(h.shown && h.over_full_screen() == Some(GAME));
     assert!(m.driver().calls.iter().any(|c| c.starts_with("slide In")));
+    assert!(m.driver().notices.is_empty());
+}
+
+/// R6.4, R6.4.1, R9.1: under reduced motion, a fade in over an app in full screen follows a slide
+/// in's rule: where the platform allows (X11) the HUD fades in over it, with the focus; where it
+/// doesn't (macOS, while A2.6 is open), its id shows the notice, with no fade.
+#[test]
+fn a_fade_in_over_an_app_in_full_screen_follows_a_slide_ins_rule() {
+    for linux in [true, false] {
+        let (mut m, note, _) = setup();
+        m.driver_mut().plays_linux = linux;
+        own_reduce_motion(&mut m, true);
+        bind(&mut m);
+        press(&mut m, Key::Char('1'));
+        assert!(!hud(&m, '1').shown, "linux {linux}");
+        let main = m.driver().displays[0].frame;
+        full_screen_app(&mut m, main);
+        m.driver_mut().calls.clear();
+        press(&mut m, Key::Char('1'));
+        let faded = m.driver().calls.iter().any(|c| c == "fade In");
+        let h = hud(&m, '1');
+        if linux {
+            assert!(faded && h.shown && h.over_full_screen() == Some(GAME));
+            assert_eq!(m.driver().frontmost, Some(TEXT));
+            assert!(m.driver().notices.is_empty());
+        } else {
+            assert!(!faded && !h.shown && m.driver().out_of_sight(note));
+            assert_eq!(
+                m.driver().notices,
+                vec!["HUD 1 can't slide in over a full-screen app".to_string()]
+            );
+            assert_eq!(m.driver().frontmost, Some(GAME));
+        }
+    }
+}
+
+/// R4.6, R6.4: a slide out reversed back in isn't a new slide in: an app in full screen come on its
+/// display meanwhile doesn't stop it, even where no HUD slides over one (macOS), and no notice shows.
+#[test]
+fn a_slide_out_reversed_back_in_isnt_asked_about_full_screen_again() {
+    let (mut m, note, _) = shown_slowly();
+    let main = m.driver().displays[0].frame;
+    m.driver_mut().app(GAME, "Game");
+    let g = m.driver_mut().add_window(GAME, "game", main);
+    m.driver_mut().win_mut(g).full_screen = true;
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
     assert!(m.driver().notices.is_empty());
 }

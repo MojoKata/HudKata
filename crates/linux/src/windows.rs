@@ -60,11 +60,8 @@ impl X {
     /// Sizes `w`'s frame to `width` by `height`, its decorations included, through the window
     /// manager (`_NET_MOVERESIZE_WINDOW`), its top left where it is.
     pub fn resize(&self, w: Window, width: u32, height: u32) -> Result<(), Error> {
-        let e = self.cardinals(w, self.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL);
-        let (dw, dh) = match e[..] {
-            [l, r, t, b] => (l + r, t + b),
-            _ => (0, 0),
-        };
+        let [l, r, t, b] = self.extents(w);
+        let (dw, dh) = (l + r, t + b);
         let flags = 1 | (1 << 10) | (1 << 11) | (PAGER << 12);
         self.tell(
             w,
@@ -178,6 +175,15 @@ impl X {
         best
     }
 
+    /// How far `w`'s decorations reach past it (`_NET_FRAME_EXTENTS`): left, right, top and bottom, in
+    /// pixels; all 0 when the window manager draws none, or doesn't say.
+    pub fn extents(&self, w: Window) -> [u32; 4] {
+        match self.cardinals(w, self.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL)[..] {
+            [l, r, t, b] => [l, r, t, b],
+            _ => [0; 4],
+        }
+    }
+
     /// `w`'s frame on the screen, its decorations included (`_NET_FRAME_EXTENTS`), in pixels from
     /// the screen's top left.
     pub fn frame(&self, w: Window) -> Option<Rect> {
@@ -188,11 +194,7 @@ impl X {
             .ok()?
             .reply()
             .ok()?;
-        let e = self.cardinals(w, self.atoms._NET_FRAME_EXTENTS, AtomEnum::CARDINAL);
-        let (l, r, t, b) = match e[..] {
-            [l, r, t, b] => (l as f64, r as f64, t as f64, b as f64),
-            _ => (0.0, 0.0, 0.0, 0.0),
-        };
+        let [l, r, t, b] = self.extents(w).map(f64::from);
         Some(Rect::new(
             at.dst_x as f64 - l,
             at.dst_y as f64 - t,

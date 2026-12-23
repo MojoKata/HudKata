@@ -18,7 +18,12 @@ slide.
   the frames and tabs, the notices) are X11 windows with a 32-bit visual, so they can be clear where
   nothing is drawn, the compositor blending them. HudKata draws them in Rust: `tiny-skia` for shapes,
   `cosmic-text` for text, with the system's fonts, put on the window through `x11rb`. No C library to
-  carry in the AppImage (A1.1).
+  carry in the AppImage (A1.1). Each window has a colormap of its own, for its visual (the overlay's
+  picture too, for its window's), and a panel a graphics context; the X server keeps them, and the
+  pixmaps and XRender pictures HudKata makes, for as long as HudKata is connected unless they're
+  freed. So each is freed once, as its window is destroyed (`Panel::destroy`, `Overlay::destroy`, a
+  picture as it's taken away) or as soon as it's no longer needed, and also when making it fails part
+  way; HudKata quitting closes its connection, and the X server frees the rest with it.
 - **What KWin does** (Plasma 5.24 on X11, `crates/linux/tests/x11_calls.rs`, Dec 21): it moves a
   window wherever it's asked, past every edge of the display, so X11 has no walls (A2.2's macOS
   has); minimizing hides a window and activating it as a pager shows it again, where it was, with the
@@ -27,13 +32,33 @@ slide.
 - **The slide** (`crates/linux/src/slide.rs`, Dec 21): the picture is a child window of the overlay
   whose background is the window's pixmap, so each frame is one move request and the X server copies
   the pixels. A 250 ms slide out of the top and back in ran its 16 frames 16.7 ms apart, the longest
-  16.8 ms, in the container. Out of sight, the window is parked past every display rather than
+  16.8 ms, in the container. HudKata's own slide moves the picture a frame at a time as the core waits
+  on it, reading X's events between frames, so a press can reverse it (R4.6) from where the picture
+  is. Out of sight, the window is parked past every display rather than
   minimized: KWin lets it go there, and it stays mapped, so its picture is current when it slides
   back in, and no minimize animation can show; while it's there it's left out of the taskbar, the
   pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
+- **Reduced motion** (R9.1, `crates/linux/src/overlay.rs`, `motion.rs`): the picture fades in
+  HudKata's overlay where the window is, with the slide's handover, rather than through
+  `_NET_WM_WINDOW_OPACITY` on the window itself, which only some compositors honor and which would
+  show the window as it goes out of sight rather than its picture. A picture that may fade (over the
+  window as it goes out, or clear where it comes in) is a child window of the overlay's own 32-bit
+  visual whose background is a pixmap of HudKata's: XRender composites the window's pixmap into it
+  through a mask of one alpha (`Src`), and the child is cleared to draw it again, once a frame, the
+  alpha following the core's easing over 100 ms, so the alpha is in the pixels, blended by any
+  compositor, and the X server redraws it wherever the child shows, moving with a slide out too.
+  The fade steps a frame at a time as the core waits on it, as a slide does, so the HUD's id
+  reverses it (R4.6): a fade started over one goes on from the alpha last painted.
+  The system's setting is KDE Plasma's animation speed: `AnimationDurationFactor` in `kdeglobals`'
+  `[KDE]` group, 0 for **Instant**, the user's file (`$XDG_CONFIG_HOME`) over the system's
+  (`$XDG_CONFIG_DIRS`); on GNOME (`$XDG_CURRENT_DESKTOP`), `org.gnome.desktop.interface
+  enable-animations`, from `gsettings`. inotify on the user's config folder (and on GNOME its
+  `dconf` folder) sees each change as it is written, KDE's System Settings renaming a new
+  `kdeglobals` over the old; a folder not there yet is watched once it is. The rolodex under
+  reduced motion draws its cards in their new places once, with no frames between.
 - **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode, the id
   picker and the rolodex take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw
   events reach it during its own grab too (2.0's didn't), the X server's times on them, and leaves a modifier's own key presses to the prefix, as
@@ -110,9 +135,10 @@ slide.
   (the feel, the slide on real hardware) is checked on the owner's machine.
 - **The second set-up** is Linux Mint's current release, Mint 27 "Adrien" (on Ubuntu 26.04.1 LTS),
   with the latest KDE Plasma it can run on X11, Plasma 6.6's KWin (`kwin-x11` 6.6.4; #59). Mint has
-  no KDE edition: KWin is installed on top, and its archive has KWin and the frameworks it needs but
-  not the Plasma desktop (`plasma-desktop`), nor a window decoration (Breeze's or Aurorae), so
-  KWin draws no title bars there (`_NET_FRAME_EXTENTS` all 0). It is the same driver, tested by the
+  no KDE edition: KWin is installed on top, from the Ubuntu archive Mint is built on, with Breeze's
+  window decoration (`kwin-style-breeze`), as a KDE desktop has it, so KWin draws its title bars
+  there (`_NET_FRAME_EXTENTS`), but not the Plasma desktop (`plasma-desktop`), which nothing tested
+  needs. It is the same driver, tested by the
   same tests in a container of Mint's own image (`tests/linux/mint27.Dockerfile`), on CI's
   `linux-mint` job and with `HUDKATA_DISTRO=mint27 scripts/linux.sh`.
 - **What KWin 6.6 does differently** (Mint 27, the X11 calls, Dec 22): what A4.1 relies on is

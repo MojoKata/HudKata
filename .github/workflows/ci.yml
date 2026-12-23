@@ -8,7 +8,7 @@
 # owner's VMs: as scripts/mac-runner.sh writes them, below), so each is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
 # run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`,
-# on a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
+# on a push to master with the Rust app changed since the draft's own commit: that .dmg as the draft pre-release `dev`
 # (packaging/release-dev.sh). `linux`: the X11 calls of A4.1 on Ubuntu 22.04, with KWin on a virtual
 # display (scripts/linux-session.sh). `linux-mint`: the same on Linux Mint 27 with KDE Plasma 6.6's
 # KWin on X11, in a container (scripts/linux.sh, HUDKATA_DISTRO=mint27). `ci` is the one check the
@@ -18,7 +18,13 @@
 # packages and checks the login item but runs no end-to-end test, as GitHub's Intel image doesn't
 # grant Accessibility (the owner, Dec 22). On master both must pass; on
 # a pull request, as GitHub's Mac runners are often short, a Mac job passes on either, a failure on
-# either failing it (the owner, Dec 22). `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
+# either failing it (the owner, Dec 22), unless it changes Mac code while the owner's Mac takes the
+# Apple silicon jobs (below): then it waits for `unit (macos-26)` and `macos (macos-26)` to pass.
+# Mac code is scripts/ci_gate.py's MAC_CODE (the macOS driver, the app's macOS-only sources and Mac
+# tests, the .dmg's packaging, scripts/mac-runner.sh); `tested` checks the files the pull request
+# changes (the merge against its base) and answers in its `mac_code` output, which `ci` passes to
+# the gate with the switch, HUDKATA_MAC_RUNNER, as `ci` reads it, and where this run's Apple
+# silicon jobs went (`mac`). `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
 # pull request whose tree (the pull request merged into its base) a passing run of its head or of the
 # head's parents already tested, as when master is merged into a stacked pull request after the squash
 # below it, the other jobs are skipped and `ci` passes; each passing pull request run keeps its tree as
@@ -77,6 +83,8 @@ jobs:
     outputs:
       tree: ${{ steps.tested.outputs.tree }}
       tested: ${{ steps.tested.outputs.tested }}
+      # on a pull request, whether it changes Mac code: true, false, or empty when not known
+      mac_code: ${{ steps.mac-code.outputs.mac_code }}
       # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26
       mac: >-
         ${{ vars.HUDKATA_MAC_RUNNER == 'self-hosted' && github.repository == 'MojoKata/HudKata'
@@ -93,6 +101,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 3 # the merge, its parents, and the head's
+      - name: Whether it changes Mac code
+        id: mac-code
+        if: github.event_name == 'pull_request'
+        # The merge against its first parent, the base: what the pull request changes. If git can't
+        # say, mac_code stays empty, which the gate counts as Mac code (scripts/ci_gate.py).
+        run: |
+          if changed=$(git diff --name-only HEAD^1 HEAD); then
+            printf '%s\n' "$changed"
+            echo "mac_code=$(printf '%s\n' "$changed" | python3 scripts/ci_gate.py mac-code)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Whether this tree passed already
         id: tested
         env:
@@ -296,17 +314,22 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Whether the Rust app changed
+      # against the commit the dev draft was built from, not the push before this one: a push whose
+      # run failed (a Mac with no runner) leaves the draft behind, and the next push must still catch up
+      - name: Whether the Rust app changed since the dev draft
         id: changed
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           paths="crates Cargo.toml Cargo.lock rust-toolchain.toml packaging LICENSE"
-          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
-              [ -n "$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- $paths)" ]; then
+          built=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '[.[] | select(.tag_name == "dev" and .draft)][0].target_commitish // empty' || true)
+          echo "the dev draft is of ${built:-nothing}"
+          if [ -z "$built" ] || ! git cat-file -e "$built^{commit}" 2>/dev/null ||
+              [ -n "$(git diff --name-only "$built" "$GITHUB_SHA" -- $paths)" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
-            echo "app=false" >> "$GITHUB_OUTPUT"; echo "the Rust app didn't change: the dev draft stays"
+            echo "app=false" >> "$GITHUB_OUTPUT"; echo "the Rust app didn't change since: the dev draft stays"
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.changed.outputs.app == 'true'
@@ -410,7 +433,7 @@ jobs:
           path: target/mint27
           key: cargo-linux-mint27-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tests/linux/mint27.Dockerfile', 'scripts/linux-packages-mint27.txt') }}
       - name: The test machine, and its X11 session
-        run: scripts/linux.sh sh -c 'cat /etc/linuxmint/info /etc/os-release 2>/dev/null; dpkg-query -W kwin-x11 kwrite xvfb'
+        run: scripts/linux.sh sh -c 'cat /etc/linuxmint/info /etc/os-release 2>/dev/null; dpkg-query -W kwin-x11 kwin-style-breeze kwrite xvfb'
       - name: The X11 calls of A4.1
         run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
       - name: HudKata's HUDs, end to end
@@ -441,6 +464,11 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           TESTED: ${{ needs.tested.result == 'success' && needs.tested.outputs.tested == 'true' }}
           GH_TOKEN: ${{ github.token }}
+          # on a pull request changing Mac code, while the owner's Mac takes the Apple silicon jobs,
+          # Apple silicon's must pass (scripts/ci_gate.py)
+          HUDKATA_MAC_RUNNER: ${{ vars.HUDKATA_MAC_RUNNER }}
+          MAC_RUNNER: ${{ needs.tested.outputs.mac }}
+          MAC_CODE: ${{ needs.tested.outputs.mac_code }}
         run: |
           echo "$RESULTS"
           if [ "$TESTED" = true ]; then echo "this tree passed already: the jobs were skipped"; exit 0; fi

@@ -69,19 +69,22 @@ pub fn picture(x: &X, w: Window) -> Result<Picture, Error> {
     let top = x.top_level(w).ok_or("no top-level window")?;
     let pixmap = x.conn.generate_id()?;
     x.conn.composite_name_window_pixmap(top, pixmap)?;
-    let g = x.conn.get_geometry(pixmap)?.reply()?;
-    let image = x
-        .conn
-        .get_image(ImageFormat::Z_PIXMAP, pixmap, 0, 0, g.width, g.height, !0)?
-        .reply();
+    // Read, or not, the pixmap named goes.
+    let read = (|| -> Result<Picture, Error> {
+        let g = x.conn.get_geometry(pixmap)?.reply()?;
+        let image = x
+            .conn
+            .get_image(ImageFormat::Z_PIXMAP, pixmap, 0, 0, g.width, g.height, !0)?
+            .reply()?;
+        Ok(Picture {
+            size: (g.width, g.height),
+            pixels: image.data,
+            opaque: g.depth != 32,
+        })
+    })();
     x.conn.free_pixmap(pixmap)?;
     x.conn.flush()?;
-    let image = image?;
-    Ok(Picture {
-        size: (g.width, g.height),
-        pixels: image.data,
-        opaque: g.depth != 32,
-    })
+    read
 }
 
 /// The widest a smoothing filter gets, in the source's pixels: a window made smaller than this many
@@ -148,6 +151,25 @@ impl Scaler {
         Ok(Self { formats, argb })
     }
 
+    /// The 32-bit ARGB format.
+    pub fn argb(&self) -> x11rb::protocol::render::Pictformat {
+        self.argb
+    }
+
+    /// The format of a window of `visual`, if the X server has one.
+    pub fn format_of(
+        &self,
+        visual: x11rb::protocol::xproto::Visualid,
+    ) -> Option<x11rb::protocol::render::Pictformat> {
+        self.formats
+            .screens
+            .iter()
+            .flat_map(|s| s.depths.iter())
+            .flat_map(|d| d.visuals.iter())
+            .find(|v| v.visual == visual)
+            .map(|v| v.format)
+    }
+
     /// The picture in `pixmap` (`size` pixels, a window's of `visual`) made `to` pixels on the X
     /// server, smoothed with a [`tent`] as wide as making it smaller needs, and read back: 32 bits,
     /// premultiplied, its alpha whole where the window has none. Only the smaller picture crosses the
@@ -166,21 +188,15 @@ impl Scaler {
         if size.0 == 0 || size.1 == 0 || to.0 == 0 || to.1 == 0 {
             return Err("no size".into());
         }
-        let format = self
-            .formats
-            .screens
-            .iter()
-            .flat_map(|s| s.depths.iter())
-            .flat_map(|d| d.visuals.iter())
-            .find(|v| v.visual == visual)
-            .map(|v| v.format)
-            .ok_or("no format for its visual")?;
+        let format = self.format_of(visual).ok_or("no format for its visual")?;
         let (kx, ky) = (
             f64::from(to.0) / f64::from(size.0),
             f64::from(to.1) / f64::from(size.1),
         );
         let fixed = |v: f64| (v * 65536.0).round() as i32;
         let src = x.conn.generate_id()?;
+        let out = x.conn.generate_id()?;
+        let dst = x.conn.generate_id()?;
         // Its edges padded out, so the filter there doesn't take in clear pixels past them.
         x.conn.render_create_picture(
             src,
@@ -188,8 +204,8 @@ impl Scaler {
             format,
             &CreatePictureAux::new().repeat(Repeat::PAD),
         )?;
-        let out = x.conn.generate_id()?;
-        let dst = x.conn.generate_id()?;
+        // Whether the result's pixmap and picture were made, so only what was made is freed.
+        let (mut out_made, mut dst_made) = (false, false);
         let made = (|| -> Result<(), Error> {
             // The transform takes the result's points to the source's.
             x.conn.render_set_picture_transform(
@@ -219,8 +235,10 @@ impl Scaler {
                     .check()?;
             }
             x.conn.create_pixmap(32, out, x.root, to.0, to.1)?;
+            out_made = true;
             x.conn
                 .render_create_picture(dst, out, self.argb, &CreatePictureAux::new())?;
+            dst_made = true;
             x.conn.render_composite(
                 PictOp::SRC,
                 src,
@@ -243,8 +261,12 @@ impl Scaler {
                 .reply()?)
         });
         let _ = x.conn.render_free_picture(src);
-        let _ = x.conn.render_free_picture(dst);
-        let _ = x.conn.free_pixmap(out);
+        if dst_made {
+            let _ = x.conn.render_free_picture(dst);
+        }
+        if out_made {
+            let _ = x.conn.free_pixmap(out);
+        }
         x.conn.flush()?;
         Ok(Picture {
             size: to,

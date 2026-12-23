@@ -135,7 +135,8 @@ its `ci` job is the one check the master branch requires.
   and reads what came of each step from the windows, through Accessibility, and from the state the
   app writes for the tests (`HUDKATA_REPORT`); the run is filmed, and fails if the app ever
   panicked. A HUD's window closed, TextEdit still running, its id asks TextEdit for a window and
-  slides the one it makes in (R2.4). Killed with SIGKILL, as a crash would end it, with HUD 5 out of
+  slides the one it makes in (R2.4). With Reduce motion on, saved as the Settings window saves it,
+  its id fades it out and in where it is (R9.1). Killed with SIGKILL, as a crash would end it, with HUD 5 out of
   sight, HudKata leaves TextEdit hidden and written down; started again, it shows TextEdit first,
   then HUD 5 takes it out of sight again (R2.7, R2.8). It ends with the Settings window
   (`hudkata settings`): it opens, Discard closes it with nothing written, and Save writes the
@@ -161,15 +162,21 @@ its `ci` job is the one check the master branch requires.
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
   drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD
-  selected, Esc and a click outside close it, and a click on a card chooses it;
+  selected, Esc and a click outside close it, with HUD 2's window focused TAB opens it on HUD 2's
+  card (TAB and Shift+TAB open on the card of the HUD shown with the focus, else the first or the
+  last), and a click on a card chooses it;
   with another KWrite in full screen (R6.4), the HUD window and HUD mode show over it, HUD 1's id
   slides HUD 1 in over it with the focus, stacked over it, and out again, the focus back to it, on
   top, still in full screen;
   Settings… in the HUD window's menu opens the Settings window, drawn, on its Settings tab and on the
   HUD whose window had the focus, and again brings the same one to the front, Discard closes it with
-  nothing written; its HUDs tab draws the id picker (HUD 1's id in its color, an id no HUD has dim),
-  HUD 1's slide is set there to 0 ms and to stay when the focus leaves, Save writes it all and closes
-  it, HudKata takes it, and its id then hides and shows the window at once; Start at login stays on
+  nothing written; Reduce motion is turned on on its Settings tab; its HUDs tab draws the id picker
+  (HUD 1's id in its color, an id no HUD has dim), HUD 1's slide is set there to 0 ms and to stay
+  when the focus leaves, Save writes it all and closes it, HudKata takes it, and its id then hides
+  and shows the window at once; with Reduce motion on, and then with KDE's animations at Instant
+  (`kdeglobals`, as its System Settings writes it), HUD 1's id fades it out and in where it is, its
+  picture in the overlay, watched from a connection of the test's own, only ever over its frame and
+  seen part way faded (R9.1); Start at login stays on
   as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; a tray
   started after HudKata (the test plays KDE's StatusNotifierWatcher on D-Bus) hears it register, with
   HudKata's icon and title, and its menu lists HUD 1, Settings… and Quit HudKata, HUD 1's row sliding
@@ -192,7 +199,9 @@ its `ci` job is the one check the master branch requires.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
-  Plasma 6.6's KWin on X11, in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
+  Plasma 6.6's KWin on X11 and Breeze's window decoration (`kwin-style-breeze`), so KWin draws title
+  bars round the windows as on a KDE desktop (the X11 calls keep `_NET_FRAME_EXTENTS` as
+  `its decoration`), in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
   (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run
   by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
   measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
@@ -201,7 +210,18 @@ its `ci` job is the one check the master branch requires.
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
-  Dec 22). If master's Mac job gets no runner, its run is started again by hand
+  Dec 22). But while the owner's Mac takes the Apple silicon jobs, a pull request that changes Mac
+  code waits for them: when `HUDKATA_MAC_RUNNER` is `self-hosted` as `ci` runs and this run's Apple
+  silicon jobs went to the owner's Mac (`tested`'s `mac`), `unit (macos-26)` and
+  `macos (macos-26)` must pass, Intel's passing or given no runner. Mac code is `ci_gate.py`'s
+  `MAC_CODE`: `crates/macos/`, the app's macOS-only sources (`crates/app/src/mac*.rs`, the files
+  gated `#[cfg(target_os = "macos")]` whole) and its Mac tests (`crates/app/tests/huds.rs`,
+  `one_at_a_time.rs`), the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
+  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`) and `scripts/mac-runner.sh`. `tested`
+  finds the files a pull request changes (`git diff --name-only` of the merge against its base, its
+  first parent, in its checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
+  which `ci` passes to the gate; when git can't say, it counts as Mac code. A run `tested` passed
+  (`true`) still passes before the gate. If master's Mac job gets no runner, its run is started again by hand
   (`workflow_dispatch`), or the owner's Mac takes the Apple silicon jobs (above). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.

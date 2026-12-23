@@ -51,17 +51,18 @@ pub struct Deck {
 }
 
 impl Deck {
-    /// A deck of `ids`, sorted into id order, its first selected, or, `from_last`, its last; none for
-    /// no ids.
-    pub fn new(mut ids: Vec<HudId>, from_last: bool) -> Option<Self> {
+    /// A deck of `ids`, sorted into id order, `front`'s card selected (the HUD whose window has the
+    /// focus), or, with no such card, its first, or, `from_last`, its last; none for no ids.
+    pub fn new(mut ids: Vec<HudId>, front: Option<HudId>, from_last: bool) -> Option<Self> {
         ids.sort();
         ids.dedup();
-        let selected = if from_last {
-            ids.len().checked_sub(1)?
-        } else {
-            0
+        let last = ids.len().checked_sub(1)?;
+        let selected = match front.and_then(|f| ids.binary_search(&f).ok()) {
+            Some(i) => i,
+            None if from_last => last,
+            None => 0,
         };
-        (!ids.is_empty()).then_some(Self { ids, selected })
+        Some(Self { ids, selected })
     }
 
     /// The cards' ids, in order.
@@ -410,6 +411,22 @@ impl Roll {
             start: now,
         };
     }
+
+    /// On `by` cards more at once, under reduced motion (R9.1): no turning, the cards in their new
+    /// places from now, any roll under way ended where it was going.
+    pub fn jump(&mut self, by: f64) {
+        *self = Self::still(self.to + by);
+    }
+
+    /// On `by` cards more from where it is at `now`: rolling, or, under reduced motion, at once
+    /// (R9.1).
+    pub fn on(&mut self, now: Duration, by: f64, animated: bool) {
+        if animated {
+            self.toward(now, by);
+        } else {
+            self.jump(by);
+        }
+    }
 }
 
 /// The scroll wheel in the rolodex (R10.7): its travel as cards to roll, the wheel toward the user
@@ -477,22 +494,37 @@ mod tests {
         (a.0 - b.0).abs() <= by && (a.1 - b.1).abs() <= by
     }
 
-    /// R10.7: the cards in id order, the first selected, or the last.
+    /// R10.7: the cards in id order; with no HUD focused, the first selected, or the last.
     #[test]
     fn a_deck_is_in_id_order_from_its_first_or_last() {
-        let d = Deck::new(vec![id('A'), id('1'), id('0'), id('1')], false).unwrap();
+        let d = Deck::new(vec![id('A'), id('1'), id('0'), id('1')], None, false).unwrap();
         assert_eq!(d.ids(), &[id('1'), id('0'), id('A')]);
         assert_eq!(d.selected_id(), id('1'));
-        let d = Deck::new(vec![id('2'), id('1')], true).unwrap();
+        let d = Deck::new(vec![id('2'), id('1')], None, true).unwrap();
         assert_eq!(d.selected_id(), id('2'));
-        assert_eq!(Deck::new(vec![], false), None);
-        assert_eq!(Deck::new(vec![], true), None);
+        assert_eq!(Deck::new(vec![], None, false), None);
+        assert_eq!(Deck::new(vec![], Some(id('1')), true), None);
+    }
+
+    /// R10.7: the focused HUD's card is selected, forward or back; an id with no card is no HUD
+    /// focused.
+    #[test]
+    fn a_deck_opens_on_the_focused_huds_card() {
+        let ids = vec![id('3'), id('1'), id('2')];
+        for from_last in [false, true] {
+            let d = Deck::new(ids.clone(), Some(id('2')), from_last).unwrap();
+            assert_eq!((d.selected(), d.selected_id()), (1, id('2')));
+        }
+        let d = Deck::new(ids.clone(), Some(id('9')), false).unwrap();
+        assert_eq!(d.selected_id(), id('1'));
+        let d = Deck::new(ids, Some(id('9')), true).unwrap();
+        assert_eq!(d.selected_id(), id('3'));
     }
 
     /// R10.7: rolling goes round, forward and back; one card doesn't roll.
     #[test]
     fn a_deck_rolls_round_its_ends() {
-        let mut d = Deck::new(vec![id('1'), id('2'), id('3')], false).unwrap();
+        let mut d = Deck::new(vec![id('1'), id('2'), id('3')], None, false).unwrap();
         assert!(d.roll(1));
         assert_eq!(d.selected_id(), id('2'));
         assert!(d.roll(-2));
@@ -500,7 +532,7 @@ mod tests {
         assert!(d.roll(1));
         assert_eq!(d.selected(), 0);
         assert!(!d.roll(0));
-        let mut one = Deck::new(vec![id('1')], false).unwrap();
+        let mut one = Deck::new(vec![id('1')], None, false).unwrap();
         assert!(!one.roll(1));
         assert_eq!(one.selected(), 0);
     }
@@ -728,6 +760,22 @@ mod tests {
         assert_eq!(r.target(), 4.0);
         assert_eq!(r.at(t0 + ROLL * 3), 4.0);
         assert!(r.done(t0 + ROLL * 3));
+    }
+
+    /// R9.1: under reduced motion a roll doesn't turn: the cards are in their new places at once,
+    /// and one under way ends where it was going, then on.
+    #[test]
+    fn under_reduced_motion_a_roll_is_at_once() {
+        let mut r = Roll::still(2.0);
+        let t0 = Duration::from_secs(10);
+        r.on(t0, 1.0, false);
+        assert_eq!((r.at(t0), r.target()), (3.0, 3.0));
+        assert!(r.done(t0), "nothing to draw a frame at a time");
+        r.on(t0, 1.0, true);
+        assert!(!r.done(t0) && r.at(t0) == 3.0, "rolling");
+        r.on(t0 + ROLL / 2, -1.0, false);
+        assert_eq!((r.at(t0 + ROLL / 2), r.target()), (3.0, 3.0));
+        assert!(r.done(t0 + ROLL / 2));
     }
 
     /// R10.7: the wheel toward the user rolls forward whichever way the system scrolls; a scroll
