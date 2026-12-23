@@ -346,6 +346,48 @@ mod mac {
             json!(format!("{again:?}")),
         );
 
+        // R9.1: HudKata's own Reduce motion on, as the Settings window saves it: its id fades it out
+        // and in where it is, back where it was; off again for what follows.
+        let tell = |run: &Run, settings: Value| {
+            let _ = std::fs::write(run.dir.join("settings.json"), settings.to_string());
+            if let Some(child) = &run.app {
+                let _ = Command::new("kill")
+                    .args(["-HUP", &child.id().to_string()])
+                    .status();
+            }
+        };
+        sleep(600);
+        tell(&run, json!({ "reduceMotion": true }));
+        let reduced = run.until(|r| r.state()["reduceMotion"]["own"] == true);
+        let faded = |r: &Run, how: &str| {
+            r.state()["events"].as_array().is_some_and(|e| {
+                e.iter().rev().find_map(|n| {
+                    n.as_str()
+                        .filter(|n| n.starts_with("HUD 1: ") && n.contains(how))
+                        .map(|n| n.contains("faded where it is: reduced motion"))
+                }) == Some(true)
+            })
+        };
+        let out = run.press_id(1, false) && run.until(|_| windows::app_hidden(text));
+        let faded_out = run.until(|r| faded(r, "out of the"));
+        sleep(600);
+        let back = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
+        let faded_in = run.until(|r| faded(r, "in from the"));
+        let again = frame(text);
+        run.check(
+            "with Reduce motion on, 1 fades it out and in where it is, back where it was",
+            reduced
+                && out
+                && faded_out
+                && back
+                && faded_in
+                && matches!((again, docked), (Some(a), Some(d)) if near(a, d)),
+            json!({ "window": format!("{again:?}"), "reduceMotion": run.state()["reduceMotion"], "events": run.state()["events"] }),
+        );
+        tell(&run, json!({}));
+        let _ = run.until(|r| r.state()["reduceMotion"]["own"] == false);
+        let _ = std::fs::remove_file(dir.join("settings.json"));
+
         // R10.7: the prefix and TAB show the rolodex, HUD 1's card selected; Esc closes it, nothing
         // slid.
         sleep(600);

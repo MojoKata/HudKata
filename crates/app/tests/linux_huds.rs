@@ -870,6 +870,12 @@ mod linux {
         let mut changed = false;
         if let Some(s) = window {
             let _ = shows_until(&dir, |v| v["places"]["tab.huds"].is_array());
+            // R9.1: Reduce motion, on its Settings tab, turned on.
+            let _ = shows_until(&dir, |v| v["places"]["reduceMotion"].is_array());
+            if let Some(at) = control(&x, s, &dir, "reduceMotion", Some(8.0)) {
+                click(&x, at);
+            }
+            sleep(300);
             if let Some(at) = control(&x, s, &dir, "tab.huds", None) {
                 click(&x, at);
             }
@@ -928,6 +934,14 @@ mod linux {
             "Save writes the settings and closes it; Start at login stays on, as its box showed",
             opened && gone && dir.join("settings.json").exists() && entry.exists(),
             json!({ "opened": opened, "closed": gone, "settings": std::fs::read_to_string(dir.join("settings.json")).ok(), "entry": entry.exists() }),
+        );
+        // R9.1: Reduce motion turned on there, saved, and taken.
+        let written = std::fs::read_to_string(dir.join("settings.json")).unwrap_or_default();
+        let own = run.until(|r| r.state()["reduceMotion"]["own"] == true);
+        run.check(
+            "Reduce motion turned on on its Settings tab, saved, and taken",
+            written.contains("\"reduceMotion\": true") && own,
+            json!({ "settings": written, "reduceMotion": run.state()["reduceMotion"] }),
         );
         // R4.3, R4.7: what was changed on its HUDs tab, taken by HudKata.
         let taken = run.until(|r| r.hud("1")["durationMs"] == 0 && r.hud("1")["slideOut"] == false);
@@ -996,6 +1010,8 @@ mod linux {
             app.id(),
         );
         let _ = run.until(|r| r.hud("1")["durationMs"] == 200 && r.hud("1")["slideOut"] == true);
+
+        reduced_motion(&mut run, &x, &dir, w, app.id());
 
         // R7.2, R3.6, R4.1: saved settings, HudKata told: HUD 1 to the left, Alt, Alt the prefix.
         save_settings(
@@ -1370,6 +1386,222 @@ mod linux {
     }
 
     /// Shift+TAB, as a keyboard would: Shift held while TAB is tapped.
+    /// A picture in HudKata's overlay: where it is (the screen's pixels), and its alpha at its middle
+    /// (a painted picture's, 32-bit; none for one in the window's own depth).
+    type Seen = (hudkata_core::geometry::Rect, Option<u8>);
+
+    /// The picture HudKata's overlay shows now, if it shows one: the overlay is an override-redirect,
+    /// 32-bit window over the whole screen, mapped, its picture a child window. `known`, the overlay
+    /// found before, looked at first.
+    fn overlay_picture(x: &X, known: &mut Option<Window>) -> Option<Seen> {
+        use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, MapState};
+        let is_overlay = |w: Window| {
+            let a = x.conn.get_window_attributes(w).ok()?.reply().ok()?;
+            let g = x.conn.get_geometry(w).ok()?.reply().ok()?;
+            (a.override_redirect
+                && g.depth == 32
+                && (g.width, g.height) == x.size
+                && (g.x, g.y) == (0, 0))
+                .then_some(a.map_state == MapState::VIEWABLE)
+        };
+        if known.is_none() {
+            let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+            for w in tree.children {
+                if is_overlay(w).is_some()
+                    && x.conn
+                        .query_tree(w)
+                        .ok()
+                        .and_then(|t| t.reply().ok())
+                        .is_some_and(|t| !t.children.is_empty())
+                {
+                    *known = Some(w);
+                    break;
+                }
+            }
+        }
+        let overlay = (*known)?;
+        if is_overlay(overlay) != Some(true) {
+            return None;
+        }
+        let kids = x.conn.query_tree(overlay).ok()?.reply().ok()?;
+        for c in kids.children {
+            let a = x.conn.get_window_attributes(c).ok()?.reply().ok()?;
+            if a.map_state != MapState::VIEWABLE {
+                continue;
+            }
+            let g = x.conn.get_geometry(c).ok()?.reply().ok()?;
+            let alpha = (g.depth == 32)
+                .then(|| {
+                    x.conn
+                        .get_image(
+                            ImageFormat::Z_PIXMAP,
+                            c,
+                            (g.width / 2) as i16,
+                            (g.height / 2) as i16,
+                            1,
+                            1,
+                            !0,
+                        )
+                        .ok()?
+                        .reply()
+                        .ok()?
+                        .data
+                        .get(3)
+                        .copied()
+                })
+                .flatten();
+            let r = hudkata_core::geometry::Rect::new(
+                g.x as f64,
+                g.y as f64,
+                g.width as f64,
+                g.height as f64,
+            );
+            return Some((r, alpha));
+        }
+        None
+    }
+
+    /// Watches the overlay from a connection of its own, as fast as it can ask, until `stop`: each
+    /// picture seen in it.
+    fn watch_overlay(
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::thread::JoinHandle<Vec<Seen>> {
+        std::thread::spawn(move || {
+            let Ok(x) = X::connect() else {
+                return Vec::new();
+            };
+            let mut known = None;
+            let mut seen = Vec::new();
+            let end = Instant::now() + Duration::from_secs(30);
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end {
+                if let Some(s) = overlay_picture(&x, &mut known) {
+                    seen.push(s);
+                }
+            }
+            seen
+        })
+    }
+
+    /// HUD 1 out by its id and back, the overlay watched meanwhile: whether it went and came back
+    /// docked at the top, its shown frame, each picture seen, and the events it said.
+    fn out_and_in(
+        run: &Run,
+        x: &X,
+        w: Window,
+    ) -> (bool, Option<hudkata_core::geometry::Rect>, Vec<Seen>, Value) {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watching = watch_overlay(stop.clone());
+        sleep(100);
+        activate(x, w);
+        // In first, if the focus leaving took it out.
+        if run.hud("1")["shown"] == false {
+            prefix(x);
+            let _ = run.mode(true);
+            tap(x, ONE);
+            let _ = run.until(|r| r.hud("1")["shown"] == true);
+            sleep(600);
+            activate(x, w);
+        }
+        let shown = frame(x, w);
+        prefix(x);
+        let opened = run.mode(true);
+        tap(x, ONE);
+        let out = run.until(|r| r.hud("1")["shown"] == false);
+        sleep(600);
+        prefix(x);
+        let reopened = run.mode(true);
+        tap(x, ONE);
+        let back = run.until(|r| r.hud("1")["shown"] == true)
+            && run.until(|_| frame(x, w).is_some_and(|f| f.y.abs() < 2.0));
+        sleep(300);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let seen = watching.join().unwrap_or_default();
+        (
+            opened && out && reopened && back,
+            shown,
+            seen,
+            run.state()["events"].clone(),
+        )
+    }
+
+    /// Whether `events` say HUD 1 last went out and last came in faded where it is.
+    fn faded_both_ways(events: &Value) -> bool {
+        let last = |how: &str| {
+            events.as_array().and_then(|e| {
+                e.iter().rev().find_map(|n| {
+                    n.as_str()
+                        .filter(|n| n.starts_with("HUD 1: ") && n.contains(how))
+                        .map(|n| n.contains("faded where it is: reduced motion"))
+                })
+            })
+        };
+        last("out of the") == Some(true) && last("in from the") == Some(true)
+    }
+
+    /// R9.1: reduced motion, by HudKata's own switch and then by KDE's animation speed at Instant
+    /// (`kdeglobals` in its config folder, as KDE's System Settings writes it): HUD 1 fades out and
+    /// in where it is, its picture only ever over its shown frame, and fading (an alpha between
+    /// clear and whole seen); each turned off, HudKata takes it.
+    fn reduced_motion(run: &mut Run, x: &X, dir: &Path, w: Window, pid: u32) {
+        let still = |seen: &[Seen], shown: Option<hudkata_core::geometry::Rect>| {
+            shown.is_some_and(|f| {
+                !seen.is_empty()
+                    && seen.iter().all(|(r, _)| {
+                        (r.x - f.x).abs() < 2.0
+                            && (r.y - f.y).abs() < 2.0
+                            && (r.w - f.w).abs() < 2.0
+                            && (r.h - f.h).abs() < 2.0
+                    })
+            })
+        };
+        let fading = |seen: &[Seen]| {
+            seen.iter()
+                .any(|(_, a)| a.is_some_and(|a| a > 8 && a < 247))
+        };
+        let brief = |seen: &[Seen]| {
+            let mut v: Vec<Value> = seen
+                .iter()
+                .map(|(r, a)| json!([r.x, r.y, r.w, r.h, a]))
+                .collect();
+            v.dedup();
+            v
+        };
+        save_settings(dir, json!({ "reduceMotion": true }), None, pid);
+        let own = run.until(|r| r.state()["reduceMotion"]["own"] == true);
+        let (went, shown, seen, events) = out_and_in(run, x, w);
+        run.check(
+            "with Reduce motion on, its id fades it out and in where it is, never moving across the screen",
+            own && went && still(&seen, shown) && fading(&seen) && faded_both_ways(&events),
+            json!({ "own": own, "went": went, "shown": format!("{shown:?}"), "seen": brief(&seen), "events": events }),
+        );
+        save_settings(dir, json!({}), None, pid);
+        let off = run.until(|r| r.state()["reduceMotion"]["reduced"] == false);
+        // KDE's animation speed at Instant, as its System Settings saves it.
+        let kdeglobals = dir.join("config/kdeglobals");
+        let _ = std::fs::create_dir_all(dir.join("config"));
+        let _ = std::fs::write(
+            &kdeglobals,
+            "[General]\nColorScheme=BreezeLight\n\n[KDE]\nAnimationDurationFactor=0\n",
+        );
+        let system = run.until(|r| {
+            r.state()["reduceMotion"]["system"] == true && r.state()["reduceMotion"]["own"] == false
+        });
+        let (went, shown, seen, events) = out_and_in(run, x, w);
+        run.check(
+            "with KDE's animations at Instant, its id fades it too, where it is",
+            off && system && went && still(&seen, shown) && fading(&seen) && faded_both_ways(&events),
+            json!({ "off": off, "system": system, "went": went, "shown": format!("{shown:?}"), "seen": brief(&seen), "events": events }),
+        );
+        let _ = std::fs::write(&kdeglobals, "[KDE]\nAnimationDurationFactor=1\n");
+        let normal = run.until(|r| r.state()["reduceMotion"]["reduced"] == false);
+        run.check(
+            "KDE's animations back at their speed: HudKata takes it",
+            normal,
+            run.state()["reduceMotion"].clone(),
+        );
+        let _ = std::fs::remove_file(&kdeglobals);
+    }
+
     fn shift_tab(x: &X) {
         use x11rb::connection::Connection;
         use x11rb::protocol::xtest::ConnectionExt as _;
