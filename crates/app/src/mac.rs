@@ -62,7 +62,11 @@ pub fn main(args: &[String]) -> i32 {
             Err(e) => eprintln!("HudKata Next's HUDs couldn't be carried over: {e}"),
         }
     }
-    let manager = Rc::new(RefCell::new(Manager::new(MacDriver::new(mtm, store()))));
+    let manager = Rc::new(RefCell::new(Manager::new(MacDriver::new(
+        mtm,
+        store(),
+        crate::paths::out_of_sight(),
+    ))));
     let report = std::env::var_os("HUDKATA_REPORT").map(PathBuf::from);
     {
         let manager = manager.clone();
@@ -202,12 +206,17 @@ fn permitted(mtm: MainThreadMarker) -> bool {
         _ => None,
     };
     if let Some(pane) = pane {
-        let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
-        if let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) {
-            NSWorkspace::sharedWorkspace().openURL(&url);
-        }
+        open_privacy(pane);
     }
     false
+}
+
+/// Opens `pane` of Privacy & Security in System Settings (R8.1): `Privacy_Accessibility`, say.
+pub fn open_privacy(pane: &str) {
+    let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
 }
 
 fn ask_accessibility() {

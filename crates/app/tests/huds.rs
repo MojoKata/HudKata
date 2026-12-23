@@ -238,10 +238,23 @@ mod mac {
             passed: true,
             seen: Vec::new(),
         };
+        // A run before this one's windows out of sight gone: none is brought back as it starts.
+        let list = dir.join("out-of-sight.json");
+        let _ = std::fs::remove_file(&list);
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         quit_app("TextEdit");
         sleep(1000);
+        // Asked for a window (R2.4), TextEdit makes an untitled document, not its open panel.
+        let _ = Command::new("defaults")
+            .args([
+                "write",
+                "com.apple.TextEdit",
+                "NSShowAppCentricOpenPanelInsteadOfUntitledFile",
+                "-bool",
+                "false",
+            ])
+            .status();
         let _ = Command::new("open")
             .args(["-a", "TextEdit"])
             .arg(&note)
@@ -331,6 +344,24 @@ mod mac {
             "1 slides it in, where it was",
             back && matches!((again, docked), (Some(a), Some(d)) if near(a, d)),
             json!(format!("{again:?}")),
+        );
+
+        // R10.7: the prefix and TAB show the rolodex, HUD 1's card selected; Esc closes it, nothing
+        // slid.
+        sleep(600);
+        synth::prefix();
+        synth::key(code::TAB, NONE);
+        let open = run.until(|r| {
+            r.state()["rolodex"]["cards"] == json!(["1"]) && r.state()["rolodex"]["selected"] == "1"
+        });
+        sleep(500);
+        run.shot("rolodex", (0.0, 0.0, 1440.0, 900.0));
+        synth::key(code::ESCAPE, NONE);
+        let closed = run.until(|r| r.state()["rolodex"].is_null());
+        run.check(
+            "the prefix and TAB show the rolodex, HUD 1 selected; Esc closes it",
+            open && closed && run.shown("1") == Some(true),
+            run.state()["rolodex"].clone(),
         );
 
         // R2.6, R4.9: the tab resizes it, centered on its edge; its own right edge doesn't.
@@ -741,8 +772,9 @@ mod mac {
             }
         }
 
-        // R2.3, R2.4: its window closed, a HUD's id says it has gone; the document opened again, its id
-        // finds it and slides it in from its edge.
+        // R2.3, R2.4: its window closed, TextEdit still running with none, a HUD's id asks it for a
+        // window, as a click on its Dock icon does, and slides the one it makes in; that closed too,
+        // the document opened again, its id finds it and slides it in from its edge.
         activate("TextEdit");
         run.bind(code::UP, "1");
         let closed = windows::focused_window(text).is_some_and(windows::close);
@@ -751,18 +783,20 @@ mod mac {
         id_key(1);
         let said = |r: &Run| {
             r.state()["events"].as_array().is_some_and(|e| {
-                e.iter().any(|x| {
-                    x.as_str()
-                        .is_some_and(|s| s.contains("its window has gone"))
-                })
+                e.iter()
+                    .any(|x| x.as_str().is_some_and(|s| s.contains("asked for a window")))
             })
         };
-        let noticed = run.until(said);
+        let asked = run.until(said);
+        let given = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true));
         run.check(
-            "its window closed, its id says it has gone",
-            lost && noticed,
+            "its window closed, its id asks TextEdit for a window and slides it in",
+            lost && asked && given,
             run.hud("1"),
         );
+        sleep(800);
+        let closed = windows::focused_window(text).is_some_and(windows::close);
+        let _ = closed && run.until(|r| r.hud("1")["bound"] == false);
         let _ = Command::new("open")
             .args(["-a", "TextEdit"])
             .arg(&note)
@@ -823,6 +857,71 @@ mod mac {
         // R7.3, R10.4: Cmd+Q in HUD mode quits, every window back first.
         let out = run.press_id(5, false) && run.until(|_| windows::app_hidden(text));
         run.check("HUD 5 slides out", out, run.hud("5"));
+
+        // R2.7: killed (SIGKILL) with HUD 5 out of sight, TextEdit stays hidden, written down; started
+        // again, it is brought back into view first, then HUD 5 takes it back out of sight (R2.8).
+        let written = || {
+            std::fs::read_to_string(&list)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.as_array().cloned())
+                .is_some_and(|a| a.iter().any(|e| e["pid"] == text && e["appHidden"] == true))
+        };
+        let killed = run.app.take().is_some_and(|mut child| {
+            let _ = Command::new("kill")
+                .args(["-KILL", &child.id().to_string()])
+                .status();
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            while Instant::now() < end {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return true;
+                }
+                sleep(100);
+            }
+            let _ = child.kill();
+            false
+        });
+        sleep(600);
+        run.check(
+            "killed (SIGKILL) with HUD 5 out of sight, TextEdit stays hidden, written down",
+            killed && windows::app_hidden(text) && written(),
+            json!({ "killed": killed, "list": std::fs::read_to_string(&list).ok() }),
+        );
+        run.start_app();
+        // TextEdit shown again, as Accessibility has it, before HUD 5 takes it back: watched closely,
+        // as HUD 5 hides it again soon after (R2.8).
+        let shown_again = {
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            let mut seen = false;
+            while !seen && Instant::now() < end && run.shown("5") != Some(false) {
+                seen = !windows::app_hidden(text);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            seen
+        };
+        let taken = run.until(|r| r.hud("5")["bound"] == true && r.shown("5") == Some(false));
+        let events: Vec<String> = run.state()["events"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| e.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let back = events.iter().position(|e| e.contains("back into view"));
+        let hud = events
+            .iter()
+            .position(|e| e.starts_with("HUD 5 as HudKata starts"));
+        run.check(
+            "started again, TextEdit is shown again first, then HUD 5 takes it out of sight",
+            shown_again
+                && taken
+                && back.is_some()
+                && back < hud
+                && windows::app_hidden(text)
+                && written(),
+            json!({ "shownAgain": shown_again, "taken": taken, "events": events }),
+        );
         synth::prefix();
         synth::key(code::Q, CGEventFlags::MaskCommand);
         let ended = {
@@ -924,6 +1023,41 @@ mod mac {
                 json!({ "closed": closed, "settings": written }),
             );
         }
+
+        // R2.4: a launcher for TextEdit, set up by a saved request (as Settings saves one); TextEdit
+        // quit; the launcher's id starts TextEdit and slides its window in.
+        run.start_app();
+        let up = run.until(|r| r.state() != Value::Null);
+        quit_app("TextEdit");
+        let quit = run.until(|_| pid_of("TextEdit").is_none());
+        let _ = std::fs::create_dir_all(dir.join("requests"));
+        let _ = std::fs::write(
+            dir.join("requests/1.json"),
+            json!([{ "kind": "launcher", "id": "9", "app": "com.apple.TextEdit", "name": "TextEdit" }])
+                .to_string(),
+        );
+        if let Some(child) = &run.app {
+            let _ = Command::new("kill")
+                .args(["-HUP", &child.id().to_string()])
+                .status();
+        }
+        let made = run.until(|r| r.hud("9")["startApp"] == true && r.hud("9")["bound"] == false);
+        run.check(
+            "a launcher for TextEdit, saved, is a HUD with no window that starts its app",
+            up && quit && made,
+            run.hud("9"),
+        );
+        synth::prefix();
+        id_key(9);
+        let started = run.until(|_| pid_of("TextEdit").is_some());
+        let slid = run.until(|r| r.hud("9")["bound"] == true && r.shown("9") == Some(true));
+        run.check(
+            "its id starts TextEdit and slides its window in",
+            started && slid,
+            json!({ "hud": run.hud("9"), "events": run.state()["events"] }),
+        );
+        let stopped = run.stop_app();
+        run.check("HudKata quits", stopped, json!(null));
 
         let mut errors = String::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

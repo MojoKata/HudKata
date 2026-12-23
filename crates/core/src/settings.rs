@@ -2,7 +2,9 @@
 //! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix, written by
 //! the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
 //! window, each save's in a file of its own in `requests/`, which HudKata takes (renames, reads and
-//! removes) and makes once, as if chosen from a HUD's menu (R10.3). Starting at login isn't here:
+//! removes) and makes once: a launcher made (a HUD with no window yet, R2.4), the edge, the display
+//! and the pin as if chosen from a HUD's menu (R10.3), the rest (a slide's duration, sliding out when
+//! the focus leaves, the title pattern, starting its app) set. Starting at login isn't here:
 //! it lives in the system (an autostart entry, a login item), which the window reads and sets.
 
 use serde::{Deserialize, Serialize};
@@ -49,25 +51,78 @@ pub enum Request {
         /// Whether it is to be pinned.
         pinned: bool,
     },
+    /// How long its slide is to take (R4.3).
+    Duration {
+        /// The HUD's id.
+        id: String,
+        /// In milliseconds, 0 to 1000: 0, at once.
+        ms: u32,
+    },
+    /// Whether it is to slide out when the focus leaves its window (R4.7).
+    SlideOut {
+        /// The HUD's id.
+        id: String,
+        /// Whether it is to.
+        on: bool,
+    },
+    /// Its title pattern (R2.3): set by hand, or, none, learned again from the titles its window
+    /// shows.
+    Pattern {
+        /// The HUD's id.
+        id: String,
+        /// The pattern; none or empty, learned.
+        pattern: Option<String>,
+    },
+    /// Whether its id starts its app when the app isn't running (R2.4).
+    StartApp {
+        /// The HUD's id.
+        id: String,
+        /// Whether it is to.
+        on: bool,
+    },
+    /// A launcher (R2.4): a HUD with no window yet, known by its app (and its title pattern), its
+    /// app started when it isn't running; made on the top edge of the main display, its slide's
+    /// duration and sliding out the defaults, unless the requests after it say otherwise. A HUD
+    /// with no window already at `id` is given this app instead; one with a window stays as it is.
+    Launcher {
+        /// The HUD's id.
+        id: String,
+        /// The app: its bundle id on macOS, its desktop entry's id on Linux.
+        app: String,
+        /// The app's name, as the user knows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
 }
 
 impl Request {
     /// The HUD it is for, if its id is one HudKata knows.
     pub fn id(&self) -> Option<HudId> {
-        let (Request::Edge { id, .. } | Request::Display { id, .. } | Request::Pin { id, .. }) =
-            self;
+        let (Request::Edge { id, .. }
+        | Request::Display { id, .. }
+        | Request::Pin { id, .. }
+        | Request::Duration { id, .. }
+        | Request::SlideOut { id, .. }
+        | Request::Pattern { id, .. }
+        | Request::StartApp { id, .. }
+        | Request::Launcher { id, .. }) = self;
         id.chars().next().and_then(HudId::from_char)
     }
 
     /// The menu choice that makes it, if its id and edge are ones HudKata knows; for Pin, whose
     /// choice turns the pin over, `pinned` is whether the HUD is pinned now, and there is none when
-    /// it already is as asked.
+    /// it already is as asked. The rest have no menu choice: they are set.
     pub fn choice(&self, pinned: bool) -> Option<Choice> {
         let id = self.id()?;
         match self {
             Request::Edge { edge, .. } => Some(Choice::Edge(id, Edge::from_name(edge)?)),
             Request::Display { display, .. } => Some(Choice::Display(id, display.clone())),
             Request::Pin { pinned: to, .. } => (*to != pinned).then_some(Choice::Pin(id)),
+            Request::Duration { .. }
+            | Request::SlideOut { .. }
+            | Request::Pattern { .. }
+            | Request::StartApp { .. }
+            | Request::Launcher { .. } => None,
         }
     }
 }
@@ -213,6 +268,50 @@ mod tests {
         ];
         assert_eq!(read_requests(&write_requests(&r)), r);
         assert!(write_requests(&r).contains(r#""kind": "pin""#));
+        let r = vec![
+            Request::Duration {
+                id: "A".into(),
+                ms: 0,
+            },
+            Request::SlideOut {
+                id: "A".into(),
+                on: false,
+            },
+            Request::Pattern {
+                id: "A".into(),
+                pattern: Some("* — Mail".into()),
+            },
+            Request::Pattern {
+                id: "A".into(),
+                pattern: None,
+            },
+            Request::StartApp {
+                id: "A".into(),
+                on: true,
+            },
+            Request::Launcher {
+                id: "A".into(),
+                app: "org.kde.kwrite.desktop".into(),
+                name: Some("KWrite".into()),
+            },
+        ];
+        assert_eq!(read_requests(&write_requests(&r)), r);
+        for q in &r {
+            assert_eq!(q.id(), HudId::from_char('A'));
+            assert_eq!(q.choice(false), None, "set, not chosen");
+        }
+        assert!(write_requests(&r).contains(r#""kind": "startApp""#));
+        assert!(write_requests(&r).contains(r#""kind": "launcher""#));
+        // A launcher as a test writes it, with no name.
+        let text = r#"[{"kind":"launcher","id":"2","app":"com.apple.TextEdit"}]"#;
+        assert_eq!(
+            read_requests(text),
+            vec![Request::Launcher {
+                id: "2".into(),
+                app: "com.apple.TextEdit".into(),
+                name: None
+            }]
+        );
         assert_eq!(read_requests("{"), vec![]);
     }
 }

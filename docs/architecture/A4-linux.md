@@ -34,10 +34,16 @@ slide.
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
-- **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode and the
-  id picker take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw events reach it
-  during its own grab too (2.0's didn't), and leaves a modifier's own key presses to the prefix, as
-  the Mac never sends them as keys. A window is known to the core by its client window's X id, which
+- **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode, the id
+  picker and the rolodex take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw
+  events reach it during its own grab too (2.0's didn't), the X server's times on them, and leaves a modifier's own key presses to the prefix, as
+  the Mac never sends them as keys. The prefix's taps are timed by the time the X server stamped
+  each key with (its 32-bit milliseconds read as one clock, across their wrap), never by when the
+  core gets to it: HudKata draws on the thread that reads the keys, so a sector's label or the rings
+  drawn between a tap's press and its release can hold the release back past a tap's 250 ms, and a
+  quick Ctrl, Ctrl was missed (linux_huds's "the prefix again closes it", now and then on a busy
+  runner, Dec 22). The end-to-end tests' taps are timed by the X server too, XTEST holding each
+  event back as asked. A window is known to the core by its client window's X id, which
   lasts as long as the window does. Popup menus (the HUD window's, a sector's, a tab's) are HudKata's
   own panels, navy with a lit row, holding the mouse and keyboard while open: at the mouse, kept in
   the usable part (`_NET_WORKAREA`, a panel's strut left out) of the display under it; if another
@@ -57,10 +63,48 @@ slide.
   let it: the driver waits for the change, no more than 150 ms (an app may refuse a size). A HUD's
   frame keeps its one panel, moved and drawn again, so a tab being dragged keeps the pointer, and of
   a run of the pointer's moves only the last is taken, as a drag asks for the whole drag so far.
+- **The rolodex** (R10.7, `crates/linux/src/rolodex.rs`): `tiny-skia` has only affine transforms, so
+  each card is drawn in thin upright strips, about 6 pixels wide, each with an affine map of its own
+  from the core's stage (`crates/core/src/rolodex.rs`): a card turned about its upright middle keeps
+  its upright lines upright, so a strip's map is exact across and within a fraction of a pixel down,
+  and together they make the perspective; each reaches a little over the next, so no seam shows, and
+  a card that fades is drawn whole in a scratch pixmap and laid on at its fade once, so the overlaps
+  don't show as stripes. Each card's look is made as the rolodex opens, sized as it shows in front:
+  its window's picture, made that size on the X server through XRender from the pixmap HudKata
+  holds, smoothed by a tent filter as wide as making it smaller needs (`convolution`, `picture.rs`'s
+  `tent`), so only the small picture is read and a large window isn't aliased; or its app's icon on
+  navy, the one last seen on its window, else, for a launcher not started yet or after a restart, the
+  one its desktop file names (`icons.rs`, by the app's desktop entry id or `WM_CLASS`); and a roll is drawn a frame at a time at the overlay's rate (`slide.rs`'s `FRAME`), in one
+  canvas and one buffer of the X server's pixels kept while it shows, one chain of frames however
+  many rolls. Two override-redirect panels show it: the backdrop, the display's size, black at 55%,
+  which the X server fills from its background, so it costs nothing to draw; and the cards' panel
+  over it, only as large as the stack can reach, which takes the keyboard with a grab, as the id
+  picker does. Both are raised with HudKata's other windows over a desktop's panel mapped while it
+  shows, highest of them.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
-  X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
-  a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a
-  real desktop shows (the feel, the slide on real hardware) is checked on the owner's machine.
+  X11; #54). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on a virtual display,
+  here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a real desktop shows
+  (the feel, the slide on real hardware) is checked on the owner's machine.
+- **The second set-up** is Linux Mint's current release, Mint 27 "Adrien" (on Ubuntu 26.04.1 LTS),
+  with the latest KDE Plasma it can run on X11, Plasma 6.6's KWin (`kwin-x11` 6.6.4; #59). Mint has
+  no KDE edition: KWin is installed on top, and its archive has KWin and the frameworks it needs but
+  not the Plasma desktop (`plasma-desktop`), nor a window decoration (Breeze's or Aurorae), so
+  KWin draws no title bars there (`_NET_FRAME_EXTENTS` all 0). It is the same driver, tested by the
+  same tests in a container of Mint's own image (`tests/linux/mint27.Dockerfile`), on CI's
+  `linux-mint` job and with `HUDKATA_DISTRO=mint27 scripts/linux.sh`.
+- **What KWin 6.6 does differently** (Mint 27, the X11 calls, Dec 22): what A4.1 relies on is
+  as on 5.24: a window goes wherever it's asked, past every edge; minimizing and activating, the
+  focus away and back, XInput 2's raw keys, the picture through Composite (about 11 ms in the
+  container), the slide (16 frames 16.7 ms apart, the longest 16.8 ms), parking past the display
+  and leaving the taskbar, and staying docked. What differs is the apps: KDE Frameworks 6's
+  (KWrite) set no `_NET_WM_ICON`, naming their desktop file instead (`_KDE_NET_WM_DESKTOP_FILE`,
+  `_GTK_APPLICATION_ID`), from which Plasma 6's taskbar finds the icon. So HUD mode, which shows a
+  HUD's app's icon (R10.3), finds it the same way when the window carries none
+  (`crates/linux/src/icons.rs`): the desktop file the window names, or its `WM_CLASS`; its `Icon=`;
+  that icon's PNG in the user's icon theme (KDE's `kdeglobals`), Breeze or hicolor, or among the
+  `pixmaps`, the largest up to 256 pixels. An icon a theme has only as SVG isn't found: drawing SVG
+  needs a library HudKata doesn't carry. KWrite also opens larger (1152 by 648, 60% of the display,
+  against 648 by 515 on 5.24), which changes nothing HudKata does.
 
 A4.2. **Wayland.** A Wayland client can't move another client's window or see it, and has no global
 hotkeys of its own. So:
@@ -79,7 +123,11 @@ hotkeys of its own. So:
   none of it is there, HudKata says so when a HUD is bound.
 
 A4.3. **Knowing a window again** (R2.3). While it lives: on X11 its XID, with `_NET_WM_PID` and the
-process's start time; under KWin the script's `window.internalId`, a UUID, and under GNOME
+process's start, as clock ticks since the boot (`/proc/PID/stat`) with the boot's id
+(`/proc/sys/kernel/random/boot_id`), never as a time of day: the boot's time of day (`btime`) is
+worked out from the clock as it is now, so NTP stepping the clock would move it, and a live process
+would look gone. A window left out of sight (R2.7) whose process still owns its XID, with its title,
+is that process's though the start should not match. Under KWin the script's `window.internalId`, a UUID, and under GNOME
 `Meta.Window.get_id()`, both kept by the compositor, which outlives HudKata. Once it has gone: the app
 id or `WM_CLASS`, then `WM_WINDOW_ROLE`, which ICCCM's session management defines for knowing a
 window again, then the title, then the last shown frame.

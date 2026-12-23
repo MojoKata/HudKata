@@ -31,8 +31,14 @@ mod linux {
     const UP: u32 = 0xff52;
     const RETURN: u32 = 0xff0d;
     const ONE: u32 = 0x31;
+    const TWO: u32 = 0x32;
     const ALT_L: u32 = 0xffe9;
     const SCROLL_LOCK: u32 = 0xff14;
+    const DOWN: u32 = 0xff54;
+    const TAB: u32 = 0xff09;
+    const SHIFT_L: u32 = 0xffe1;
+    const ESCAPE: u32 = 0xff1b;
+    const BACKSPACE: u32 = 0xff08;
     const SETTINGS: &str = "HudKata Settings";
 
     struct Run {
@@ -75,6 +81,25 @@ mod linux {
             }
             false
         }
+
+        /// Waits until HUD mode is `open`, or not: whether it was.
+        fn mode(&self, open: bool) -> bool {
+            self.until(|r| r.state()["modeOpen"] == open)
+        }
+
+        /// Waits until HudKata has taken `prefix` as the prefix, from the settings (its note says
+        /// so last): whether it did.
+        fn prefix_is(&self, prefix: &str) -> bool {
+            let want = format!("settings: prefix {prefix}");
+            self.until(|r| {
+                r.state()["events"].as_array().is_some_and(|e| {
+                    e.iter()
+                        .rev()
+                        .find_map(|n| n.as_str().filter(|n| n.starts_with("settings: ")))
+                        == Some(want.as_str())
+                })
+            })
+        }
     }
 
     fn sleep(ms: u64) {
@@ -92,12 +117,25 @@ mod linux {
         double(x, CONTROL_L);
     }
 
-    /// A double tap of `keysym`.
+    /// A double tap of `keysym`, timed by the X server (each tap 40 ms, 120 ms apart), whatever
+    /// keeps this test from running: done once the server has typed it.
     fn double(x: &X, keysym: u32) {
-        tap(x, keysym);
-        sleep(120);
-        tap(x, keysym);
-        sleep(300);
+        if let Some(code) = keys::code_of(x, keysym) {
+            let _ = keys::taps(x, code, 2);
+        }
+    }
+
+    /// Activates `w`, and waits until it is the active window: whether it was.
+    fn activate(x: &X, w: Window) -> bool {
+        let _ = x.activate(w);
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if x.active() == Some(w) {
+                return true;
+            }
+            sleep(50);
+        }
+        false
     }
 
     /// Writes `settings`, and `requests` in a file of their own, as the Settings window would, and
@@ -168,6 +206,74 @@ mod linux {
             g.width as f64,
             g.height as f64,
         ))
+    }
+
+    /// What the Settings window says it shows (`HUDKATA_SETTINGS_REPORT`): its tab, the HUD chosen,
+    /// the HUDs changed, and where its controls are.
+    fn shows(dir: &Path) -> Value {
+        std::fs::read_to_string(dir.join("settings-report.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// Waits until the Settings window shows what `f` asks: whether it did.
+    fn shows_until(dir: &Path, mut f: impl FnMut(&Value) -> bool) -> bool {
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if f(&shows(dir)) {
+                return true;
+            }
+            sleep(100);
+        }
+        false
+    }
+
+    /// Where the Settings window `w`'s control `name` is on the screen, as it reports it: its middle,
+    /// moved by `dx` pixels from its left edge's middle if given.
+    fn control(
+        x: &X,
+        w: Window,
+        dir: &Path,
+        name: &str,
+        from_left: Option<f64>,
+    ) -> Option<(f64, f64)> {
+        let (wx, wy, _, _) = client_rect(x, w)?;
+        let r = shows(dir)["places"][name].as_array()?.clone();
+        let n = |i: usize| r.get(i).and_then(Value::as_f64);
+        let (rx, ry, rw, rh) = (n(0)?, n(1)?, n(2)?, n(3)?);
+        Some(match from_left {
+            Some(dx) => (wx + rx + dx, wy + ry + rh / 2.0),
+            None => (wx + rx + rw / 2.0, wy + ry + rh / 2.0),
+        })
+    }
+
+    /// The color at (`px`, `py`) of the Settings window `w`'s own area, in `p`, its top-level
+    /// window's picture.
+    fn pixel(
+        x: &X,
+        w: Window,
+        p: &hudkata_linux::picture::Picture,
+        px: f64,
+        py: f64,
+    ) -> Option<[u8; 3]> {
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let top = x.top_level(w)?;
+        let t = x
+            .conn
+            .translate_coordinates(w, top, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let (ix, iy) = (
+            (px + t.dst_x as f64) as usize,
+            (py + t.dst_y as f64) as usize,
+        );
+        if ix >= p.size.0 as usize || iy >= p.size.1 as usize {
+            return None;
+        }
+        let k = (iy * p.size.0 as usize + ix) * 4;
+        Some([p.pixels[k + 2], p.pixels[k + 1], p.pixels[k]])
     }
 
     /// The Settings window's button `n` from the right (0, Save; 1, Discard): where to click it.
@@ -428,6 +534,7 @@ mod linux {
         Command::new(APP)
             .env("HUDKATA_REPORT", report)
             .env("HUDKATA_STORE", dir.join("kept.json"))
+            .env("HUDKATA_SETTINGS_REPORT", dir.join("settings-report.json"))
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .stdout(file(format!("hudkata-{n}.log")))
             .stderr(file(format!("hudkata-{n}.err")))
@@ -441,9 +548,17 @@ mod linux {
         let report = dir.join("report.json");
         let _ = std::fs::remove_file(&report);
         // A run before this one's HUDs and settings gone: HudKata starts afresh.
-        for f in ["kept.json", "settings.json"] {
+        // The windows out of sight are listed for the display (R2.7): `out-of-sight_99.json` for `:99`.
+        let list = dir.join(format!(
+            "out-of-sight{}.json",
+            std::env::var("DISPLAY")
+                .unwrap_or_default()
+                .replace([':', '/'], "_")
+        ));
+        for f in ["kept.json", "settings.json", "settings-report.json"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
+        let _ = std::fs::remove_file(&list);
         for d in ["requests", "config"] {
             let _ = std::fs::remove_dir_all(dir.join(d));
         }
@@ -495,10 +610,9 @@ mod linux {
         );
 
         // R2.2, R10.4: Ctrl, Ctrl and ↑ bind KWrite to the top; its id picker opens; Return closes it.
-        let _ = x.activate(w);
-        sleep(400);
+        activate(&x, w);
         prefix(&x);
-        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        let opened = run.mode(true);
         run.check(
             "Ctrl, Ctrl opens HUD mode",
             opened,
@@ -511,6 +625,18 @@ mod linux {
             "↑ binds it to the top, docked",
             bound && docked,
             json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
+        );
+        // R2.3: its title pattern, learned from its window's title: seen once, the title itself.
+        let learned = run.until(|r| {
+            r.hud("1")["pattern"]
+                .as_str()
+                .is_some_and(|p| p.contains("note.txt"))
+                && r.hud("1")["patternSet"] == false
+        });
+        run.check(
+            "its title pattern starts as its window's title",
+            learned,
+            json!({ "pattern": run.hud("1")["pattern"], "title": x.title(w) }),
         );
         let picking = run.until(|r| r.state()["picking"] == "1");
         run.check(
@@ -528,9 +654,9 @@ mod linux {
 
         // R3.2: Ctrl, Ctrl and 1 slide it out, parked past the display and unlisted; again, back in.
         sleep(600);
-        let _ = x.activate(w);
-        sleep(300);
+        activate(&x, w);
         prefix(&x);
+        let opened = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|r| r.hud("1")["shown"] == false)
             && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
@@ -538,17 +664,18 @@ mod linux {
         let unlisted = x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR);
         run.check(
             "its id slides it out, parked past the display, out of the taskbar",
-            out && unlisted,
-            json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w) }),
+            opened && out && unlisted,
+            json!({ "opened": opened, "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w) }),
         );
         sleep(600);
         prefix(&x);
+        let opened = run.mode(true);
         tap(&x, ONE);
         let back = run.until(|r| r.hud("1")["shown"] == true)
             && run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw && f.y.abs() < 2.0));
         run.check(
             "again, it slides back in, docked at the top",
-            back && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR),
+            opened && back && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR),
             json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
         );
 
@@ -641,7 +768,7 @@ mod linux {
         });
         if let Some((hx, hy, hw, hh)) = spot {
             click(&x, (hx + hw / 2.0, hy + hh / 2.0));
-            let opened = run.until(|r| r.state()["modeOpen"] == true);
+            let opened = run.mode(true);
             run.check(
                 "a click on the HUD window opens HUD mode",
                 opened,
@@ -666,13 +793,15 @@ mod linux {
             );
             point(&x, (hx - 600.0, hy - 400.0));
             prefix(&x);
-            let closed = run.until(|r| r.state()["modeOpen"] == false);
+            let closed = run.mode(false);
             run.check(
                 "the prefix again closes it",
                 closed,
                 run.state()["modeOpen"].clone(),
             );
         }
+
+        rolodex(&mut run, &x, &dir, w);
 
         // R7.2: Settings… in the HUD window's menu opens the Settings window, drawn; chosen again, the
         // same window comes to the front. Start at login was turned on elsewhere: its box says so.
@@ -696,6 +825,23 @@ mod linux {
             one && picture.as_ref().is_some_and(|p| p.colors(16) > 4),
             json!({ "chose": chose, "one": one, "windows": settings_windows(&x).len(), "size": picture.as_ref().map(|p| [p.size.0, p.size.1]), "colors": picture.as_ref().map(|p| p.colors(16)) }),
         );
+        // R7.2: on its Settings tab, told the HUD whose window had the focus, and on it.
+        let args = shown
+            .and_then(|s| x.pid(s))
+            .and_then(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).ok())
+            .map(|a| {
+                a.split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let on = shows_until(&dir, |v| v["tab"] == "settings" && v["chosen"] == "1");
+        run.check(
+            "it opens on its Settings tab, on the HUD whose window had the focus",
+            on && args.ends_with(&["settings".into(), "--hud".into(), "1".into()]),
+            json!({ "args": args, "shows": shows(&dir) }),
+        );
         let _ = x.activate(w);
         sleep(400);
         let again = center.is_some_and(|at| choose_settings(&x, at));
@@ -717,9 +863,62 @@ mod linux {
             json!({ "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists() }),
         );
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
-        let save = settings_windows(&x)
-            .first()
-            .and_then(|s| settings_button(&x, *s, 0.0));
+        let window = settings_windows(&x).first().copied();
+        // R7.2: the HUDs tab: the id picker, HUD 1's piece in its color and chosen, the ids no HUD
+        // has dim; its fields. Its slide set to 0 ms and to stay when the focus leaves: HUD 1 lit
+        // as changed.
+        let mut changed = false;
+        if let Some(s) = window {
+            let _ = shows_until(&dir, |v| v["places"]["tab.huds"].is_array());
+            if let Some(at) = control(&x, s, &dir, "tab.huds", None) {
+                click(&x, at);
+            }
+            let huds_tab = shows_until(&dir, |v| {
+                v["tab"] == "huds" && v["places"]["picker"].is_array()
+            });
+            sleep(800);
+            let picture = hudkata_linux::picture::picture(&x, s).ok();
+            if let Some(p) = &picture {
+                let _ = p.save_png(&dir.join("settings-huds.png"));
+            }
+            // Beside each id's text, in its piece: 1's, HUD 1's, and 2's, no HUD's.
+            let at = |c: char| {
+                let r = shows(&dir)["places"]["picker"].as_array()?.clone();
+                let n = |i: usize| r.get(i).and_then(Value::as_f64);
+                let scale = n(2)? / ((hudkata_core::picker::RADIUS + 2.0) * 2.0);
+                let (cx, cy) = (n(0)? + n(2)? / 2.0, n(1)? + n(3)? / 2.0);
+                let id = hudkata_core::id::HudId::from_char(c)?;
+                let p = hudkata_core::picker::layout()
+                    .into_iter()
+                    .find(|p| p.id == id)?;
+                pixel(
+                    &x,
+                    s,
+                    picture.as_ref()?,
+                    cx + (p.at.0 - 11.0) * scale,
+                    cy - p.at.1 * scale,
+                )
+            };
+            let (one, two) = (at('1'), at('2'));
+            let sum = |c: [u8; 3]| c.iter().map(|v| *v as u32).sum::<u32>();
+            run.check(
+                "its HUDs tab shows the id picker: HUD 1's id in its color, an id no HUD has dim",
+                huds_tab
+                    && one
+                        .zip(two)
+                        .is_some_and(|(a, b)| a[2] > a[0] && sum(a) > sum(b) + 60),
+                json!({ "shows": shows(&dir), "one": one, "two": two }),
+            );
+            if let Some(at) = control(&x, s, &dir, "slideOut", None) {
+                click(&x, at);
+            }
+            sleep(300);
+            if let Some(at) = control(&x, s, &dir, "duration", Some(1.0)) {
+                click(&x, at);
+            }
+            changed = shows_until(&dir, |v| v["changed"] == json!(["1"]));
+        }
+        let save = window.and_then(|s| settings_button(&x, s, 0.0));
         if let Some(at) = save {
             sleep(600);
             click(&x, at);
@@ -730,6 +929,73 @@ mod linux {
             opened && gone && dir.join("settings.json").exists() && entry.exists(),
             json!({ "opened": opened, "closed": gone, "settings": std::fs::read_to_string(dir.join("settings.json")).ok(), "entry": entry.exists() }),
         );
+        // R4.3, R4.7: what was changed on its HUDs tab, taken by HudKata.
+        let taken = run.until(|r| r.hud("1")["durationMs"] == 0 && r.hud("1")["slideOut"] == false);
+        run.check(
+            "HUD 1's slide set to 0 ms and to stay when the focus leaves, saved, and taken",
+            changed && taken,
+            json!({ "changed": changed, "hud": run.hud("1"), "shows": shows(&dir) }),
+        );
+        // R4.3: at 0 ms, its id shows and hides it at once: in first, if the focus going to the
+        // Settings window took it out.
+        activate(&x, w);
+        if run.hud("1")["shown"] == false {
+            prefix(&x);
+            let _ = run.mode(true);
+            tap(&x, ONE);
+            let _ = run.until(|r| r.hud("1")["shown"] == true);
+            sleep(600);
+        }
+        prefix(&x);
+        let _ = run.mode(true);
+        tap(&x, ONE);
+        let out = run.until(|r| r.hud("1")["shown"] == false);
+        sleep(400);
+        prefix(&x);
+        let _ = run.mode(true);
+        tap(&x, ONE);
+        let back = run.until(|r| r.hud("1")["shown"] == true);
+        let events = run.state()["events"].clone();
+        let at_once = events.as_array().is_some_and(|e| {
+            e.iter()
+                .any(|v| v.as_str().is_some_and(|s| s.contains("at once: 0 ms")))
+                && e.iter().any(|v| {
+                    v.as_str().is_some_and(|s| {
+                        s.contains("in from the top") && s.ends_with(", at once: 0 ms)")
+                    })
+                })
+        });
+        run.check(
+            "at 0 ms, its id hides it and shows it at once",
+            out && back && at_once,
+            json!({ "out": out, "back": back, "events": events }),
+        );
+        // R2.3, R7.2: a title pattern set in Settings is taken, and kept as set by hand.
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([{ "kind": "pattern", "id": "1", "pattern": "*.txt — KWrite" }])),
+            app.id(),
+        );
+        let set = run.until(|r| {
+            r.hud("1")["pattern"] == "*.txt — KWrite" && r.hud("1")["patternSet"] == true
+        });
+        run.check(
+            "a title pattern saved is taken, set by hand",
+            set,
+            run.hud("1"),
+        );
+        // Back to a slide of 200 ms, and sliding out when the focus leaves, for what follows.
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([
+                { "kind": "duration", "id": "1", "ms": 200 },
+                { "kind": "slideOut", "id": "1", "on": true }
+            ])),
+            app.id(),
+        );
+        let _ = run.until(|r| r.hud("1")["durationMs"] == 200 && r.hud("1")["slideOut"] == true);
 
         // R7.2, R3.6, R4.1: saved settings, HudKata told: HUD 1 to the left, Alt, Alt the prefix.
         save_settings(
@@ -777,9 +1043,9 @@ mod linux {
         );
         sleep(400);
         double(&x, ALT_L);
-        let alt = run.until(|r| r.state()["modeOpen"] == true);
+        let alt = run.mode(true);
         double(&x, ALT_L);
-        let _ = run.until(|r| r.state()["modeOpen"] == false);
+        let _ = run.mode(false);
         prefix(&x);
         sleep(800);
         let ctrl_not = run.state()["modeOpen"] == false;
@@ -791,11 +1057,11 @@ mod linux {
 
         // R3.6: Scroll Lock, tapped once, as the prefix.
         save_settings(&dir, json!({ "prefix": "scrolllock" }), None, app.id());
-        sleep(600);
+        let _ = run.prefix_is("Some(Once(ScrollLock))");
         tap(&x, SCROLL_LOCK);
-        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        let opened = run.mode(true);
         tap(&x, SCROLL_LOCK);
-        let closed = run.until(|r| r.state()["modeOpen"] == false);
+        let closed = run.mode(false);
         prefix(&x);
         sleep(800);
         let ctrl_not = run.state()["modeOpen"] == false;
@@ -807,11 +1073,11 @@ mod linux {
 
         // Back to Ctrl, Ctrl.
         save_settings(&dir, json!({ "prefix": "ctrl" }), None, app.id());
-        sleep(400);
+        let _ = run.prefix_is("Some(Twice(Ctrl))");
         prefix(&x);
-        let back = run.until(|r| r.state()["modeOpen"] == true);
+        let back = run.mode(true);
         prefix(&x);
-        let _ = run.until(|r| r.state()["modeOpen"] == false);
+        let _ = run.mode(false);
         run.check("Ctrl, Ctrl is the prefix again", back, json!(null));
 
         // R10.1: a menu needs the keyboard: while another client holds it, none opens.
@@ -840,9 +1106,9 @@ mod linux {
 
         // R7.3, R10.1: Quit HudKata in the HUD window's menu (a right click) brings its window back.
         sleep(400);
-        let _ = x.activate(w);
-        sleep(300);
+        activate(&x, w);
         prefix(&x);
+        let _ = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
         // A desktop's panel along the bottom, mapped after HudKata: the work area ends above it, and
@@ -912,10 +1178,13 @@ mod linux {
         let _ = std::fs::remove_file(&report);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
         sleep(600);
-        let _ = x.activate(w);
-        sleep(300);
-        prefix(&x);
-        tap(&x, ONE);
+        // Taken back out of sight as it starts (R2.8); if shown, its id slides it out.
+        if run.hud("1")["shown"] == true {
+            activate(&x, w);
+            prefix(&x);
+            let _ = run.mode(true);
+            tap(&x, ONE);
+        }
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
         terminate(again.id());
         let ended = ends(&mut again);
@@ -928,8 +1197,163 @@ mod linux {
         if !ended {
             let _ = again.kill();
         }
+
+        // R2.7, R2.8: started again, HUD 1 takes KWrite's window out of sight, written down first;
+        // killed with SIGKILL, it stays out of sight, and so does the list.
+        let listed = |number: Window| {
+            std::fs::read_to_string(&list)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.as_array().cloned())
+                .is_some_and(|a| a.iter().any(|e| e["windowNumber"] == number))
+        };
+        let _ = std::fs::remove_file(&report);
+        let mut third = start(&dir, &report, 2);
+        let out = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false)
+            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let written = listed(w);
+        kill_hard(third.id());
+        let ended = ends(&mut third);
+        sleep(600);
+        let still = frame(&x, w).is_some_and(|f| f.x >= sw) && listed(w);
+        run.check(
+            "HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, written down",
+            out && written && ended && still,
+            json!({ "out": out, "written": written, "ended": ended, "frame": format!("{:?}", frame(&x, w)), "list": std::fs::read_to_string(&list).ok() }),
+        );
+        if !ended {
+            let _ = third.kill();
+        }
+
+        // R2.7: started again, KWrite's window is brought back into view first; then HUD 1 takes it
+        // back out of sight, as after any restart (R2.8), written down again.
+        let _ = std::fs::remove_file(&report);
+        let mut fourth = start(&dir, &report, 3);
+        let taken = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false);
+        let events: Vec<String> = run.state()["events"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| e.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let back = events.iter().position(|e| e.contains("back into view"));
+        let hud = events
+            .iter()
+            .position(|e| e.starts_with("HUD 1 as HudKata starts"));
+        run.check(
+            "started again, it brings KWrite's window back first, then HUD 1 takes it out of sight",
+            taken && back.is_some() && back < hud && listed(w),
+            json!({ "taken": taken, "events": events, "list": std::fs::read_to_string(&list).ok() }),
+        );
+
+        // R2.7: killed again, its HUDs' file gone too: the list alone brings KWrite's window back into
+        // view, in the taskbar again, and is left empty.
+        kill_hard(fourth.id());
+        let ended = ends(&mut fourth);
+        if !ended {
+            let _ = fourth.kill();
+        }
+        let _ = std::fs::remove_file(dir.join("kept.json"));
+        let _ = std::fs::remove_file(&report);
+        let mut fifth = start(&dir, &report, 4);
+        let up = run.until(|r| r.state()["hudWindow"].is_array());
+        let visible = run.until(|_| {
+            frame(&x, w).is_some_and(|f| f.x < sw)
+                && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR)
+        });
+        let emptied = run.until(|_| {
+            std::fs::read_to_string(&list)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .is_some_and(|v| v.as_array().is_some_and(|a| a.is_empty()))
+        });
+        run.check(
+            "killed again, its HUDs gone too: started again, KWrite's window is back in view, in the taskbar, the list empty",
+            ended && up && visible && emptied,
+            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)), "states": x.states(w), "list": std::fs::read_to_string(&list).ok() }),
+        );
+        terminate(fifth.id());
+        if !ends(&mut fifth) {
+            let _ = fifth.kill();
+        }
+
+        // R2.4: a launcher for KWrite, set up by a saved request (as Settings saves one); KWrite
+        // closed; the launcher's id starts KWrite, from its desktop entry, and slides its window in,
+        // docked at the top. HUD 1 went with the HUDs' file above, so KWrite's window is only closed.
+        let _ = std::fs::remove_file(&report);
+        let mut sixth = start(&dir, &report, 5);
+        let up = run.until(|r| r.state()["hudWindow"].is_array());
+        let first_kwrite = kwrite.id();
+        let _ = kwrite.kill();
+        let _ = kwrite.wait();
+        let lost = run.until(|_| frame(&x, w).is_none());
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([{
+                "kind": "launcher",
+                "id": "2",
+                "app": "org.kde.kwrite.desktop",
+                "name": "KWrite"
+            }])),
+            sixth.id(),
+        );
+        let made = run.until(|r| {
+            r.hud("2")["bound"] == false
+                && r.hud("2")["startApp"] == true
+                && r.hud("2")["app"] == "org.kde.kwrite.desktop"
+        });
+        run.check(
+            "a launcher for KWrite, saved, is a HUD with no window that starts its app",
+            up && lost && made,
+            json!({ "up": up, "lost": lost, "hud2": run.hud("2") }),
+        );
+        let running_before = x
+            .clients()
+            .into_iter()
+            .any(|c| x.title(c).contains("KWrite"));
+        prefix(&x);
+        let _ = run.mode(true);
+        tap(&x, TWO);
+        let bound = run.until(|r| r.hud("2")["bound"] == true && r.hud("2")["shown"] == true);
+        let started = x.clients().into_iter().find(|c| {
+            x.title(*c).contains("KWrite") && x.pid(*c).is_some_and(|p| p != first_kwrite)
+        });
+        let docked = run.until(|_| {
+            started
+                .and_then(|w| frame(&x, w))
+                .is_some_and(|f| f.y.abs() < 2.0 && f.x >= 0.0 && f.x < sw)
+        });
+        let events = run.state()["events"].clone();
+        let said_started = events.as_array().is_some_and(|e| {
+            e.iter().any(|v| {
+                v.as_str()
+                    .is_some_and(|s| s == "HUD 2: its app, org.kde.kwrite.desktop, started")
+            })
+        });
+        run.check(
+            "its id starts KWrite and slides its window in, docked at the top",
+            !running_before && bound && started.is_some() && docked && said_started,
+            json!({
+                "hud": run.hud("2"),
+                "frame": format!("{:?}", started.and_then(|w| frame(&x, w))),
+                "events": events,
+            }),
+        );
+        let second_kwrite = started.and_then(|w| x.pid(w));
+        terminate(sixth.id());
+        if !ends(&mut sixth) {
+            let _ = sixth.kill();
+        }
+        // The KWrite HudKata started, by its process id.
+        if let Some(pid) = second_kwrite {
+            terminate(pid);
+        }
+
         let mut errors = String::new();
-        for n in 0..2 {
+        for n in 0..6 {
             errors +=
                 &std::fs::read_to_string(dir.join(format!("hudkata-{n}.err"))).unwrap_or_default();
         }
@@ -943,6 +1367,232 @@ mod linux {
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-huds.json"), out);
         if run.passed { 0 } else { 1 }
+    }
+
+    /// Shift+TAB, as a keyboard would: Shift held while TAB is tapped.
+    fn shift_tab(x: &X) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xtest::ConnectionExt as _;
+        let Some(shift) = keys::code_of(x, SHIFT_L) else {
+            return;
+        };
+        let _ = x.conn.xtest_fake_input(2, shift, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
+        sleep(60);
+        tap(x, TAB);
+        let _ = x.conn.xtest_fake_input(3, shift, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
+        sleep(60);
+    }
+
+    /// The window of HudKata's named `name`, mapped, if one is.
+    fn named(x: &X, name: &str) -> Option<Window> {
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, MapState};
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.into_iter().find(|c| {
+            let mapped = x
+                .conn
+                .get_window_attributes(*c)
+                .ok()
+                .and_then(|a| a.reply().ok())
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE);
+            let title = x
+                .conn
+                .get_property(false, *c, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 64)
+                .ok()
+                .and_then(|p| p.reply().ok())
+                .map(|p| p.value);
+            mapped && title.as_deref() == Some(name.as_bytes())
+        })
+    }
+
+    fn rolodex_state(run: &Run) -> Value {
+        run.state()["rolodex"].clone()
+    }
+
+    /// R10.7: the rolodex, with a second HUD (another KWrite, at the bottom, slid out): the prefix and
+    /// TAB show every HUD a card, HUD 1 selected, drawn (kept as `rolodex.png`); ↓, Shift+TAB and TAB
+    /// roll it; Enter slides in the HUD selected; Esc, and a click outside the cards, close it; a click
+    /// on a card chooses it. Then HUD 2 is given back, and HUD 1 is in view again, as before.
+    fn rolodex(run: &mut Run, x: &X, dir: &Path, w: Window) {
+        use hudkata_core::rolodex::Stage;
+        let note = dir.join("second.txt");
+        std::fs::write(&note, "A second HudKata test window.\n").expect("the second note");
+        let before = x.clients();
+        let mut second = Command::new("kwrite")
+            .arg(&note)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a second KWrite starts");
+        let w2 = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while Instant::now() < end && found.is_none() {
+                found = x.clients().into_iter().find(|c| !before.contains(c));
+                sleep(50);
+            }
+            found
+        };
+        run.check("a second KWrite's window", w2.is_some(), json!(null));
+        let Some(w2) = w2 else {
+            let _ = second.kill();
+            return;
+        };
+        let _ = x.move_to(w2, 500, 400);
+        sleep(300);
+        activate(x, w2);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, DOWN);
+        let bound = run.until(|r| r.hud("2")["bound"] == true && r.hud("2")["edge"] == "bottom");
+        let _ = run.until(|r| r.state()["picking"] == "2");
+        tap(x, RETURN);
+        let _ = run.until(|r| r.state()["picking"].is_null());
+        sleep(600);
+        activate(x, w2);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, TWO);
+        let out = run.until(|r| r.hud("2")["shown"] == false);
+        run.check(
+            "↓ binds a second KWrite as HUD 2, and its id slides it out",
+            bound && out,
+            run.hud("2"),
+        );
+
+        sleep(600);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, TAB);
+        let open = run.until(|r| {
+            let s = rolodex_state(r);
+            s["cards"] == json!(["1", "2"]) && s["selected"] == "1"
+        });
+        let panel = {
+            let end = Instant::now() + CEILING;
+            let mut p = named(x, hudkata_linux::rolodex::NAME);
+            while p.is_none() && Instant::now() < end {
+                sleep(100);
+                p = named(x, hudkata_linux::rolodex::NAME);
+            }
+            p
+        };
+        sleep(300);
+        let picture = panel.and_then(|p| hudkata_linux::picture::shown(x, p).ok());
+        if let Some(p) = &picture {
+            let _ = p.save_png(&dir.join("rolodex.png"));
+        }
+        run.check(
+            "the prefix and TAB show the rolodex: every HUD a card, HUD 1 selected, drawn",
+            open && !run.state()["modeOpen"].as_bool().unwrap_or(true)
+                && picture.as_ref().is_some_and(|p| p.colors(64) > 16),
+            json!({ "rolodex": rolodex_state(run), "panel": panel, "size": picture.as_ref().map(|p| [p.size.0, p.size.1]), "colors": picture.as_ref().map(|p| p.colors(64)) }),
+        );
+        tap(x, DOWN);
+        let down = run.until(|r| rolodex_state(r)["selected"] == "2");
+        shift_tab(x);
+        let back = run.until(|r| rolodex_state(r)["selected"] == "1");
+        tap(x, TAB);
+        let on = run.until(|r| rolodex_state(r)["selected"] == "2");
+        run.check(
+            "↓ rolls on, Shift+TAB back, TAB on, round the deck",
+            down && back && on,
+            rolodex_state(run),
+        );
+        sleep(400);
+        tap(x, RETURN);
+        let closed = run.until(|r| r.state()["rolodex"].is_null());
+        let shown = run.until(|r| r.hud("2")["shown"] == true)
+            && run.until(|_| frame(x, w2).is_some_and(|f| f.x < x.size.0 as f64));
+        run.check(
+            "Enter closes it and slides in the HUD selected",
+            closed && shown && named(x, hudkata_linux::rolodex::NAME).is_none(),
+            json!({ "hud": run.hud("2"), "frame": format!("{:?}", frame(x, w2)) }),
+        );
+
+        sleep(600);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, TAB);
+        let open = run.until(|r| !r.state()["rolodex"].is_null());
+        tap(x, ESCAPE);
+        let esc = run.until(|r| r.state()["rolodex"].is_null());
+        sleep(400);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, TAB);
+        let again = run.until(|r| !r.state()["rolodex"].is_null());
+        click(x, (20.0, x.size.1 as f64 / 2.0));
+        let outside = run.until(|r| r.state()["rolodex"].is_null());
+        run.check(
+            "Esc closes it, and so does a click outside the cards, nothing slid",
+            open && esc && again && outside && run.hud("2")["shown"] == true,
+            json!({ "hud": run.hud("2"), "rolodex": rolodex_state(run) }),
+        );
+
+        // A click on HUD 2's card, behind HUD 1's: its top left shows past it.
+        sleep(400);
+        activate(x, w2);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, TAB);
+        let _ = run.until(|r| rolodex_state(r)["selected"] == "1");
+        sleep(300);
+        let stage = Stage::on(hudkata_core::geometry::Rect::new(
+            0.0,
+            0.0,
+            x.size.0 as f64,
+            x.size.1 as f64,
+        ));
+        // Its picture is its window's, frame and all, as large as fits its box, on the box's bottom.
+        let size = frame(x, w2).map(|f| (f.w, f.h));
+        let r = stage.fitted(size);
+        let q = stage.quad(&stage.pose(1.0), r);
+        let on_two = stage.project(&stage.pose(1.0), r.x + 20.0, r.y + r.h - 20.0);
+        click(x, on_two);
+        let chose = run.until(|r| r.state()["rolodex"].is_null());
+        let toggled = run.until(|r| r.hud("2")["shown"] == false);
+        run.check(
+            "a click on a card chooses it: HUD 2, with the focus, slides out",
+            chose && toggled,
+            json!({ "at": on_two, "quad": q, "hud": run.hud("2") }),
+        );
+
+        // HUD 2 back in, given back; HUD 1 in view, as before.
+        sleep(600);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, TWO);
+        let _ = run.until(|r| r.hud("2")["shown"] == true);
+        sleep(600);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, BACKSPACE);
+        let gone = run.until(|r| r.hud("2").is_null());
+        let _ = second.kill();
+        let _ = second.wait();
+        sleep(400);
+        if run.hud("1")["shown"] == false {
+            prefix(x);
+            let _ = run.mode(true);
+            tap(x, ONE);
+            let _ = run.until(|r| r.hud("1")["shown"] == true);
+        }
+        let _ = x.activate(w);
+        sleep(600);
+        run.check(
+            "HUD 2 given back, HUD 1 in view again",
+            gone && run.hud("1")["shown"] == true,
+            json!({ "huds": run.state()["huds"] }),
+        );
+    }
+
+    /// Ends `pid` at once, as a crash would (SIGKILL): it brings nothing back.
+    fn kill_hard(pid: u32) {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
     }
 
     /// Asks `pid` to quit, as logging out does (SIGTERM).

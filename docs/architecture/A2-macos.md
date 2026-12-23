@@ -8,12 +8,14 @@ A2.1. **The prefix** (R3).
 
 - **A double tap,** seen by global and local event monitors (`NSEvent.addGlobalMonitorForEvents`, for
   `.flagsChanged` and `.keyDown`), which see other apps' events with Accessibility, and drop nothing:
-  a key between the taps, a tap too long, or two different modifiers reset them. A `.flagsChanged`
-  event's key code tells the left key from the right (`kVK_Command`, `kVK_RightCommand`, and so on),
-  for the side Settings picks. Round 11 opened HUD mode with Cmd, Cmd, Ctrl, Ctrl and Option,
-  Option alike, and Ctrl, Ctrl also brought up macOS's "Do you want to enable Dictation? … press
-  the Control key twice": on a keyboard without a Globe key (the runners'), it is Dictation's
-  default shortcut. Its prompt took the focus, and once closed HUD mode as it opened.
+  a key between the taps, a tap too long, or two different modifiers reset them. A tap is timed by
+  the event's own `timestamp` (a hot key's by `GetEventTime`), not by when the core, busy, gets to
+  it (as on Linux, A4.1). A `.flagsChanged` event's key code tells the left key from the right
+  (`kVK_Command`, `kVK_RightCommand`, and so on), for the side Settings picks. Round 11 opened HUD
+  mode with Cmd, Cmd, Ctrl, Ctrl and Option, Option alike, and Ctrl, Ctrl also brought up macOS's
+  "Do you want to enable Dictation? … press the Control key twice": on a keyboard without a Globe
+  key (the runners'), it is Dictation's default shortcut. Its prompt took the focus, and once
+  closed HUD mode as it opened.
 - **No global hotkeys.** HudKata registers none (`RegisterEventHotKey` would, with no permission;
   macOS 15 refuses one whose only modifiers are Option, or Option and Shift,
   [Apple's forums](https://developer.apple.com/forums/thread/763878)). The proof of concept also tried
@@ -213,6 +215,18 @@ A2.10. **The HUD window and HUD mode** (R10).
   corner, filled, with a 1-point black stroke that neighbors share. The pop, the mark moving into the
   disc (its path animated: the same path, moved and scaled), and the rings springing out are
   `CASpringAnimation`s; going back, an ease-in fade. The app's icon is `NSRunningApplication.icon`.
+- **The rolodex** (R10.7, `crates/macos/src/rolodexui.rs`): a key panel, as the id picker's, over
+  the display under the mouse, its layer black at 55%, holding a Core Animation layer per card with
+  a `CATransform3D` the core makes (`crates/core/src/rolodex.rs`): the turn, the place in depth and
+  the perspective (`m34`, from the eye 2.2 boxes in front of the display) in one matrix, about the
+  middle of the card's box, so Core Animation draws it in true perspective. Its picture is the
+  window alone, cut from its still as the overlay cuts it. A roll is laid out a frame at a time, 60
+  a second, as the core's roll has it, rather than left to Core Animation, which would tween the
+  matrices themselves and not move a card along its path; a card leaving the front fades in a second
+  layer of its own as it comes in at the back. Its keys, clicks and scroll wheel are posted, the
+  wheel toward the user rolling forward whichever way the system is set to scroll
+  (`isDirectionInvertedFromDevice`), as on X11, and a scroll sideways nothing; its panel resigning
+  the keyboard closes it.
 
 A2.11. **The frame** (R4.9). Four small panels, about the overlay's level: one over each of the
 window's three free edges, straddling it where macOS's resize zones are, so the window's own edges

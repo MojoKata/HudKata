@@ -2,7 +2,11 @@
 //! sends to any client that asks, whichever window has the focus, and which take nothing from the
 //! app in front. The modifiers held are followed from the keys' presses and releases, as the core's
 //! prefix wants them: Super as Cmd, Alt as Option; Scroll Lock and Pause, the single-tap prefix's
-//! keys, are reported as themselves.
+//! keys, are reported as themselves. Each change is stamped with the time the X server gave the key
+//! ([`ServerClock`]), so the prefix's taps are timed by when the keys moved, not by when HudKata, busy
+//! drawing, got to them.
+
+use std::time::Duration;
 
 use hudkata_core::prefix::{Modifiers, Solo};
 use x11rb::connection::Connection;
@@ -15,12 +19,12 @@ use crate::x::{Error, X};
 /// What a raw key event says, as the core takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Raw {
-    /// The modifiers held changed.
-    Flags(Modifiers),
+    /// The modifiers held changed, at the key's time.
+    Flags(Modifiers, Duration),
     /// Another key went down.
     KeyDown,
-    /// Scroll Lock or Pause went down (true) or up.
-    Solo(Solo, bool),
+    /// Scroll Lock or Pause went down (true) or up, at the key's time.
+    Solo(Solo, bool, Duration),
     /// A mouse button went down, anywhere.
     Press,
 }
@@ -49,6 +53,27 @@ pub fn solo_sym(key: Solo) -> u32 {
     }
 }
 
+/// The X server's time, its events' milliseconds, which wrap every 49.7 days, as a clock that
+/// doesn't: each time a step from the one before, forward or back (an event stamped a moment before
+/// the last one read), never a wrap.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ServerClock {
+    last: Option<u32>,
+    ms: i64,
+}
+
+impl ServerClock {
+    /// The X server's `time` (an event's), on this clock.
+    pub fn at(&mut self, time: u32) -> Duration {
+        self.ms = match self.last {
+            Some(last) => self.ms + i64::from(time.wrapping_sub(last) as i32),
+            None => i64::from(time),
+        };
+        self.last = Some(time);
+        Duration::from_millis(self.ms.max(0) as u64)
+    }
+}
+
 /// Follows the keys: which modifiers are held, from the raw events.
 pub struct Keys {
     /// Each keycode's first keysym.
@@ -58,6 +83,7 @@ pub struct Keys {
     per: usize,
     min: u8,
     held: Modifiers,
+    clock: ServerClock,
 }
 
 impl Keys {
@@ -86,6 +112,7 @@ impl Keys {
             per,
             min,
             held: Modifiers::NONE,
+            clock: ServerClock::default(),
         })
     }
 
@@ -96,27 +123,33 @@ impl Keys {
             .unwrap_or(0)
     }
 
+    /// The X server's `time`, an event's, as the prefix takes it: every key's on one clock.
+    pub fn at(&mut self, time: u32) -> Duration {
+        self.clock.at(time)
+    }
+
     /// What `e` says, if it is a raw key event.
     pub fn read(&mut self, e: &Event) -> Option<Raw> {
-        let (code, down) = match e {
-            Event::XinputRawKeyPress(k) => (k.detail, true),
-            Event::XinputRawKeyRelease(k) => (k.detail, false),
+        let (code, down, time) = match e {
+            Event::XinputRawKeyPress(k) => (k.detail, true, k.time),
+            Event::XinputRawKeyRelease(k) => (k.detail, false, k.time),
             Event::XinputRawButtonPress(_) => return Some(Raw::Press),
             _ => return None,
         };
         let sym = self.sym(code);
+        let at = self.clock.at(time);
         let h = &mut self.held;
         let which = match sym {
             sym::CONTROL_L | sym::CONTROL_R => &mut h.ctrl,
             sym::SUPER_L | sym::SUPER_R => &mut h.cmd,
             sym::ALT_L | sym::ALT_R | sym::META_L | sym::META_R => &mut h.option,
             sym::SHIFT_L | sym::SHIFT_R => &mut h.shift,
-            sym::SCROLL_LOCK => return Some(Raw::Solo(Solo::ScrollLock, down)),
-            sym::PAUSE => return Some(Raw::Solo(Solo::Pause, down)),
+            sym::SCROLL_LOCK => return Some(Raw::Solo(Solo::ScrollLock, down, at)),
+            sym::PAUSE => return Some(Raw::Solo(Solo::Pause, down, at)),
             _ => return down.then_some(Raw::KeyDown),
         };
         *which = down;
-        Some(Raw::Flags(self.held))
+        Some(Raw::Flags(self.held, at))
     }
 }
 
@@ -151,6 +184,8 @@ impl Keys {
             0xff54 => Key::Down,
             0xff51 => Key::Left,
             0xff53 => Key::Right,
+            // Tab, and Shift+Tab's own keysym (ISO_Left_Tab).
+            0xff09 | 0xfe20 => Key::Tab,
             0x20..=0x7e => Key::Char(char::from(s as u8)),
             _ => Key::Other,
         };
@@ -165,17 +200,34 @@ impl Keys {
     }
 }
 
+/// How long a tap made through XTEST holds its key, and how long from its release to the next tap's
+/// press, in ms by the X server's clock (the end-to-end tests).
+const HOLD: u32 = 40;
+const APART: u32 = 120;
+
 /// Presses and lets go `code` (a keycode) as a keyboard would, through the XTEST extension (the
 /// end-to-end tests).
 pub fn tap(x: &X, code: u8) -> Result<(), Error> {
+    taps(x, code, 1)
+}
+
+/// Taps `code` (a keycode) `times` times as a keyboard would, through the XTEST extension (the
+/// end-to-end tests): each held 40 ms, 120 ms apart. The X server times them, holding each event
+/// back as XTEST asks it to, so a test slowed by a busy machine can't stretch a tap past the
+/// prefix's 250 ms or its taps past its half second. Returns once the server has typed them all.
+pub fn taps(x: &X, code: u8, times: usize) -> Result<(), Error> {
     use x11rb::protocol::xtest::ConnectionExt as _;
     const PRESS: u8 = 2;
     const RELEASE: u8 = 3;
-    for kind in [PRESS, RELEASE] {
-        x.conn.xtest_fake_input(kind, code, 0, x.root, 0, 0, 0)?;
-        x.conn.flush()?;
-        std::thread::sleep(std::time::Duration::from_millis(40));
+    for i in 0..times {
+        let apart = if i == 0 { 0 } else { APART };
+        x.conn
+            .xtest_fake_input(PRESS, code, apart, x.root, 0, 0, 0)?;
+        x.conn
+            .xtest_fake_input(RELEASE, code, HOLD, x.root, 0, 0, 0)?;
     }
+    // A round trip: the server answers once it has typed them.
+    x.conn.get_input_focus()?.reply()?;
     Ok(())
 }
 
@@ -194,4 +246,27 @@ pub fn code_of(x: &X, keysym: u32) -> Option<u8> {
         .chunks(per)
         .position(|c| c.contains(&keysym))
         .map(|i| min + i as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// The X server's times read as one clock: a step forward or back from the last, and on across
+    /// the wrap of its 32-bit milliseconds, never 49.7 days the wrong way.
+    #[test]
+    fn the_server_clock_steps_on_across_its_wrap() {
+        let mut c = ServerClock::default();
+        assert_eq!(c.at(1000), ms(1000));
+        assert_eq!(c.at(1040), ms(1040));
+        assert_eq!(c.at(1030), ms(1030), "a moment before the last");
+        let mut c = ServerClock::default();
+        let start = c.at(u32::MAX - 20);
+        assert_eq!(c.at(19) - start, ms(40), "across the wrap");
+        assert_eq!(c.at(u32::MAX - 10) - start, ms(10), "back across it");
+    }
 }
