@@ -1563,3 +1563,35 @@ fn where_apps_arent_hidden_a_panel_letting_go_writes_nothing() {
     assert!(!calls.iter().any(|c| c.starts_with("hide")), "{calls:?}");
     assert!(!away(&m)[0].app_hidden);
 }
+
+/// R2.7, R6.3.2: the list can't be written as a HUD left on another Space would be put away: it isn't
+/// parked; a window back in view with the list not written is in view all the same, and noted.
+#[test]
+fn not_written_down_a_window_isnt_put_away_and_one_back_is_noted() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    let docked = frame(&m, note);
+    m.driver_mut().away_fails = Some("Input/output error".into());
+    m.driver_mut().win_mut(note).here = false;
+    m.handle(Event::SpaceChanged);
+    wait(&mut m, 300);
+    assert!(hud(&m, '1').shown && frame(&m, note) == docked);
+    assert_eq!(
+        m.driver().notices,
+        vec!["HUD 1: can't remember it out of sight: Input/output error".to_string()]
+    );
+    // Back on its Space: out, then, the list not written, in again.
+    m.driver_mut().win_mut(note).here = true;
+    m.driver_mut().away_fails = None;
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && away(&m).len() == 1);
+    m.driver_mut().away_fails = Some("Input/output error".into());
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "the windows out of sight couldn't be written: Input/output error")
+    );
+}
