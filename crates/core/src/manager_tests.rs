@@ -71,7 +71,39 @@ fn prefix(m: &mut Manager<Fake>) {
     }
 }
 
+/// Lets every HUD's move arrive, the clock on to each arrival in turn and only the arrivals fired:
+/// as a slide run to its end before the user does the next thing.
+fn finish(m: &mut Manager<Fake>) {
+    for _ in 0..100 {
+        let Some(end) = m.driver().moving.values().map(|(_, _, end)| *end).min() else {
+            return;
+        };
+        let f = m.driver_mut();
+        f.now = f.now.max(end);
+        let now = f.now;
+        let due: Vec<Timer> = f
+            .timers
+            .iter()
+            .filter(|(at, t)| *at <= now && matches!(t, Timer::Arrive(_)))
+            .map(|(_, t)| t.clone())
+            .collect();
+        f.timers
+            .retain(|(at, t)| !(*at <= now && matches!(t, Timer::Arrive(_))));
+        for t in due {
+            m.handle(Event::Timer(t));
+        }
+    }
+    panic!("a move never arrived");
+}
+
+/// `k` in HUD mode, and every move it starts let arrive.
 fn key(m: &mut Manager<Fake>, k: Key) {
+    key_only(m, k);
+    finish(m);
+}
+
+/// `k` in HUD mode, its moves left under way.
+fn key_only(m: &mut Manager<Fake>, k: Key) {
     m.handle(Event::ModeKey(KeyPress::plain(k)));
 }
 
@@ -215,7 +247,7 @@ fn an_only_window_slides_out_and_in() {
     press(&mut m, Key::Char('1'));
     let h = hud(&m, '1');
     assert!(!h.shown && h.away == Away::AppHidden);
-    assert!(m.driver().out_of_sight(note) && m.driver().overlay.is_none());
+    assert!(m.driver().out_of_sight(note) && m.driver().overlays.is_empty());
     assert!(m.driver().calls.iter().any(|c| c.starts_with("slide Out")));
     assert!(!m.driver().frames.contains_key(&id('1')));
     press(&mut m, Key::Char('1'));
@@ -477,6 +509,7 @@ fn moving_an_out_of_sight_hud_brings_it_in_capped() {
     bind(&mut m);
     press(&mut m, Key::Char('1'));
     m.handle(Event::Chose(Choice::Edge(id('1'), Edge::Left)));
+    finish(&mut m);
     let f = frame(&m, note);
     assert!(hud(&m, '1').shown);
     assert_eq!((f.w, f.h), (1296.0, 810.0));
@@ -1288,6 +1321,7 @@ fn three_huds() -> (Manager<Fake>, WindowRef, WindowRef) {
 
 fn rkey(m: &mut Manager<Fake>, k: Key) {
     m.handle(Event::RolodexKey(KeyPress::plain(k)));
+    finish(m);
 }
 
 fn selected(m: &Manager<Fake>) -> Option<HudId> {
@@ -1377,7 +1411,9 @@ fn enter_slides_in_the_selected_hud() {
     rkey(&mut m, Key::Return);
     m.handle(Event::RolodexScroll(1));
     m.handle(Event::RolodexClick(Some(id('1'))));
-    assert!(hud(&m, '1').shown && hud(&m, '2').shown);
+    finish(&mut m);
+    // HUD 2 shown, HUD 1 went, one HUD active at a time (R4.10).
+    assert!(!hud(&m, '1').shown && hud(&m, '2').shown);
 }
 
 /// R10.7, R2.4: a click on a card chooses it, as Enter; a HUD whose window has gone is bound again, as
@@ -1387,10 +1423,12 @@ fn a_click_on_a_card_chooses_it() {
     let (mut m, _, second) = three_huds();
     press(&mut m, Key::Tab);
     m.handle(Event::RolodexClick(Some(id('2'))));
+    finish(&mut m);
     assert!(m.rolodex().is_none());
     assert!(hud(&m, '2').shown && !m.driver().out_of_sight(second));
     press(&mut m, Key::Tab);
     m.handle(Event::RolodexClick(Some(id('3'))));
+    finish(&mut m);
     assert!(m.rolodex().is_none());
     assert!(hud(&m, '3').window.is_none(), "still gone: nothing to bind");
     assert!(hud(&m, '3').launching(), "its app asked for a window");
@@ -1410,6 +1448,7 @@ fn a_click_on_a_card_chooses_it() {
         .add_window(MAIL, "Inbox", Rect::new(300.0, 200.0, 500.0, 400.0));
     press(&mut m, Key::Tab);
     m.handle(Event::RolodexClick(Some(id('3'))));
+    finish(&mut m);
     assert!(m.rolodex().is_none());
     let h = hud(&m, '3');
     assert_eq!(h.window, Some(again), "bound again");
@@ -1445,17 +1484,19 @@ fn a_launchers_card_starts_its_app_for_its_huds_duration() {
     assert!(m.driver().calls.contains(&format!("start {KWRITE_APP}")));
     assert!(hud(&m, '2').launching());
     wait(&mut m, 250);
+    finish(&mut m);
     let w = the_window_titled(&m, "Untitled — KWrite");
     let h = hud(&m, '2');
     assert!(h.window == Some(w) && h.shown);
-    assert_eq!(
-        m.driver().durations.last(),
-        Some(&ms(500)),
-        "its own duration"
+    assert!(
+        m.driver().durations.contains(&ms(500)),
+        "its own duration: {:?}",
+        m.driver().durations
     );
     m.driver_mut().focus(KWRITE, Some(w));
     press(&mut m, Key::Tab);
     m.handle(Event::RolodexClick(Some(id('2'))));
+    finish(&mut m);
     assert!(!hud(&m, '2').shown);
     assert_eq!(m.driver().durations.last(), Some(&ms(500)));
     let before = written_before(&m, &format!("hide {KWRITE}")).expect("written before it goes");
@@ -2048,6 +2089,7 @@ fn a_launchers_id_starts_its_app_and_slides_its_window_in() {
     assert!(hud(&m, '2').launching());
     assert!(m.report().contains(r#""launching":true"#));
     wait(&mut m, 250);
+    finish(&mut m);
     let w = the_window_titled(&m, "Untitled — KWrite");
     let h = hud(&m, '2');
     assert_eq!(h.window, Some(w));
@@ -2131,6 +2173,7 @@ fn an_app_started_showing_no_window_is_asked_for_one() {
     assert!(asked(&m));
     let w = the_window_titled(&m, "Untitled — KWrite");
     wait(&mut m, 250);
+    finish(&mut m);
     assert_eq!(hud(&m, '2').window, Some(w));
     assert!(hud(&m, '2').shown);
     assert!(m.driver().notices.is_empty());
@@ -2248,6 +2291,7 @@ fn on_linux_asking_shows_its_minimized_window_else_runs_its_entry() {
         "its minimized window shown"
     );
     wait(&mut m, 250);
+    finish(&mut m);
     assert_eq!(hud(&m, '1').window, Some(min));
     assert!(!m.driver().calls.iter().any(|c| c.starts_with("start ")));
     m.driver_mut().win_mut(min).closed = true;
@@ -2272,11 +2316,13 @@ fn a_launcher_waits_past_a_splash_or_a_dialog() {
     let splash = m.driver_mut().add_window(KWRITE, "KWrite", at);
     m.driver_mut().win_mut(splash).w.secondary = true;
     wait(&mut m, 250);
+    finish(&mut m);
     assert!(hud(&m, '2').window.is_none() && hud(&m, '2').launching());
     let main = m.driver_mut().add_window(KWRITE, "Untitled — KWrite", at);
     let dialog = m.driver_mut().add_window(KWRITE, "Tip of the day", at);
     m.driver_mut().win_mut(dialog).w.secondary = true;
     wait(&mut m, 250);
+    finish(&mut m);
     assert_eq!(
         hud(&m, '2').window,
         Some(main),
@@ -2299,6 +2345,7 @@ fn a_launcher_binds_only_its_apps_windows() {
         .window_apps
         .insert(other, "crx_other.desktop".into());
     wait(&mut m, 250);
+    finish(&mut m);
     let w = the_window_titled(&m, "Untitled — KWrite");
     assert_eq!(
         hud(&m, '2').window,
@@ -2492,6 +2539,7 @@ fn a_hud_whose_app_quit_starts_it_when_set_to() {
     );
     m.driver_mut().add_window(40, "Untitled", at);
     wait(&mut m, 250);
+    finish(&mut m);
     let w = the_window_titled(&m, "note");
     assert_eq!(hud(&m, '1').window, Some(w), "by its title");
     assert_eq!(hud(&m, '1').app, 40);
@@ -2619,10 +2667,11 @@ fn a_launchers_edge_and_display_are_kept_for_its_window() {
     assert!(
         m.events
             .iter()
-            .any(|e| e == "HUD 2: left of main, for when it has its window")
+            .any(|e| e == "HUD 2: left of main, for when it comes in")
     );
     press(&mut m, Key::Char('2'));
     wait(&mut m, 250);
+    finish(&mut m);
     let w = the_window_titled(&m, "Untitled — KWrite");
     assert_eq!(frame(&m, w).x, 0.0, "docked on the left");
     assert!(m.events.iter().any(|e| e.contains("at once: 0 ms")));
@@ -3115,7 +3164,7 @@ fn reduced_motion_fades_a_hud_where_it_is_instead_of_sliding() {
     let fade = calls.iter().position(|c| c == "fade Out").unwrap();
     assert!(over < fade, "{calls:?}");
     assert!(!calls.iter().any(|c| c.starts_with("slide")), "{calls:?}");
-    assert!(m.driver().overlay.is_none(), "the overlay hidden after");
+    assert!(m.driver().overlays.is_empty(), "the overlay hidden after");
     m.driver_mut().calls.clear();
     press(&mut m, Key::Char('1'));
     assert!(hud(&m, '1').shown && frame(&m, note) == shown);
@@ -3239,7 +3288,10 @@ fn under_reduced_motion_the_rolodex_rolls_at_once() {
     assert!(m.driver().rolls.is_empty(), "nothing turned");
 }
 
-// MARK: Reversing a slide (R4.6)
+// MARK: The states and their impulses (R4.10, R4.6, R3.3)
+
+use crate::manager::Phase;
+use crate::toggle::{Impulse, State};
 
 /// HUD 1's slide set to take `n` ms (R4.3).
 fn slide_for(m: &mut Manager<Fake>, n: u32) {
@@ -3249,35 +3301,47 @@ fn slide_for(m: &mut Manager<Fake>, n: u32) {
     }]));
 }
 
-/// `e`, posted `n` ms into the next slide to start, as the platform posts what comes while it runs.
-fn into_slide(m: &mut Manager<Fake>, n: u64, e: Event) {
-    m.driver_mut().into_slide.push((ms(n), e));
+/// HUD `c`'s line chosen in the menu bar item's menu: a toggle, no time passing (R7.1).
+fn line(m: &mut Manager<Fake>, c: char) {
+    m.handle(Event::Chose(Choice::Toggle(id(c))));
 }
 
-/// The prefix's taps from `n` ms into the next slide, then `k` in HUD mode 300 ms in.
-fn press_into_slide(m: &mut Manager<Fake>, n: u64, k: Key) {
-    let mut t = n;
-    for _ in 0..2 {
-        into_slide(m, t, Event::Flags(Modifiers::CMD, ms(t)));
-        t += 50;
-        into_slide(m, t, Event::Flags(Modifiers::NONE, ms(t)));
-        t += 100;
-    }
-    into_slide(m, n + 300, Event::ModeKey(KeyPress::plain(k)));
+fn state(m: &Manager<Fake>, c: char) -> State {
+    hud(m, c).state()
 }
 
-/// The events a slide put back, handled in their turn, as the platform hands them on.
-fn handle_queued(m: &mut Manager<Fake>) {
-    while let Some(e) = m.driver_mut().next_queued() {
-        m.handle(e);
-    }
-}
-
-fn reversals(m: &Manager<Fake>) -> usize {
+fn flips(m: &Manager<Fake>) -> Vec<String> {
     m.events
         .iter()
         .filter(|e| e.contains(": reversed "))
-        .count()
+        .cloned()
+        .collect()
+}
+
+/// Neither of the focus's two windows names a HUD out of sight or on its way (R3.3).
+fn globals_name_no_hidden_hud(m: &Manager<Fake>) {
+    let (before, no_hud) = m.focus_globals();
+    for h in m.huds() {
+        if h.window.is_some() && h.state() != State::Shown {
+            assert_ne!(
+                before, h.window,
+                "the window before HUDs names HUD {}",
+                h.id
+            );
+            assert_ne!(
+                no_hud, h.window,
+                "the last window no HUD names HUD {}",
+                h.id
+            );
+        }
+        if h.window.is_some() {
+            assert_ne!(
+                no_hud, h.window,
+                "the last window no HUD names HUD {}",
+                h.id
+            );
+        }
+    }
 }
 
 /// HUD 1 bound, its slide 1000 ms, shown with the focus, in from Finder's window, which had the
@@ -3296,634 +3360,697 @@ fn shown_slowly() -> (Manager<Fake>, WindowRef, WindowRef) {
     (m, note, other)
 }
 
-/// R4.6, R3.2: the id pressed while its HUD slides out reverses it from where the picture is: back
-/// in, in view, its app shown again, crossed off the list (R2.7), its frame (R4.9), the focus its,
-/// HUD mode closed.
+/// Where a test puts HUD 1 before an impulse.
+#[derive(Clone, Copy, Debug)]
+enum Start {
+    Hidden,
+    In,
+    Focused,
+    Unfocused,
+    Out,
+}
+
+/// R4.10, R3.2, R4.6, R4.7: every state and every impulse, through the manager, does what the
+/// table says (`crate::toggle`): the state it is in once the impulse is given, and the state it
+/// comes to rest in, for a HUD that hides itself and for one that stays.
 #[test]
-fn the_id_during_a_slide_out_brings_it_back_in() {
-    let (mut m, note, _) = shown_slowly();
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    let h = hud(&m, '1');
-    assert!(h.shown && !m.driver().out_of_sight(note));
-    assert!(!m.driver().app_hidden(TEXT));
-    assert!(away(&m).is_empty(), "crossed off the list");
-    assert!(m.driver().frames.contains_key(&id('1')), "its frame");
-    assert_eq!(m.driver().frontmost, Some(TEXT));
-    assert!(!m.mode_open() && m.driver().overlay.is_none());
-    assert_eq!(m.driver().durations.len(), 2, "out, then back in");
-    assert!(m.driver().queued.is_empty());
+fn every_state_and_impulse_does_what_the_table_says() {
+    for start in [
+        Start::Hidden,
+        Start::In,
+        Start::Focused,
+        Start::Unfocused,
+        Start::Out,
+    ] {
+        for impulse in Impulse::ALL {
+            for stays in [false, true] {
+                let (mut m, note, other) = shown_slowly();
+                if stays {
+                    m.handle(Event::Chose(Choice::Pin(id('1'))));
+                }
+                match start {
+                    Start::Hidden => {
+                        m.send(id('1'), Impulse::Hide);
+                        finish(&mut m);
+                    }
+                    Start::In => {
+                        m.send(id('1'), Impulse::Hide);
+                        finish(&mut m);
+                        m.send(id('1'), Impulse::Show);
+                        wait(&mut m, 300);
+                    }
+                    Start::Focused => {}
+                    Start::Unfocused => m.driver_mut().focus(OTHER, Some(other)),
+                    Start::Out => {
+                        m.send(id('1'), Impulse::Hide);
+                        wait(&mut m, 300);
+                    }
+                }
+                let s = state(&m, '1');
+                let focused = matches!(start, Start::Focused);
+                let act = crate::toggle::respond(impulse, s, focused, stays);
+                let what = format!("{start:?} ({s:?}), {impulse:?}, stays {stays}");
+                m.send(id('1'), impulse);
+                let next = crate::toggle::after(s, act);
+                assert_eq!(state(&m, '1'), next, "{what}");
+                if act == crate::toggle::Act::Focus {
+                    assert_eq!(m.driver().frontmost, Some(TEXT), "{what}");
+                }
+                finish(&mut m);
+                let rest = crate::toggle::arrived(next);
+                assert_eq!(state(&m, '1'), rest, "{what}");
+                assert_eq!(
+                    m.driver().out_of_sight(note),
+                    rest == State::Hidden,
+                    "{what}"
+                );
+                assert!(m.driver().overlays.is_empty(), "{what}");
+                assert!(m.driver().notices.is_empty(), "{what}");
+                globals_name_no_hidden_hud(&m);
+            }
+        }
+    }
+}
+
+/// R4.6: a flip goes on from where the picture is, the other way, in the share of the HUD's
+/// duration the distance left is; flipped twice, it goes the first way again and ends as that move
+/// ends: out of sight, the focus back to the window that had it before (R3.3).
+#[test]
+fn a_flip_goes_on_from_where_the_picture_is_in_the_time_left() {
+    let (mut m, note, other) = shown_slowly();
+    line(&mut m, '1');
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    assert!(
+        m.driver().out_of_sight(note),
+        "out of sight under its picture"
+    );
+    wait(&mut m, 300);
+    let Some(Phase::AnimatingOut(p)) = m.phase(id('1')) else {
+        panic!("on its way out: {:?}", m.phase(id('1')));
+    };
+    assert!(p > 0.0 && p < 1.0, "{p}");
+    line(&mut m, '1');
+    assert_eq!(m.phase(id('1')), Some(Phase::AnimatingIn(p)), "no jump");
+    let left = ms(1000).mul_f64(1.0 - p);
+    assert_eq!(m.driver().durations, vec![ms(1000), left]);
+    assert!(
+        flips(&m)[0].starts_with(&format!(
+            "HUD 1: reversed {:.0}% in: in again over",
+            p * 100.0
+        )),
+        "{:?}",
+        m.events
+    );
+    // Nothing comes of it until it arrives: the window still out of sight, no focus moved.
+    assert!(m.driver().out_of_sight(note));
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("activate")));
+    wait(&mut m, left.as_millis() as u64 - 20);
+    assert_eq!(state(&m, '1'), State::AnimatingIn);
+    wait(&mut m, 30);
+    assert_eq!(state(&m, '1'), State::Shown);
+    assert!(!m.driver().out_of_sight(note) && m.driver().frontmost == Some(TEXT));
     assert!(
         m.events
             .iter()
-            .any(|e| e.starts_with("HUD 1: out of the top, reversed: in again (AppHidden)"))
+            .any(|e| e.starts_with("HUD 1: in from the top (AppHidden, turned back once)")),
+        "{:?}",
+        m.events
     );
-}
-
-/// R4.6, R3.3: the id pressed while its HUD slides in reverses it back out, the window never brought
-/// back: still out of sight, its app still hidden, still written down (R2.7); the focus back to the
-/// window that had it, as a slide out gives it; no frame.
-#[test]
-fn the_id_during_a_slide_in_sends_it_back_out() {
-    let (mut m, note, other) = shown_slowly();
-    press(&mut m, Key::Char('1'));
-    let listed = away(&m);
-    assert_eq!(listed.len(), 1);
-    m.driver_mut().calls.clear();
-    let writes = m.driver().away_writes.len();
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
-    assert!(m.driver().app_hidden(TEXT));
-    assert_eq!(away(&m), listed, "still written down");
-    assert_eq!(m.driver().away_writes.len(), writes, "never crossed off");
-    assert!(!m.driver().calls.contains(&format!("show {TEXT}")));
-    assert!(!m.driver().calls.contains(&format!("activate {TEXT}")));
+    // Out, in, out again: it arrives out of sight, the focus back to Finder's window, which had it
+    // before HUD 1 came in.
+    wait(&mut m, 700);
+    line(&mut m, '1');
+    wait(&mut m, 600);
+    line(&mut m, '1');
+    wait(&mut m, 100);
+    line(&mut m, '1');
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    finish(&mut m);
+    assert_eq!(state(&m, '1'), State::Hidden);
+    assert!(m.driver().out_of_sight(note));
     assert_eq!(m.driver().frontmost, Some(OTHER));
     assert!(m.driver().calls.contains(&format!("raise {}", other.0)));
-    assert!(!m.driver().frames.contains_key(&id('1')));
-    assert!(m.driver().overlay.is_none() && !m.mode_open());
     assert!(
         m.events
             .iter()
-            .any(|e| e == "HUD 1: in from the top, reversed: out again (AppHidden)")
+            .any(|e| e.starts_with("HUD 1: out of the top") && e.ends_with("turned back 2 times)")),
+        "{:?}",
+        m.events
     );
-    // Its id again: in, as from out of sight.
-    wait(&mut m, 100);
-    press(&mut m, Key::Char('1'));
-    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
-}
-
-/// R4.6, R5.2, A4.1: a parked window whose slide out is reversed is moved back to its frame and
-/// listed again, and crossed off.
-#[test]
-fn a_parked_slide_out_reversed_is_moved_back_and_listed() {
-    let (mut m, note, _) = setup();
-    m.driver_mut().plays_linux = true;
-    bind(&mut m);
-    slide_for(&mut m, 1000);
-    let docked = frame(&m, note);
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert!(
-        m.driver()
-            .calls
-            .iter()
-            .any(|c| c.starts_with(&format!("move {} to 1540", note.0))),
-        "parked under the picture"
-    );
-    assert_eq!(reversals(&m), 1);
-    assert_eq!(frame(&m, note), docked);
-    assert!(!m.driver().unlisted.contains(&note), "listed again");
-    assert!(away(&m).is_empty());
-    assert!(hud(&m, '1').shown);
-}
-
-/// R4.6: reversed twice, a slide goes the first way again, and ends as that slide ends: out of
-/// sight, the focus given back.
-#[test]
-fn reversing_twice_goes_the_first_way_again() {
-    let (mut m, note, other) = shown_slowly();
-    press_into_slide(&mut m, 400, Key::Char('1'));
-    press_into_slide(&mut m, 750, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 2, "{:?}", m.events);
-    assert_eq!(m.driver().durations.len(), 3);
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    // Written down still: out of sight all along (R2.7).
     assert_eq!(away(&m).len(), 1);
-    assert_eq!(m.driver().frontmost, Some(OTHER));
-    assert!(m.driver().calls.contains(&format!("raise {}", other.0)));
-    // In again, reversed twice: in.
-    wait(&mut m, 100);
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press_into_slide(&mut m, 450, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 4, "{:?}", m.events);
-    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
-    assert!(away(&m).is_empty());
-    assert_eq!(m.driver().frontmost, Some(TEXT));
 }
 
-/// R4.6: a reversal takes the HUD's duration in proportion to the distance back, not to the time
-/// gone: 300 ms into a slide out, which eases in, less than 30% of the way, so less than 300 ms;
-/// into a slide in, which eases out, more.
+/// R4.6, R4.3: a flip at the very end of a move, before it arrived, takes a whole move back; a
+/// move's arrival that comes early waits for the rest.
 #[test]
-fn a_reversal_takes_the_time_in_proportion_to_the_distance() {
-    use crate::slide::Direction;
-    let (mut m, _, _) = shown_slowly();
-    into_slide(&mut m, 300, Event::HudWindowClick);
-    into_slide(&mut m, 300, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
-    let before = m.driver().now;
-    press(&mut m, Key::Char('1'));
-    let full = ms(1000);
-    let back = m.driver().durations[1];
-    let want = full.mul_f64(Direction::Out.ease(0.3));
-    assert!(
-        back.abs_diff(want) <= Duration::from_micros(1),
-        "{back:?} {want:?}"
-    );
-    assert!(back < ms(300));
-    // The time gone: the prefix and the picture shown, the 300 ms, the reversal, the handover.
-    let gone = m.driver().now - before;
-    assert!(
-        gone >= ms(300) + back && gone < ms(300) + back + ms(500),
-        "{gone:?}"
-    );
-    let n = format!(
-        "HUD 1: reversed {:.0}% in: in again over {} ms",
-        (1.0 - Direction::Out.ease(0.3)) * 100.0,
-        back.as_millis()
-    );
-    assert!(m.events.contains(&n), "{n} in {:?}", m.events);
-
-    wait(&mut m, 700);
-    press(&mut m, Key::Char('1'));
-    m.driver_mut().durations.clear();
-    into_slide(&mut m, 300, Event::HudWindowClick);
-    into_slide(&mut m, 300, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
-    press(&mut m, Key::Char('1'));
-    let back = m.driver().durations[1];
-    let want = full.mul_f64(Direction::In.ease(0.3));
-    assert!(
-        back.abs_diff(want) <= Duration::from_micros(1),
-        "{back:?} {want:?}"
-    );
-    assert!(back > ms(300));
-}
-
-/// R4.6, R10.3, R10.7, R7.1: its sector clicked, its card chosen in the rolodex, or its line in the
-/// menu bar item's menu, while it slides: each reverses it, as its id does.
-#[test]
-fn its_sector_its_card_and_its_menu_line_reverse_it_too() {
+fn a_flip_at_the_end_is_a_whole_move_and_an_early_arrival_waits() {
     let (mut m, note, _) = shown_slowly();
-    // Its sector, HUD mode opened by a click on the HUD window.
-    into_slide(&mut m, 100, Event::HudWindowClick);
-    into_slide(&mut m, 200, Event::SectorClick(id('1')));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    assert!(hud(&m, '1').shown && !m.mode_open());
-    // Its card: TAB opens the rolodex, Enter chooses the card in front, HUD 1's.
-    wait(&mut m, 700);
-    into_slide(&mut m, 100, Event::HudWindowClick);
-    into_slide(&mut m, 150, Event::ModeKey(KeyPress::plain(Key::Tab)));
-    into_slide(&mut m, 250, Event::RolodexKey(KeyPress::plain(Key::Return)));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 2, "{:?}", m.events);
-    assert!(hud(&m, '1').shown && m.rolodex().is_none());
-    // A click on its card.
-    wait(&mut m, 700);
-    into_slide(&mut m, 100, Event::HudWindowClick);
-    into_slide(&mut m, 150, Event::ModeKey(KeyPress::plain(Key::Tab)));
-    into_slide(&mut m, 250, Event::RolodexClick(Some(id('1'))));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 3, "{:?}", m.events);
-    assert!(hud(&m, '1').shown);
-    // Its line in the menu bar item's menu.
-    wait(&mut m, 700);
-    into_slide(&mut m, 200, Event::Chose(Choice::Toggle(id('1'))));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 4, "{:?}", m.events);
+    line(&mut m, '1');
+    let g = m
+        .driver()
+        .timers
+        .iter()
+        .find_map(|(_, t)| match t {
+            Timer::Arrive(g) => Some(*g),
+            _ => None,
+        })
+        .expect("an arrival");
+    m.handle(Event::Timer(Timer::Arrive(g)));
+    assert_eq!(state(&m, '1'), State::AnimatingOut, "not yet");
+    m.driver_mut().now += ms(1000);
+    line(&mut m, '1');
+    assert_eq!(m.driver().durations, vec![ms(1000), ms(1000)]);
+    finish(&mut m);
     assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
-    assert!(m.driver().queued.is_empty());
-}
-
-/// R4.6, R10.4: Esc on a HUD sliding out leaves it going; on one sliding in, it sends it back out, as
-/// Esc slides out a shown one. (HUD mode stays open through a slide only when its line in the menu
-/// bar item's menu slid it.)
-#[test]
-fn esc_on_a_sliding_hud_sends_it_out() {
+    // A parked window turned back is moved back to its frame and listed again (R5.2, A4.1).
     let (mut m, note, _) = setup();
     m.driver_mut().plays_linux = true;
     bind(&mut m);
     slide_for(&mut m, 1000);
-    wait(&mut m, 700);
-    prefix(&mut m);
-    into_slide(&mut m, 200, Event::ModeKey(KeyPress::plain(Key::Escape)));
-    m.handle(Event::Chose(Choice::Toggle(id('1'))));
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e == "Esc: HUD 1 out: going already")
-    );
-    assert_eq!(reversals(&m), 0, "{:?}", m.events);
-    assert!(!hud(&m, '1').shown && !m.mode_open());
-    // Parked, its window still has the focus here, for HUD mode to remember.
-    m.driver_mut().focus(TEXT, Some(note));
-    wait(&mut m, 100);
-    prefix(&mut m);
-    into_slide(&mut m, 200, Event::ModeKey(KeyPress::plain(Key::Escape)));
-    m.handle(Event::Chose(Choice::Toggle(id('1'))));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e.starts_with("Esc: HUD 1 out: reversed "))
-    );
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    let shown = frame(&m, note);
+    line(&mut m, '1');
+    assert!(m.driver().out_of_sight(note));
+    wait(&mut m, 400);
+    line(&mut m, '1');
+    finish(&mut m);
+    assert_eq!(frame(&m, note), shown);
+    assert!(!m.driver().unlisted.contains(&note) && away(&m).is_empty());
 }
 
-/// R4.6: what the user does for another HUD while one slides waits for the slide's end, and so does
-/// everything of the user's after it, in order, even the sliding HUD's id: HUDs move in the order
-/// asked. The prefix before it is handled at once: HUD mode opens.
+/// R9.1, R4.6: under reduced motion a fade flips as a slide does, from the alpha it has, in the
+/// share of 100 ms the alpha left is; a test's own fade length (`HUDKATA_TEST_FADE_MS`) is taken
+/// in place of 100 ms, no longer than a slide can be.
 #[test]
-fn another_huds_id_waits_for_the_slide_and_holds_what_follows() {
-    let (mut m, _, other) = shown_slowly();
-    // HUD 2 is Finder's window: HUD 1 goes as the focus leaves it, HUD 2 by its id, and HUD 1
-    // comes back in.
-    m.driver_mut().focus(OTHER, Some(other));
+fn a_fade_flips_from_the_alpha_it_has_in_the_share_of_its_time() {
+    let (mut m, note, _) = shown_slowly();
+    own_reduce_motion(&mut m, true);
+    line(&mut m, '1');
+    wait(&mut m, 40);
+    let Some(Phase::AnimatingOut(a)) = m.phase(id('1')) else {
+        panic!("fading out");
+    };
+    line(&mut m, '1');
+    assert_eq!(
+        m.driver().fades,
+        vec![
+            (Direction::Out, FADE),
+            (Direction::In, FADE.mul_f64(1.0 - a))
+        ]
+    );
+    assert!(flips(&m)[0].ends_with(", fading"), "{:?}", m.events);
+    finish(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(m.driver().durations.is_empty(), "no slide");
+    // A test's fade, a second long, watched part way.
+    m.set_fade(ms(1000));
+    wait(&mut m, 700);
+    line(&mut m, '1');
+    wait(&mut m, 500);
+    assert!(matches!(m.phase(id('1')), Some(Phase::AnimatingOut(a)) if a > 0.0 && a < 1.0));
+    finish(&mut m);
+    assert_eq!(m.driver().fades[2], (Direction::Out, ms(1000)));
+    m.set_fade(ms(5000));
+    wait(&mut m, 700);
+    line(&mut m, '1');
+    assert_eq!(
+        m.driver().fades[3],
+        (Direction::In, ms(1000)),
+        "no longer than a slide"
+    );
+    finish(&mut m);
+    // Turned off, it slides again.
+    own_reduce_motion(&mut m, false);
+    wait(&mut m, 700);
+    line(&mut m, '1');
+    assert_eq!(m.driver().durations, vec![ms(1000)]);
+}
+
+/// Two HUDs: 1, TextEdit's note, and 2, a second window of it; both bound, both out of sight, each
+/// slide 1000 ms; Finder's window with the focus.
+fn two_out() -> (Manager<Fake>, WindowRef, WindowRef, WindowRef) {
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    let second = m
+        .driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(second));
     press(&mut m, Key::Down);
     m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
-    wait(&mut m, 1400);
-    press(&mut m, Key::Char('2'));
-    assert!(!hud(&m, '1').shown && !hud(&m, '2').shown, "{:?}", m.events);
-    press(&mut m, Key::Char('1'));
+    m.handle(Event::Requested(vec![
+        crate::settings::Request::Duration {
+            id: "1".into(),
+            ms: 1000,
+        },
+        crate::settings::Request::Duration {
+            id: "2".into(),
+            ms: 1000,
+        },
+    ]));
+    m.send(id('1'), Impulse::Hide);
+    m.send(id('2'), Impulse::Hide);
+    finish(&mut m);
+    m.driver_mut().focus(OTHER, Some(other));
     wait(&mut m, 700);
-    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
-    press_into_slide(&mut m, 100, Key::Char('2'));
-    press_into_slide(&mut m, 500, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 0, "{:?}", m.events);
-    assert!(!hud(&m, '1').shown, "its slide ran to its end");
-    assert!(m.mode_open(), "the prefix opened HUD mode at once");
-    let queued: Vec<Event> = m.driver().queued.iter().cloned().collect();
-    let keys: Vec<&Event> = queued
-        .iter()
-        .filter(|e| matches!(e, Event::ModeKey(_)))
-        .collect();
-    assert_eq!(
-        keys,
-        vec![
-            &Event::ModeKey(KeyPress::plain(Key::Char('2'))),
-            &Event::ModeKey(KeyPress::plain(Key::Char('1')))
-        ]
-    );
-    assert_eq!(
-        queued.len(),
-        6,
-        "the second prefix's taps wait too: {queued:?}"
-    );
-    handle_queued(&mut m);
-    assert!(hud(&m, '2').shown, "then HUD 2's id, in");
+    m.driver_mut().calls.clear();
+    assert!(m.driver().out_of_sight(note) && m.driver().out_of_sight(second));
+    (m, note, second, other)
 }
 
-/// R4.6, R4.7: what isn't the user's (the focus moving, a window moving, a timer) waits for the
-/// slide's end, in order, and doesn't reverse it.
+/// R4.10, R4.7: HUD 1 asked for, then HUD 2 while HUD 1 still comes in: HUD 1 is given the
+/// suggestion to go, which HudKata gives and no settling swallows, so both move at once, HUD 1
+/// turned back out from where it is; it ends out of sight, giving no focus back, and HUD 2 shown
+/// with the focus.
 #[test]
-fn the_focus_and_the_windows_wait_for_the_slide() {
-    let (mut m, note, _) = shown_slowly();
-    press(&mut m, Key::Char('1'));
-    wait(&mut m, 100);
-    into_slide(&mut m, 100, Event::FocusMoved(TEXT));
-    into_slide(&mut m, 200, Event::Moved(note));
-    into_slide(&mut m, 300, Event::Timer(Timer::Settle(id('1'), 0)));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 0);
-    assert!(hud(&m, '1').shown, "{:?}", m.events);
-    let queued: Vec<Event> = m.driver().queued.iter().cloned().collect();
+fn hud_1_then_hud_2_mid_slide_ends_with_hud_2_shown_and_focused() {
+    let (mut m, note, second, _) = two_out();
+    line(&mut m, '1');
+    wait(&mut m, 300);
+    line(&mut m, '2');
     assert_eq!(
-        queued,
-        vec![
-            Event::FocusMoved(TEXT),
-            Event::Moved(note),
-            Event::Timer(Timer::Settle(id('1'), 0))
-        ]
+        (state(&m, '1'), state(&m, '2')),
+        (State::AnimatingOut, State::AnimatingIn)
     );
-    handle_queued(&mut m);
+    assert_eq!(m.driver().moving.len(), 2, "both pictures move at once");
     assert!(
-        hud(&m, '1').shown,
-        "the focus moving just after it slid in doesn't count"
+        m.events
+            .iter()
+            .any(|e| e.starts_with("HUD 1, as HUD 2 comes: reversed")),
+        "{:?}",
+        m.events
+    );
+    finish(&mut m);
+    assert_eq!(
+        (state(&m, '1'), state(&m, '2')),
+        (State::Hidden, State::Shown)
+    );
+    assert!(m.driver().out_of_sight(note) && !m.driver().out_of_sight(second));
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(second), "HUD 2's");
+    assert!(
+        !m.driver().calls.contains(&format!("raise {}", note.0)),
+        "HUD 1 never took the focus"
+    );
+    // Shown, HUD 1 then HUD 2 at once: the same.
+    wait(&mut m, 700);
+    line(&mut m, '2');
+    finish(&mut m);
+    line(&mut m, '1');
+    finish(&mut m);
+    wait(&mut m, 100);
+    line(&mut m, '2');
+    assert_eq!(
+        (state(&m, '1'), state(&m, '2')),
+        (State::AnimatingOut, State::AnimatingIn)
+    );
+    finish(&mut m);
+    assert_eq!(
+        (state(&m, '1'), state(&m, '2')),
+        (State::Hidden, State::Shown)
+    );
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(second));
+    globals_name_no_hidden_hud(&m);
+}
+
+/// R4.10: HUDs that stay, pinned or set to stay when the focus leaves, ignore the suggestion to go
+/// and come in together, and the one asked for last gets the focus, whichever arrives first.
+#[test]
+fn huds_that_stay_come_in_together_and_the_last_asked_has_the_focus() {
+    for (one, two) in [(1000, 1000), (1000, 200), (200, 1000)] {
+        let (mut m, note, second, _) = two_out();
+        m.handle(Event::Chose(Choice::Pin(id('1'))));
+        m.handle(Event::Requested(vec![
+            crate::settings::Request::Duration {
+                id: "1".into(),
+                ms: one,
+            },
+            crate::settings::Request::Duration {
+                id: "2".into(),
+                ms: two,
+            },
+            crate::settings::Request::SlideOut {
+                id: "2".into(),
+                on: false,
+            },
+        ]));
+        line(&mut m, '1');
+        wait(&mut m, 100);
+        line(&mut m, '2');
+        assert_eq!(
+            (state(&m, '1'), state(&m, '2')),
+            (State::AnimatingIn, State::AnimatingIn),
+            "{one}, {two}"
+        );
+        finish(&mut m);
+        assert!(hud(&m, '1').shown && hud(&m, '2').shown, "{one}, {two}");
+        assert_eq!(m.driver().apps[&TEXT].focused, Some(second), "{one}, {two}");
+        // The one that came in without the focus: pinned, its frame just above its window (R4.9).
+        if one > two {
+            assert_eq!(hud(&m, '1').frame_shown(), Some(true));
+        }
+        let _ = note;
+    }
+    // Asked the other way, HUD 1 last: HUD 2, set to stay, arriving later, leaves it the focus.
+    let (mut m, note, _, _) = two_out();
+    m.handle(Event::Requested(vec![
+        crate::settings::Request::Duration {
+            id: "1".into(),
+            ms: 200,
+        },
+        crate::settings::Request::SlideOut {
+            id: "2".into(),
+            on: false,
+        },
+    ]));
+    line(&mut m, '2');
+    wait(&mut m, 100);
+    line(&mut m, '1');
+    finish(&mut m);
+    assert!(hud(&m, '1').shown && hud(&m, '2').shown);
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(note));
+    assert_eq!(
+        hud(&m, '2').frame_shown(),
+        None,
+        "no frame without the focus"
     );
 }
 
-/// R4.6, R3.3, R4.7: a HUD whose slide out, as the focus left it, is reversed notes the window the
-/// focus went to: slid out by its id later, the focus goes back there.
+/// R3.3: a HUD that hides itself, told to go by command while it has the focus, gives it to the
+/// last focused window that isn't a self-hiding HUD's; one that stays, to the last that isn't any
+/// HUD's; and the window before HUDs, naming a HUD that stays as it leaves, becomes the last that
+/// isn't any HUD's.
 #[test]
-fn reversed_back_in_after_the_focus_left_it_gives_the_focus_back_there() {
+fn a_leave_by_command_gives_the_focus_to_the_window_its_kind_says() {
+    let (mut m, note, second, other) = two_out();
+    m.handle(Event::Chose(Choice::Pin(id('1'))));
+    // Finder's window, then HUD 1, pinned, shown with the focus.
+    line(&mut m, '1');
+    finish(&mut m);
+    assert_eq!(m.focus_globals(), (Some(other), Some(other)));
+    wait(&mut m, 700);
+    // Asked for from HUD 1, HUD 2 hides itself: the window before HUDs is HUD 1's.
+    line(&mut m, '2');
+    finish(&mut m);
+    assert!(hud(&m, '1').shown, "pinned, it stays");
+    assert_eq!(m.focus_globals(), (Some(note), Some(other)));
+    wait(&mut m, 700);
+    line(&mut m, '2');
+    finish(&mut m);
+    assert_eq!(m.driver().apps[&TEXT].focused, Some(note), "back to HUD 1");
+    wait(&mut m, 700);
+    // HUD 1, staying, goes with the focus: to Finder's, the last window no HUD's; and the window
+    // before HUDs, HUD 1's, is that one now.
+    line(&mut m, '1');
+    finish(&mut m);
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    assert_eq!(m.focus_globals(), (Some(other), Some(other)));
+    globals_name_no_hidden_hud(&m);
+    let _ = second;
+}
+
+/// R3.3, R4.7, R4.9: a HUD going as the suggestion to go, or by command without the focus, gives
+/// none back: the focus stays where it is.
+#[test]
+fn a_leave_without_the_focus_or_by_suggestion_gives_nothing_back() {
+    let (mut m, note, other) = shown_slowly();
     const MAIL: i32 = 30;
-    let (mut m, _, _) = shown_slowly();
     m.driver_mut().app(MAIL, "Mail");
     let mail = m
         .driver_mut()
         .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
     m.driver_mut().focus(MAIL, Some(mail));
     m.handle(Event::FocusMoved(TEXT));
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    wait(&mut m, 600);
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e == "HUD 1: the focus left it; sliding out")
-    );
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    wait(&mut m, 300);
+    assert_eq!(state(&m, '1'), State::AnimatingOut, "the focus left it");
+    finish(&mut m);
+    assert_eq!(m.driver().frontmost, Some(MAIL));
+    assert!(!m.driver().calls.contains(&format!("raise {}", other.0)));
+    // Pinned, without the focus, its tab clicked: the pin goes and so does the HUD, giving nothing.
     wait(&mut m, 700);
-    press(&mut m, Key::Char('1'));
-    assert!(!hud(&m, '1').shown);
-    assert_eq!(
-        m.driver().frontmost,
-        Some(MAIL),
-        "the focus back where it had gone"
-    );
-}
-
-/// R4.6, R3.3: a HUD slid out by its id with the focus, reversed back in, keeps the window that had
-/// the focus before it came in: slid out later, the focus goes back there.
-#[test]
-fn reversed_back_in_it_still_gives_the_focus_back_to_the_window_before() {
-    let (mut m, _, other) = shown_slowly();
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1);
+    m.driver_mut().focus(TEXT, Some(note));
+    line(&mut m, '1');
+    finish(&mut m);
+    m.handle(Event::Chose(Choice::Pin(id('1'))));
+    m.driver_mut().focus(MAIL, Some(mail));
     m.driver_mut().calls.clear();
-    wait(&mut m, 700);
-    press(&mut m, Key::Char('1'));
-    assert!(!hud(&m, '1').shown);
-    assert_eq!(m.driver().frontmost, Some(OTHER));
-    assert!(m.driver().calls.contains(&format!("raise {}", other.0)));
-}
-
-/// R4.6, R4.7: HUD 2 brought in over HUD 1, which has the focus, and reversed: HUD 1 keeps the
-/// focus, given back to it, and stays.
-#[test]
-fn another_hud_reversed_on_its_way_in_leaves_the_first_with_the_focus() {
-    let (mut m, note, other) = shown_slowly();
-    // HUD 2 is Finder's window, out of sight; HUD 1 shown, with the focus.
-    m.driver_mut().focus(OTHER, Some(other));
-    press(&mut m, Key::Down);
-    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
-    wait(&mut m, 700);
-    press(&mut m, Key::Char('2'));
-    wait(&mut m, 700);
-    press(&mut m, Key::Char('1'));
-    m.handle(Event::Requested(vec![crate::settings::Request::Duration {
-        id: "2".into(),
-        ms: 1000,
-    }]));
-    wait(&mut m, 700);
-    assert!(hud(&m, '1').shown && !hud(&m, '2').shown);
-    assert_eq!(m.driver().frontmost, Some(TEXT));
-    press_into_slide(&mut m, 100, Key::Char('2'));
-    press(&mut m, Key::Char('2'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    assert!(!hud(&m, '2').shown && m.driver().out_of_sight(other));
-    assert_eq!(m.driver().frontmost, Some(TEXT));
-    assert_eq!(m.driver().apps[&TEXT].focused, Some(note));
-    m.handle(Event::FocusMoved(TEXT));
-    wait(&mut m, 1000);
-    assert!(hud(&m, '1').shown, "HUD 1 stays: the focus never left it");
-}
-
-/// R4.6, R4.9: a pinned HUD reversed back in stays pinned, its frame back, flipped.
-#[test]
-fn a_pinned_hud_reversed_back_in_stays_pinned() {
-    let (mut m, _, _) = shown_slowly();
     m.handle(Event::TabClick(id('1')));
-    assert!(hud(&m, '1').pinned);
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1);
-    assert!(hud(&m, '1').pinned && hud(&m, '1').shown);
-    assert!(m.driver().frames.get(&id('1')).is_some_and(|f| f.pinned));
+    finish(&mut m);
+    assert!(!hud(&m, '1').shown && !hud(&m, '1').pinned);
+    assert_eq!(m.driver().frontmost, Some(MAIL));
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("raise")));
 }
 
-/// R4.6: what a slide handles at once (HUD mode and the rolodex worked, keys that do nothing) and
-/// what waits: a window's moves, not holding the user's; the arrows, and everything of the user's
-/// after them, the sliding HUD's id too.
+/// R3.3: the two windows take a move of the focus only once it has settled, a quarter second; a
+/// move nothing told of, seen as the user asks something, had settled long since; one told of just
+/// now waits; and nothing focused leaves them as they are.
 #[test]
-fn what_a_slide_handles_at_once_and_what_waits() {
-    let (mut m, note, _) = shown_slowly();
-    let k = |key| Event::ModeKey(KeyPress::plain(key));
-    let cmd = |c| {
-        Event::ModeKey(KeyPress {
-            key: Key::Char(c),
-            mods: Modifiers::CMD,
-        })
-    };
-    let r = |key| Event::RolodexKey(KeyPress::plain(key));
-    let posted = [
-        Event::HudWindowClick,
-        Event::ModePointer(None),
-        Event::KeyDown,
-        k(Key::Char('!')),
-        k(Key::Char('z')),
-        cmd('x'),
-        k(Key::Return),
-        k(Key::Tab),
-        r(Key::Down),
-        r(Key::Other),
-        Event::RolodexScroll(1),
-        Event::RolodexClick(None),
-        Event::Moved(note),
-        Event::HudWindowClick,
-        k(Key::Escape),
-        Event::HudWindowClick,
-        k(Key::Up),
-        k(Key::Char('1')),
-        Event::TabClick(id('1')),
-        cmd('q'),
-    ];
-    for (n, e) in posted.into_iter().enumerate() {
-        into_slide(&mut m, 100 + 10 * n as u64, e);
-    }
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 0, "{:?}", m.events);
-    assert!(!hud(&m, '1').shown);
-    for said in [
-        "key ! does nothing",
-        "no HUD Z",
-        "a key with a modifier does nothing",
-        "a key that does nothing yet",
-        "rolodex (1 cards; HUD 1 selected)",
-        "a key that does nothing in the rolodex",
-        "rolodex closed: a click outside",
-    ] {
-        assert!(m.events.iter().any(|e| e == said), "{said}: {:?}", m.events);
-    }
-    assert!(m.mode_open(), "the last click opened HUD mode");
-    let queued: Vec<Event> = m.driver().queued.iter().cloned().collect();
-    assert_eq!(
-        queued,
-        vec![
-            Event::Moved(note),
-            k(Key::Up),
-            k(Key::Char('1')),
-            Event::TabClick(id('1')),
-            cmd('q'),
-        ]
-    );
-    assert!(!m.driver().quit);
-}
-
-/// A picture that never says it has arrived isn't waited for long past its slide's end.
-#[test]
-fn a_picture_that_never_arrives_isnt_waited_for_long() {
-    let (mut m, note, _) = setup();
-    bind(&mut m);
-    m.driver_mut().stuck = true;
-    let before = m.driver().now;
-    press(&mut m, Key::Char('1'));
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
-    let gone = m.driver().now - before;
-    assert!(gone >= ms(1200) && gone < ms(1700), "{gone:?}");
-}
-
-// MARK: Reversing a fade (R9.1, R4.6)
-
-/// HUD 1 bound, its slide 500 ms, HudKata's own Reduce motion on, shown with the focus, in from
-/// Finder's window; past the 600 ms in which the focus moving doesn't count.
-fn shown_faded() -> (Manager<Fake>, WindowRef, WindowRef) {
-    let (mut m, note, other) = setup();
-    bind(&mut m);
-    slide_for(&mut m, 500);
-    own_reduce_motion(&mut m, true);
-    press(&mut m, Key::Char('1'));
+fn the_focus_is_taken_only_once_settled() {
+    let (mut m, _, other) = shown_slowly();
+    const MAIL: i32 = 30;
+    m.handle(Event::Requested(vec![crate::settings::Request::SlideOut {
+        id: "1".into(),
+        on: false,
+    }]));
+    m.driver_mut().app(MAIL, "Mail");
+    let mail = m
+        .driver_mut()
+        .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
+    m.driver_mut().focus(MAIL, Some(mail));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 100);
     m.driver_mut().focus(OTHER, Some(other));
-    press(&mut m, Key::Char('1'));
-    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    m.handle(Event::FocusMoved(MAIL));
+    wait(&mut m, 100);
+    assert_eq!(m.focus_globals(), (Some(other), Some(other)), "as before");
+    // Asked for now, it is left to settle.
+    m.handle(Event::HudWindowClick);
+    assert_eq!(m.focus_globals(), (Some(other), Some(other)));
+    m.handle(Event::HudWindowClick);
+    // Moved to Mail and back without a word: seen as it settles, waited for again.
+    m.driver_mut().focus(MAIL, Some(mail));
+    wait(&mut m, 200);
+    assert_eq!(m.focus_globals(), (Some(other), Some(other)));
+    wait(&mut m, 300);
+    assert_eq!(m.focus_globals(), (Some(mail), Some(mail)));
+    // Nothing focused, nothing taken.
+    m.driver_mut().frontmost = None;
+    m.driver_mut().keyboard = None;
+    wait(&mut m, 300);
+    m.handle(Event::HudWindowClick);
+    assert_eq!(m.focus_globals(), (Some(mail), Some(mail)));
+}
+
+/// R4.7: in the 600 ms after a HUD came in, the focus moving doesn't count, unless HudKata moved it:
+/// HUD mode's Esc giving the focus back to the window it was opened from takes the HUD out.
+#[test]
+fn early_a_move_counts_only_if_hudkata_made_it() {
+    let (mut m, note, other) = shown_slowly();
+    line(&mut m, '1');
+    finish(&mut m);
     wait(&mut m, 700);
-    m.driver_mut().fades.clear();
-    m.driver_mut().calls.clear();
-    (m, note, other)
+    // The user's move, 100 ms after it came in: it stays.
+    line(&mut m, '1');
+    finish(&mut m);
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 300);
+    assert!(hud(&m, '1').shown, "early: the user's move doesn't count");
+    // HudKata's: HUD mode opened from Finder's window, HUD 1 brought in by its line, Esc.
+    wait(&mut m, 2000);
+    line(&mut m, '1');
+    finish(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 800);
+    finish(&mut m);
+    assert_eq!(state(&m, '1'), State::Hidden);
+    m.handle(Event::HudWindowClick);
+    assert!(m.mode_open());
+    line(&mut m, '1');
+    finish(&mut m);
+    assert!(hud(&m, '1').shown && m.driver().apps[&TEXT].focused == Some(note));
+    key(&mut m, Key::Escape);
+    assert_eq!(m.driver().frontmost, Some(OTHER), "HudKata gave it back");
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 300);
+    assert_eq!(state(&m, '1'), State::AnimatingOut, "HudKata's move counts");
 }
 
-/// R9.1, R4.6: the id pressed while its HUD fades out reverses the fade from the alpha it has, back
-/// in where it is, in the share of 100 ms the alpha back is of the whole: 40 ms into a fade out,
-/// which eases in, less than 40% of the way, so less than 40 ms. It ends as a slide out reversed
-/// does: in view, its app shown again, crossed off the list (R2.7), its frame, the focus its. No
-/// slide at all.
+/// R10.4, R4.6: Esc on a HUD on its way in sends it back out; on one on its way out, it goes already.
 #[test]
-fn the_id_during_a_fade_out_brings_it_back_in_where_it_is() {
-    let (mut m, note, _) = shown_faded();
-    into_slide(&mut m, 40, Event::HudWindowClick);
-    into_slide(&mut m, 40, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    let back = FADE.mul_f64(Direction::Out.ease(0.4));
-    let fades = m.driver().fades.clone();
-    assert_eq!(fades.len(), 2, "{fades:?}");
-    assert_eq!(fades[0], (Direction::Out, FADE));
-    assert_eq!(fades[1].0, Direction::In);
-    assert!(
-        fades[1].1.abs_diff(back) <= Duration::from_micros(1),
-        "{:?} {back:?}",
-        fades[1].1
-    );
-    assert!(back < ms(40));
-    let n = format!(
-        "HUD 1: reversed {:.0}% in: in again over {} ms, fading",
-        (1.0 - Direction::Out.ease(0.4)) * 100.0,
-        back.as_millis()
-    );
-    assert!(m.events.contains(&n), "{n} in {:?}", m.events);
-    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
-    assert!(!m.driver().app_hidden(TEXT));
-    assert!(away(&m).is_empty(), "crossed off the list");
-    assert!(m.driver().frames.contains_key(&id('1')), "its frame");
-    assert_eq!(m.driver().frontmost, Some(TEXT));
-    assert!(!m.mode_open() && m.driver().overlay.is_none());
-    assert!(m.driver().durations.is_empty(), "no slide");
-    assert!(!m.driver().calls.iter().any(|c| c.starts_with("slide")));
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e.starts_with("HUD 1: out of the top, reversed: in again (AppHidden)"))
-    );
-}
-
-/// R9.1, R4.6, R3.3: the id pressed while its HUD fades in reverses it back out from the alpha it
-/// has, in the share of 100 ms: 40 ms into a fade in, which eases out, more than 40% of the way, so
-/// more than 40 ms back. The window never came back: still out of sight, its app hidden, still
-/// written down; the focus back to the window that had it.
-#[test]
-fn the_id_during_a_fade_in_sends_it_back_out() {
-    let (mut m, note, _) = shown_faded();
-    press(&mut m, Key::Char('1'));
-    assert!(!hud(&m, '1').shown);
-    let listed = away(&m);
-    wait(&mut m, 100);
-    m.driver_mut().fades.clear();
-    let writes = m.driver().away_writes.len();
-    into_slide(&mut m, 40, Event::Chose(Choice::Toggle(id('1'))));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
-    let back = FADE.mul_f64(Direction::In.ease(0.4));
-    let fades = m.driver().fades.clone();
-    assert_eq!(fades.len(), 2, "{fades:?}");
-    assert_eq!(fades[0], (Direction::In, FADE));
-    assert_eq!(fades[1].0, Direction::Out);
-    assert!(
-        fades[1].1.abs_diff(back) <= Duration::from_micros(1),
-        "{:?} {back:?}",
-        fades[1].1
-    );
-    assert!(back > ms(40));
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
-    assert!(m.driver().app_hidden(TEXT));
-    assert_eq!(away(&m), listed, "still written down");
-    assert_eq!(m.driver().away_writes.len(), writes, "never crossed off");
-    assert_eq!(m.driver().frontmost, Some(OTHER));
-    assert!(!m.driver().frames.contains_key(&id('1')));
-    assert!(m.driver().overlay.is_none());
-    assert!(
-        m.events
-            .iter()
-            .any(|e| e == "HUD 1: in from the top, reversed: out again (AppHidden)")
-    );
-    // Its id again: in, faded.
-    wait(&mut m, 100);
-    press(&mut m, Key::Char('1'));
-    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
-    assert_eq!(m.driver().fades.last(), Some(&(Direction::In, FADE)));
-}
-
-/// R9.1, R4.6: a fade reversed twice goes on from where it is each time, and what waits for a slide
-/// waits for a fade: another HUD's id, put back for after it, in order.
-#[test]
-fn a_fade_reversed_twice_ends_where_it_began_and_others_wait() {
-    let (mut m, note, _) = shown_faded();
-    // Back in from 30 ms (12 ms back), out again 6 ms into that, then another HUD's id.
-    into_slide(&mut m, 30, Event::Chose(Choice::Toggle(id('1'))));
-    into_slide(&mut m, 36, Event::Chose(Choice::Toggle(id('1'))));
-    into_slide(&mut m, 38, Event::Chose(Choice::Toggle(id('2'))));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 2, "{:?}", m.events);
-    let directions: Vec<Direction> = m.driver().fades.iter().map(|(d, _)| *d).collect();
-    assert_eq!(
-        directions,
-        vec![Direction::Out, Direction::In, Direction::Out]
-    );
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
-    assert_eq!(
-        m.driver().queued.iter().cloned().collect::<Vec<_>>(),
-        vec![Event::Chose(Choice::Toggle(id('2')))],
-        "another HUD's id waits"
-    );
-}
-
-/// R9.1, R4.6, R10.4: Esc on a HUD fading in sends it back out, as on one sliding in.
-#[test]
-fn esc_on_a_hud_fading_in_sends_it_back_out() {
+fn esc_turns_a_hud_coming_in_back_and_leaves_one_going() {
+    // Where a parked window keeps the focus, as KWin leaves it (A4.1): HUD mode remembers it.
     let (mut m, note, _) = setup();
     m.driver_mut().plays_linux = true;
     bind(&mut m);
-    own_reduce_motion(&mut m, true);
-    press(&mut m, Key::Char('1'));
-    assert!(!hud(&m, '1').shown);
-    m.driver_mut().focus(TEXT, Some(note));
-    wait(&mut m, 700);
-    prefix(&mut m);
-    into_slide(&mut m, 40, Event::ModeKey(KeyPress::plain(Key::Escape)));
-    m.handle(Event::Chose(Choice::Toggle(id('1'))));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    slide_for(&mut m, 1000);
+    line(&mut m, '1');
+    wait(&mut m, 300);
+    m.handle(Event::HudWindowClick);
+    key_only(&mut m, Key::Escape);
+    assert!(!m.mode_open());
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
     assert!(
         m.events
             .iter()
-            .any(|e| e.starts_with("Esc: HUD 1 out: reversed ") && e.ends_with(", fading"))
+            .any(|e| e == "Esc: HUD 1 out: on its way out already"),
+        "{:?}",
+        m.events
     );
-    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    line(&mut m, '1');
+    wait(&mut m, 100);
+    m.handle(Event::HudWindowClick);
+    key_only(&mut m, Key::Escape);
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("Esc: HUD 1 out: reversed ")),
+        "{:?}",
+        m.events
+    );
+    finish(&mut m);
+    assert!(m.driver().out_of_sight(note));
+    // Out of sight, Esc on it only closes HUD mode, the focus back to it.
+    m.handle(Event::HudWindowClick);
+    key(&mut m, Key::Escape);
+    assert_eq!(state(&m, '1'), State::Hidden);
 }
+
+/// R10.3, R10.7, R7.1, R4.10: while HUDs move, HUD mode and the rolodex work: a moving HUD's sector
+/// and its card turn it back, its card showing its latest picture.
+#[test]
+fn hud_mode_and_the_rolodex_work_while_huds_move() {
+    let (mut m, _, _) = shown_slowly();
+    line(&mut m, '1');
+    wait(&mut m, 600);
+    m.handle(Event::HudWindowClick);
+    m.handle(Event::SectorClick(id('1')));
+    assert_eq!(state(&m, '1'), State::AnimatingIn);
+    wait(&mut m, 100);
+    m.handle(Event::HudWindowClick);
+    key_only(&mut m, Key::Tab);
+    let card = m.driver().rolodex.as_ref().expect("open").cards[0].picture;
+    assert_eq!(card, hud(&m, '1').picture_now(), "its latest picture");
+    assert!(card.is_some());
+    m.handle(Event::RolodexKey(KeyPress::plain(Key::Return)));
+    assert!(m.rolodex().is_none());
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    assert_eq!(flips(&m).len(), 2);
+    finish(&mut m);
+    assert_eq!(state(&m, '1'), State::Hidden);
+}
+
+/// R4.1, R4.10: an edge chosen for a HUD on its way out sends it back in, and it docks there as it
+/// arrives; one chosen for a HUD kept out by a notice is kept for its next slide in.
+#[test]
+fn an_edge_chosen_while_a_hud_moves_is_taken_as_it_arrives() {
+    let (mut m, note, _) = shown_slowly();
+    line(&mut m, '1');
+    wait(&mut m, 300);
+    m.handle(Event::Chose(Choice::Edge(id('1'), Edge::Left)));
+    assert_eq!(hud(&m, '1').edge, Edge::Top, "not yet");
+    assert_eq!(state(&m, '1'), State::AnimatingIn);
+    finish(&mut m);
+    assert_eq!(hud(&m, '1').edge, Edge::Left);
+    assert_eq!(frame(&m, note).x, 0.0, "docked on the left");
+    // On its way in: taken as it arrives.
+    wait(&mut m, 700);
+    line(&mut m, '1');
+    finish(&mut m);
+    line(&mut m, '1');
+    m.handle(Event::Chose(Choice::Edge(id('1'), Edge::Right)));
+    finish(&mut m);
+    assert_eq!(hud(&m, '1').edge, Edge::Right);
+    // Kept out: kept for the next slide in.
+    wait(&mut m, 700);
+    line(&mut m, '1');
+    finish(&mut m);
+    m.driver_mut().covered = true;
+    m.handle(Event::Chose(Choice::Edge(id('1'), Edge::Bottom)));
+    assert_eq!(state(&m, '1'), State::Hidden);
+    assert_eq!(hud(&m, '1').edge, Edge::Bottom);
+    // Gone out of sight on the way: kept too.
+    m.driver_mut().covered = false;
+    line(&mut m, '1');
+    finish(&mut m);
+    line(&mut m, '1');
+    wait(&mut m, 100);
+    m.handle(Event::Chose(Choice::Edge(id('1'), Edge::Top)));
+    line(&mut m, '1');
+    finish(&mut m);
+    assert_eq!(state(&m, '1'), State::Hidden);
+    assert_eq!(hud(&m, '1').edge, Edge::Top);
+}
+
+/// R7.3, R2.3, R2.5: quitting while a HUD moves brings its window back and takes its picture
+/// away; so does its window closing, or giving it back.
+#[test]
+fn a_moving_huds_picture_goes_with_quitting_closing_or_giving_back() {
+    let (mut m, note, _) = shown_slowly();
+    line(&mut m, '1');
+    wait(&mut m, 300);
+    m.handle(Event::Quit);
+    assert!(m.driver().quit && m.driver().overlays.is_empty());
+    assert!(!m.driver().out_of_sight(note) && away(&m).is_empty());
+    let (mut m, note, _) = shown_slowly();
+    line(&mut m, '1');
+    finish(&mut m);
+    line(&mut m, '1');
+    wait(&mut m, 300);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    assert!(m.driver().overlays.is_empty() && hud(&m, '1').window.is_none());
+    assert_eq!(state(&m, '1'), State::Hidden);
+    finish(&mut m);
+    let (mut m, note, _) = shown_slowly();
+    line(&mut m, '1');
+    wait(&mut m, 300);
+    m.handle(Event::Chose(Choice::Remove(id('1'))));
+    assert!(m.driver().overlays.is_empty() && m.huds().is_empty());
+    assert!(!m.driver().out_of_sight(note));
+}
+
+/// R4.10: the report says where each HUD is, and how far a moving one has come; shown until it
+/// has arrived out of sight.
+#[test]
+fn the_report_says_each_huds_state() {
+    let (mut m, _, _) = shown_slowly();
+    let at = |m: &Manager<Fake>| {
+        let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+        (
+            r["huds"][0]["state"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            r["huds"][0]["shown"] == true,
+        )
+    };
+    assert_eq!(at(&m), ("shown".into(), true));
+    line(&mut m, '1');
+    wait(&mut m, 500);
+    let (s, shown) = at(&m);
+    assert!(s.starts_with("out ") && s.ends_with('%') && shown, "{s}");
+    finish(&mut m);
+    assert_eq!(at(&m), ("hidden".into(), false));
+    line(&mut m, '1');
+    wait(&mut m, 500);
+    let (s, shown) = at(&m);
+    assert!(s.starts_with("in ") && !shown, "{s}");
+}
+
+/// R2.4, R4.10: what is asked of a HUD with no window, or of one that isn't there, does nothing.
+#[test]
+fn an_impulse_without_a_window_does_nothing() {
+    let (mut m, _, _) = setup();
+    launcher(&mut m, '4', vec![]);
+    assert_eq!(m.send(id('4'), Impulse::Show), "in: no window");
+    assert_eq!(m.send(id('4'), Impulse::Hide), "out of sight already");
+    assert_eq!(m.send(id('9'), Impulse::Show), "no HUD");
+}
+
+// MARK: Full-screen apps (R6.4)
 
 const GAME: i32 = 30;
 
@@ -3954,6 +4081,12 @@ fn a_hud_slides_in_over_an_app_in_full_screen_where_the_platform_allows() {
     assert!(h.shown && !m.driver().out_of_sight(note));
     assert_eq!(h.over_full_screen(), Some(GAME));
     assert!(m.driver().calls.iter().any(|c| c.starts_with("slide In")));
+    assert!(
+        !m.driver()
+            .calls
+            .iter()
+            .any(|c| c.starts_with("to the Space"))
+    );
     assert_eq!(m.driver().frontmost, Some(TEXT), "the focus");
     assert!(m.driver().notices.is_empty());
     assert!(m.report().contains("\"overFullScreen\":true"));
@@ -3975,22 +4108,96 @@ fn a_hud_slides_in_over_an_app_in_full_screen_where_the_platform_allows() {
     assert!(m.report().contains("\"overFullScreen\":false"));
 }
 
-/// R6.4, R6.4.1: where the platform doesn't allow it (macOS, while A2.6 is open), a HUD's id with an
-/// app in full screen on its display shows a short notice instead: no slide, the HUD out of sight,
-/// the app keeping the focus. Out of full screen, the id slides it in.
+/// R6.4: on macOS, a HUD's id with an app in full screen on its display takes the user to the HUD's
+/// own Space, its only window parked first so its app can be shown there still out of sight, and
+/// slides it in there; told to go, it gives the focus back to the app, which takes the user back
+/// to its Space.
 #[test]
-fn over_an_app_in_full_screen_a_huds_id_shows_a_notice_where_it_cant_slide() {
+fn on_macos_a_hud_goes_to_its_own_space_away_from_an_app_in_full_screen() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::AppHidden);
+    let main = m.driver().displays[0].frame;
+    let game = full_screen_app(&mut m, main);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = m.driver().calls.clone();
+    let space = calls
+        .iter()
+        .position(|c| *c == format!("to the Space of {}", note.0))
+        .unwrap_or_else(|| panic!("{calls:?}"));
+    let shown = calls
+        .iter()
+        .position(|c| *c == format!("show {TEXT}"))
+        .unwrap();
+    let slide = calls
+        .iter()
+        .position(|c| c.starts_with("slide In"))
+        .unwrap();
+    assert!(shown < space && space < slide, "{calls:?}");
+    let h = hud(&m, '1');
+    assert!(h.shown && h.over_full_screen().is_none());
+    assert_eq!(h.away, Away::Parked);
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    assert!(m.driver().notices.is_empty());
+    assert!(
+        m.events.iter().any(|e| e
+            == "HUD 1: sliding in from the top, on its own Space, away from an app in full screen"),
+        "{:?}",
+        m.events
+    );
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    assert_eq!(m.driver().frontmost, Some(GAME), "back to the game");
+    assert!(m.driver().calls.contains(&format!("raise {}", game.0)));
+}
+
+/// R6.4, R5.2: on macOS, a window parked out of sight, one of its app's several, goes to its Space
+/// as it is, its app shown already.
+#[test]
+fn on_macos_a_parked_hud_goes_to_its_space_as_it_is() {
+    let (mut m, note, _) = setup();
+    m.driver_mut()
+        .add_window(TEXT, "another", Rect::new(50.0, 500.0, 300.0, 200.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked);
+    let main = m.driver().displays[0].frame;
+    full_screen_app(&mut m, main);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    assert!(
+        m.driver()
+            .calls
+            .contains(&format!("to the Space of {}", note.0))
+    );
+    assert!(!m.driver().calls.contains(&format!("show {TEXT}")));
+}
+
+/// R6.4, R6.4.1: on macOS, where the HUD's Space can't be reached, its id shows the notice instead,
+/// the HUD staying out of sight and the app keeping the focus; a window above HudKata's own over
+/// the display, or the display captured, shows another, on every platform; out of it, the id
+/// slides the HUD in.
+#[test]
+fn where_a_hud_cant_show_its_id_shows_a_notice() {
     let (mut m, note, _) = setup();
     bind(&mut m);
     press(&mut m, Key::Char('1'));
     let main = m.driver().displays[0].frame;
     let game = full_screen_app(&mut m, main);
+    m.driver_mut().spaces_reachable = false;
     m.driver_mut().calls.clear();
     press(&mut m, Key::Char('1'));
     assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
     assert_eq!(
         m.driver().notices,
-        vec!["HUD 1 can't slide in over a full-screen app".to_string()]
+        vec![
+            "HUD 1 can't slide in over a full-screen app: Mission Control keeps it on another Space"
+                .to_string()
+        ]
     );
     let calls = &m.driver().calls;
     assert!(
@@ -4001,16 +4208,43 @@ fn over_an_app_in_full_screen_a_huds_id_shows_a_notice_where_it_cant_slide() {
     );
     assert_eq!(m.driver().frontmost, Some(GAME));
     m.driver_mut().win_mut(game).full_screen = false;
+    for linux in [false, true] {
+        m.driver_mut().plays_linux = linux;
+        m.driver_mut().covered = true;
+        m.driver_mut().notices.clear();
+        press(&mut m, Key::Char('1'));
+        assert!(!hud(&m, '1').shown, "linux {linux}");
+        assert_eq!(
+            m.driver().notices,
+            vec!["HUD 1 can't show over this app".to_string()]
+        );
+    }
+    m.driver_mut().covered = false;
     press(&mut m, Key::Char('1'));
-    let h = hud(&m, '1');
-    assert!(h.shown && h.over_full_screen().is_none());
-    assert_eq!(m.driver().notices.len(), 1);
+    assert!(hud(&m, '1').shown && hud(&m, '1').over_full_screen().is_none());
 }
 
-/// R6.4: an app in full screen on another display, or minimized, leaves a HUD's slide as it is.
+/// R6.4, R2.7: on macOS, an only window that can't be written down as parked, to go to its Space,
+/// is brought back where it is, as its app is shown, and doesn't slide.
+#[test]
+fn an_only_window_not_written_down_to_go_to_its_space_is_brought_back() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let main = m.driver().displays[0].frame;
+    full_screen_app(&mut m, main);
+    m.driver_mut().away_fails = Some("disk full".into());
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("slide")));
+}
+
+/// R6.4: an app in full screen on another display, or minimized, or the HUD's own window in full
+/// screen, leaves a HUD's slide as it is.
 #[test]
 fn an_app_in_full_screen_elsewhere_leaves_the_slide_alone() {
-    let (mut m, _, _) = setup();
+    let (mut m, note, _) = setup();
     let right = Rect::new(1440.0, 0.0, 1280.0, 800.0);
     m.driver_mut().displays.push(Display {
         key: "right".into(),
@@ -4030,13 +4264,27 @@ fn an_app_in_full_screen_elsewhere_leaves_the_slide_alone() {
     press(&mut m, Key::Char('1'));
     assert!(hud(&m, '1').shown);
     assert!(m.driver().notices.is_empty());
+    // Its own window, in full screen: nothing over its display but itself.
+    let main = m.driver().displays[0].frame;
+    m.driver_mut().win_mut(note).full_screen = true;
+    m.driver_mut().win_mut(note).w.frame = main;
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().notices.is_empty());
+    assert!(
+        !m.driver()
+            .calls
+            .iter()
+            .any(|c| c.starts_with("to the Space"))
+    );
 }
 
-/// R2.4, R6.4.1: a closed window's HUD, its window found again while an app in full screen fills its
-/// display where no HUD can slide over one, is bound to it where it stands, with the notice, and
-/// doesn't slide.
+/// R2.4, R6.4.1: a closed window's HUD, its window found again while a window above HudKata's own
+/// covers its display, is bound to it where it stands, with the notice, and doesn't slide; where
+/// the platform allows (X11), the window found again slides in over an app in full screen.
 #[test]
-fn a_window_found_again_over_an_app_in_full_screen_is_bound_where_it_stands() {
+fn a_window_found_again_where_a_hud_cant_show_is_bound_where_it_stands() {
     let (mut m, note, _) = setup();
     bind(&mut m);
     press(&mut m, Key::Char('1'));
@@ -4044,8 +4292,7 @@ fn a_window_found_again_over_an_app_in_full_screen_is_bound_where_it_stands() {
     m.handle(Event::Closed(note));
     let at = Rect::new(300.0, 300.0, 600.0, 400.0);
     let again = m.driver_mut().add_window(TEXT, "note", at);
-    let main = m.driver().displays[0].frame;
-    full_screen_app(&mut m, main);
+    m.driver_mut().covered = true;
     m.driver_mut().calls.clear();
     press(&mut m, Key::Char('1'));
     assert_eq!(hud(&m, '1').window, Some(again));
@@ -4054,13 +4301,8 @@ fn a_window_found_again_over_an_app_in_full_screen_is_bound_where_it_stands() {
     assert!(!m.driver().calls.iter().any(|c| c.starts_with("slide")));
     assert_eq!(
         m.driver().notices,
-        vec!["HUD 1 can't slide in over a full-screen app".to_string()]
+        vec!["HUD 1 can't show over this app".to_string()]
     );
-}
-
-/// R2.4, R6.4: where the platform allows (X11), the window found again slides in over it.
-#[test]
-fn a_window_found_again_slides_in_over_an_app_in_full_screen_where_allowed() {
     let (mut m, note, _) = setup();
     m.driver_mut().plays_linux = true;
     bind(&mut m);
@@ -4080,9 +4322,8 @@ fn a_window_found_again_slides_in_over_an_app_in_full_screen_where_allowed() {
     assert!(m.driver().notices.is_empty());
 }
 
-/// R6.4, R6.4.1, R9.1: under reduced motion, a fade in over an app in full screen follows a slide
-/// in's rule: where the platform allows (X11) the HUD fades in over it, with the focus; where it
-/// doesn't (macOS, while A2.6 is open), its id shows the notice, with no fade.
+/// R6.4, R9.1: under reduced motion, a fade in over an app in full screen follows a slide in's
+/// rule: over it where the platform allows (X11), on the HUD's own Space on macOS, with the focus.
 #[test]
 fn a_fade_in_over_an_app_in_full_screen_follows_a_slide_ins_rule() {
     for linux in [true, false] {
@@ -4096,35 +4337,134 @@ fn a_fade_in_over_an_app_in_full_screen_follows_a_slide_ins_rule() {
         full_screen_app(&mut m, main);
         m.driver_mut().calls.clear();
         press(&mut m, Key::Char('1'));
-        let faded = m.driver().calls.iter().any(|c| c == "fade In");
+        let calls = &m.driver().calls;
+        assert!(calls.iter().any(|c| c == "fade In"), "linux {linux}");
+        assert_eq!(
+            calls.iter().any(|c| c.starts_with("to the Space")),
+            !linux,
+            "linux {linux}"
+        );
         let h = hud(&m, '1');
-        if linux {
-            assert!(faded && h.shown && h.over_full_screen() == Some(GAME));
-            assert_eq!(m.driver().frontmost, Some(TEXT));
-            assert!(m.driver().notices.is_empty());
-        } else {
-            assert!(!faded && !h.shown && m.driver().out_of_sight(note));
-            assert_eq!(
-                m.driver().notices,
-                vec!["HUD 1 can't slide in over a full-screen app".to_string()]
-            );
-            assert_eq!(m.driver().frontmost, Some(GAME));
-        }
+        assert!(h.shown && !m.driver().out_of_sight(note), "linux {linux}");
+        assert_eq!(h.over_full_screen().is_some(), linux);
+        assert_eq!(m.driver().frontmost, Some(TEXT));
+        assert!(m.driver().notices.is_empty());
     }
 }
 
-/// R4.6, R6.4: a slide out reversed back in isn't a new slide in: an app in full screen come on its
-/// display meanwhile doesn't stop it, even where no HUD slides over one (macOS), and no notice shows.
+/// R4.6, R6.4: a slide out turned back in isn't a new slide in: what covers its display meanwhile
+/// isn't asked, and no notice shows.
 #[test]
-fn a_slide_out_reversed_back_in_isnt_asked_about_full_screen_again() {
+fn a_flip_back_in_isnt_asked_about_what_covers_the_display() {
     let (mut m, note, _) = shown_slowly();
+    line(&mut m, '1');
+    wait(&mut m, 100);
     let main = m.driver().displays[0].frame;
-    m.driver_mut().app(GAME, "Game");
-    let g = m.driver_mut().add_window(GAME, "game", main);
-    m.driver_mut().win_mut(g).full_screen = true;
-    press_into_slide(&mut m, 100, Key::Char('1'));
-    press(&mut m, Key::Char('1'));
-    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    full_screen_app(&mut m, main);
+    m.driver_mut().covered = true;
+    m.driver_mut().spaces_reachable = false;
+    line(&mut m, '1');
+    finish(&mut m);
+    assert_eq!(flips(&m).len(), 1, "{:?}", m.events);
     assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
     assert!(m.driver().notices.is_empty());
+}
+
+/// R3.3: the window before HUDs naming a HUD that stays, itself on its way out, a HUD leaving by
+/// command gives the focus to the last window that isn't any HUD's instead; and a window that has
+/// gone gets nothing.
+#[test]
+fn the_focus_goes_back_only_to_a_window_in_view() {
+    let (mut m, note, second, other) = two_out();
+    m.handle(Event::Chose(Choice::Pin(id('1'))));
+    line(&mut m, '1');
+    finish(&mut m);
+    wait(&mut m, 700);
+    line(&mut m, '2');
+    finish(&mut m);
+    assert_eq!(m.focus_globals(), (Some(note), Some(other)));
+    wait(&mut m, 700);
+    // HUD 1's tab clicked: the pin goes, and it goes, slowly, without the focus.
+    m.handle(Event::Requested(vec![crate::settings::Request::Duration {
+        id: "2".into(),
+        ms: 100,
+    }]));
+    m.handle(Event::TabClick(id('1')));
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    line(&mut m, '2');
+    wait(&mut m, 300);
+    assert_eq!(state(&m, '2'), State::Hidden);
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    assert_eq!(m.driver().frontmost, Some(OTHER), "Finder's, not HUD 1's");
+    finish(&mut m);
+    globals_name_no_hidden_hud(&m);
+    // Finder's window closed: HUD 2, going with the focus, gives it to nothing.
+    wait(&mut m, 700);
+    line(&mut m, '2');
+    finish(&mut m);
+    m.driver_mut().win_mut(other).closed = true;
+    wait(&mut m, 700);
+    m.driver_mut().calls.clear();
+    line(&mut m, '2');
+    finish(&mut m);
+    assert_eq!(state(&m, '2'), State::Hidden);
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("raise")));
+    let _ = second;
+}
+
+/// R4.10, R6.3.2: a shown HUD on another Space, or whose window has just closed, given the
+/// suggestion to go as another HUD comes, stays as it is.
+#[test]
+fn a_hud_that_cant_go_out_stays_as_it_is() {
+    let (mut m, note, second, _) = two_out();
+    line(&mut m, '1');
+    finish(&mut m);
+    m.driver_mut().win_mut(note).here = false;
+    line(&mut m, '2');
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1, as HUD 2 comes: out: not on this Space"),
+        "{:?}",
+        m.events
+    );
+    finish(&mut m);
+    m.driver_mut().win_mut(note).here = true;
+    m.driver_mut().win_mut(note).closed = true;
+    line(&mut m, '2');
+    finish(&mut m);
+    wait(&mut m, 700);
+    line(&mut m, '2');
+    finish(&mut m);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1, as HUD 2 comes: out: no window"),
+        "{:?}",
+        m.events
+    );
+    let _ = second;
+}
+
+/// R3.3: with no HUD shown, nothing looks at the keyboard: a move nothing told of is seen as the
+/// one told of settles, and taken once it has settled in turn.
+#[test]
+fn a_move_seen_as_another_settles_is_waited_for_in_turn() {
+    let (mut m, _, other) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 1000);
+    const MAIL: i32 = 30;
+    m.driver_mut().app(MAIL, "Mail");
+    let mail = m
+        .driver_mut()
+        .add_window(MAIL, "inbox", Rect::new(50.0, 50.0, 500.0, 400.0));
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 100);
+    m.driver_mut().focus(MAIL, Some(mail));
+    wait(&mut m, 200);
+    assert_ne!(m.focus_globals().1, Some(mail), "not yet");
+    wait(&mut m, 300);
+    assert_eq!(m.focus_globals(), (Some(mail), Some(mail)));
 }

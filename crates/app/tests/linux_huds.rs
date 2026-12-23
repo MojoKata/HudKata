@@ -456,7 +456,7 @@ mod linux {
     }
 
     /// Waits until HudKata's HUD window `hw` is in HUD mode (`open`), or idle: whether it was. Seen
-    /// in X, for while a slide runs, when HudKata writes no report: open, the quarter-disc, larger than
+    /// in X, as the user sees it, while a slide runs: open, the quarter-disc, larger than
     /// its idle `spot`, taking clicks only on its circle, an input shape HudKata sets in the same
     /// request as it takes the keyboard (the window is placed, then drawn, before either); idle, its
     /// spot again.
@@ -566,6 +566,8 @@ mod linux {
             .env("HUDKATA_STORE", dir.join("kept.json"))
             .env("HUDKATA_SETTINGS_REPORT", dir.join("settings-report.json"))
             .env("XDG_CONFIG_HOME", dir.join("config"))
+            // A fade a second long, so one can be turned back part way (R4.6, R9.1).
+            .env("HUDKATA_TEST_FADE_MS", "1000")
             .stdout(file(format!("hudkata-{n}.log")))
             .stderr(file(format!("hudkata-{n}.err")))
             .spawn()
@@ -1030,9 +1032,9 @@ mod linux {
             set,
             run.hud("1"),
         );
-        // R4.6: at 1000 ms, its id pressed while it slides out reverses it, back in from where it is
-        // before reaching its end: docked, listed again, crossed off the list (R2.7). HudKata writes
-        // no report while a slide runs: HUD mode closing and opening again then is seen in X.
+        // R4.6: at 1000 ms, its id pressed while it slides out turns it back, in from where it is
+        // before reaching its end: docked, listed again, crossed off the list (R2.7). HUD mode
+        // closing and opening again meanwhile is seen in X, as the user sees it.
         save_settings(
             &dir,
             json!({}),
@@ -1613,6 +1615,67 @@ mod linux {
         )
     }
 
+    /// HUD 1 out by its id, a fade, then its id again while it fades: whether it turned back and came
+    /// in where it was, its shown frame, the alpha it turned back at (in percent), and the events.
+    fn flip_mid_fade(
+        run: &Run,
+        x: &X,
+        w: Window,
+    ) -> (
+        bool,
+        Option<hudkata_core::geometry::Rect>,
+        Option<f64>,
+        Value,
+    ) {
+        activate(x, w);
+        // In first, if the focus leaving took it out.
+        if run.hud("1")["shown"] == false {
+            prefix(x);
+            let _ = run.mode(true);
+            tap(x, ONE);
+            let _ = run.until(|r| r.hud("1")["state"] == "shown");
+            sleep(600);
+            activate(x, w);
+        }
+        let shown = frame(x, w);
+        prefix(x);
+        let opened = run.mode(true);
+        tap(x, ONE);
+        let going = run.until(|r| {
+            r.hud("1")["state"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("out "))
+        });
+        prefix(x);
+        let reopened = run.mode(true);
+        tap(x, ONE);
+        let flipped_at = |r: &Run| {
+            r.state()["events"].as_array().and_then(|e| {
+                e.iter().find_map(|v| {
+                    let s = v.as_str()?.strip_suffix(", fading")?;
+                    s.strip_prefix("HUD 1: reversed ")?
+                        .split_once("% in: in again")?
+                        .0
+                        .parse::<f64>()
+                        .ok()
+                })
+            })
+        };
+        let flipped = run.until(|r| flipped_at(r).is_some());
+        let back = run.until(|r| r.hud("1")["state"] == "shown")
+            && run.until(|_| {
+                frame(x, w)
+                    .zip(shown)
+                    .is_some_and(|(f, s)| (f.x - s.x).abs() < 2.0 && (f.y - s.y).abs() < 2.0)
+            });
+        (
+            opened && going && reopened && flipped && back,
+            shown,
+            flipped_at(run),
+            run.state()["events"].clone(),
+        )
+    }
+
     /// Whether `events` say HUD 1 last went out and last came in faded where it is.
     fn faded_both_ways(events: &Value) -> bool {
         let last = |how: &str| {
@@ -1662,6 +1725,15 @@ mod linux {
             "with Reduce motion on, its id fades it out and in where it is, never moving across the screen",
             own && went && still(&seen, shown) && fading(&seen) && faded_both_ways(&events),
             json!({ "own": own, "went": went, "shown": format!("{shown:?}"), "seen": brief(&seen), "events": events }),
+        );
+        // R4.6, R9.1: its id pressed again while it fades out (a second long here,
+        // HUDKATA_TEST_FADE_MS) turns it back in from the alpha it has, in the share of the fade's
+        // time the alpha left is, where it was.
+        let (flipped, shown, at, events) = flip_mid_fade(run, x, w);
+        run.check(
+            "its id pressed while it fades out turns it back in from the alpha it has, where it was",
+            flipped && at.is_some_and(|p| p > 0.0 && p < 100.0),
+            json!({ "flipped": flipped, "at": at, "shown": format!("{shown:?}"), "frame": format!("{:?}", frame(x, w)), "hud": run.hud("1"), "events": events }),
         );
         save_settings(dir, json!({}), None, pid);
         let off = run.until(|r| r.state()["reduceMotion"]["reduced"] == false);

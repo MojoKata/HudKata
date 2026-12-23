@@ -138,13 +138,20 @@ pub fn windows(app: Pid) -> Vec<WindowRef> {
     list.iter().map(reference).collect()
 }
 
-/// Whether one of `app`'s windows at `frame` is in full screen, on a Space of its own
-/// (`AXFullScreen`, R6.4): an app that fills the display some other way isn't.
-pub fn in_full_screen(app: Pid, frame: Rect) -> bool {
+/// Whether one of `app`'s windows on the display at `display` (its middle there) is in full screen,
+/// on a Space of its own, as Accessibility says (`AXFullScreen`, R6.4): the app's own word, never a
+/// frame's size, so an app that fills the display some other way isn't.
+pub fn full_screen_on(app: Pid, display: Rect) -> bool {
     windows(app).into_iter().any(|w| {
         element(w).is_some_and(|el| {
             boolean(&el, "AXFullScreen") == Some(true)
-                && frame_of(&el).is_some_and(|f| crate::cg::near(f, frame, 2.0))
+                && frame_of(&el).is_some_and(|f| {
+                    let (x, y) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
+                    x >= display.x
+                        && x < display.x + display.w
+                        && y >= display.y
+                        && y < display.y + display.h
+                })
         })
     })
 }

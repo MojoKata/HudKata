@@ -4,8 +4,9 @@
 //! beside them, in a list for its display (`out-of-sight_0.json` for `:0`, R2.7); the prefix Ctrl, Ctrl (R3.6) until
 //! the Settings window's settings (R7.2) say otherwise, read as it starts and again on SIGHUP, with the
 //! changes to HUDs it asked for. With
-//! `HUDKATA_REPORT` set, it writes its state there after each event (the end-to-end tests), and
-//! `HUDKATA_STORE` keeps its HUDs elsewhere. Ctrl+C in a terminal, or SIGTERM, quits it, every window
+//! `HUDKATA_REPORT` set, it writes its state there after each event (the end-to-end tests),
+//! `HUDKATA_STORE` keeps its HUDs elsewhere, and `HUDKATA_TEST_FADE_MS` makes a fade take that long, to
+//! be watched part way (R9.1). Ctrl+C in a terminal, or SIGTERM, quits it, every window
 //! back in view first (R7.3).
 
 use std::path::PathBuf;
@@ -97,6 +98,12 @@ pub fn main() -> i32 {
     let report = std::env::var_os("HUDKATA_REPORT").map(PathBuf::from);
     let mut m = Manager::new(driver);
     m.set_prefix(Modifier::Ctrl);
+    if let Some(ms) = std::env::var("HUDKATA_TEST_FADE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        m.set_fade(Duration::from_millis(ms));
+    }
     driver::set_busy(true);
     m.start();
     driver::set_busy(false);
@@ -143,7 +150,11 @@ pub fn main() -> i32 {
             paths::forget_pid();
             break;
         }
+        // Woken for a timer, or a moving picture's next frame (R4.5).
         let wait = driver::until_due()
+            .into_iter()
+            .chain(m.driver().until_frame())
+            .min()
             .unwrap_or(Duration::from_millis(5))
             .min(Duration::from_millis(5));
         std::thread::sleep(wait);

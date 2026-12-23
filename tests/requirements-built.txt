@@ -12,7 +12,7 @@ R2.7    out of sight is remembered (crates/core/src/store.rs, manager.rs)
 R2.8    after a restart
 R3.1    one prefix
 R3.2    the toggle
-R3.3    the focus
+R3.3    the focus: the window before HUDs and the last window of no HUD, each taken once settled (crates/core/src/manager.rs)
 R3.4    HudKata's keys
 R3.6    the prefix (Cmd, Cmd; its choices come with Settings, step 4)
 R4.1    the edge and the display
@@ -20,16 +20,17 @@ R4.2    the path
 R4.3    duration and easing (200 ms by default; set per HUD in Settings)
 R4.4    docked
 R4.5    smooth: the slide's clock
-R4.6    reversing: the id, its sector, card or menu line, or Esc during a slide or a fade (crates/core/src/manager.rs)
+R4.6    turning back: whatever sends a moving HUD the other way, from where it is, in the time left, a slide or a fade (crates/core/src/manager.rs)
 R4.7    sliding out when the focus leaves
 R4.8    a picture looks like the window
 R4.9    the frame and its tab
+R4.10   several at once: a HUD's states and impulses, one HUD active, the last asked has the focus (crates/core/src/toggle.rs, manager.rs)
 R5.1    the way to slide: on macOS, a still picture
 R5.2    out of sight
 R5.3    the handover
 R6.1    which display
 R6.3    Spaces
-R6.4    full-screen apps: over one on Linux (X11); on macOS the notice, while A2.6 is open
+R6.4    full-screen apps: over one on Linux (X11); macOS's own Space, and its notice over a window above HudKata's, not counted until the owner's Mac confirms them
 R6.4.1  the notice (crates/core/src/manager.rs)
 R6.5    a display that goes away
 R7.1    the menu bar item's menu (Settings… with Settings, step 4)
@@ -37,7 +38,7 @@ R7.2    Settings: its two tabs and the fields built so far (crates/app/src/setti
 R7.3    quitting brings every window back
 R8.1    permissions on macOS
 R8.4    pictures dropped when a HUD is given back
-R9.1    reduced motion: the system's setting or HudKata's own, a HUD's fade, reversed as a slide is, the rolodex at once
+R9.1    reduced motion: the system's setting or HudKata's own, a HUD's fade, turned back as a slide is, the rolodex at once
 R10.1   the HUD window
 R10.2   opening HUD mode
 R10.3   the HUDs on rings

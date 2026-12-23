@@ -25,6 +25,11 @@ pub struct WindowRef(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PictureRef(pub u64);
 
+/// A HUD's own picture in the overlay, which slides or fades on its own, so several HUDs move at
+/// once (R4.10): the HUD's for as long as it lives, whatever its id becomes (R10.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LayerRef(pub u64);
+
 /// What a window is now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -51,6 +56,27 @@ pub struct FullScreen {
     pub app: Pid,
     /// The window server's number for it, as [`Driver::number`] gives a window's.
     pub number: u32,
+}
+
+/// What covers a display, that a HUD showing there must reckon with (R6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// An app's window in full screen fills it.
+    FullScreen(FullScreen),
+    /// A window above the level of HudKata's own covers it, or an app has captured the display:
+    /// nothing of HudKata's shows over it (macOS).
+    Above,
+}
+
+/// Where a HUD shows when an app in full screen fills its display (R6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverFullScreen {
+    /// Over the app, on the display it fills: X11's window manager puts the HUD's window over it
+    /// once it has the focus (A4.1).
+    SlidesOver,
+    /// On the HUD's own Space, the user taken there first: a macOS app in full screen has a Space of
+    /// its own, where no other app's window goes (A2.6).
+    ItsSpace,
 }
 
 /// A key pressed while one of HudKata's own windows has the keyboard.
@@ -175,6 +201,12 @@ pub enum Timer {
     Save,
     /// A look at where the Dock is (R10.1).
     Dock,
+    /// A HUD's picture has arrived, shown or out of sight (R4.6, R4.10): the move's number, which
+    /// stays with the HUD if its id changes, and is a new one at each flip.
+    Arrive(u64),
+    /// The focus has settled where it moved (R3.3): the move's number, so a look left over from an
+    /// earlier one does nothing.
+    Focus(u64),
 }
 
 /// What the platform tells HudKata.
@@ -349,9 +381,9 @@ pub struct RolodexView {
 }
 
 /// Everything the core needs of a platform. Calls that wait (a window going) run the platform's event
-/// loop meanwhile; events that come then reach the manager after. A slide is the core's own loop
-/// ([`Driver::overlay_wait`]), which takes the events posted as it runs, handles those a slide can
-/// (R4.6), and puts the rest back.
+/// loop meanwhile; events that come then reach the manager after. A HUD's picture slides or fades on
+/// its own, the driver running it (the compositor, or a frame at a time in its event loop), and the
+/// core, which never waits on it, is woken as it arrives by a [`Timer::Arrive`] (R4.10).
 pub trait Driver {
     /// Now, on a clock that only goes forward.
     fn now(&self) -> Duration;
@@ -414,15 +446,18 @@ pub trait Driver {
     /// count from one (macOS).
     fn boot(&self) -> String;
 
-    /// The window in full screen on `display`, filling it, the front-most if there are several
-    /// (R6.4): on X11, a window the window manager has in full screen (`_NET_WM_STATE_FULLSCREEN`)
-    /// on the desktop the user is on, not minimized; on macOS, the window of a full-screen Space
-    /// the display shows (`AXFullScreen`). Not one of HudKata's own. None, no app fills it.
-    fn full_screen(&self, display: &Display) -> Option<FullScreen>;
-    /// Whether a HUD slides in over an app in full screen (R6.4): on X11 it does, the window
-    /// manager putting the HUD's window over it once it has the focus (A4.1); on macOS not while
-    /// A2.6 is open, so a HUD's id there shows a short notice instead.
-    fn slides_over_full_screen(&self) -> bool;
+    /// What covers `display` (R6.4): an app's window in full screen filling it, the front-most if
+    /// there are several (on X11, a window the window manager has in full screen,
+    /// `_NET_WM_STATE_FULLSCREEN`, on the desktop the user is on, not minimized; on macOS, a window
+    /// Accessibility says is in full screen, `AXFullScreen`, front-most on the display); or, on macOS,
+    /// a window above HudKata's own level covering it, or the display captured. Not one of
+    /// HudKata's own. None, nothing covers it.
+    fn cover(&self, display: &Display) -> Option<Cover>;
+    /// Where a HUD shows when an app in full screen fills its display (R6.4).
+    fn over_full_screen(&self) -> OverFullScreen;
+    /// Takes the user to the Space `w` is on, away from an app in full screen, `w` staying where it
+    /// is (R6.4, macOS): whether the user is there now. Where there are no such Spaces, true.
+    fn to_space_of(&mut self, w: WindowRef) -> bool;
 
     /// `app`'s focused window, or else its main window.
     fn focused_window(&self, app: Pid) -> Option<WindowRef>;
@@ -471,12 +506,14 @@ pub trait Driver {
     fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef>;
     /// Lets a picture go (R8.4).
     fn drop_picture(&mut self, p: PictureRef);
-    /// Shows `p` in the overlay of `display`, the window in it (`window_in`) at `at`: over it, past
-    /// one of its edges, or over it but clear (`start`); with its shadow or not; just above window
-    /// `above`, or above every window.
+    /// Shows `p` as `layer`, a HUD's own picture, in the overlay of `display`, the window in it
+    /// (`window_in`) at `at`: over it, past one of its edges, or over it but clear (`start`); with its
+    /// shadow or not; just above window `above`, or above every window. Each layer shows on its own,
+    /// so several HUDs' pictures move at once (R4.10).
     #[allow(clippy::too_many_arguments)]
     fn overlay_show(
         &mut self,
+        layer: LayerRef,
         display: &Display,
         p: PictureRef,
         window_in: Rect,
@@ -485,35 +522,26 @@ pub trait Driver {
         shadow: bool,
         above: Option<WindowRef>,
     );
-    /// The picture with its shadow, or without, the window staying where it is.
-    fn overlay_shadow(&mut self, on: bool);
-    /// Starts the picture sliding from where it shows now to the window at `to`, or past `beyond`,
-    /// over `duration`, easing as `direction` does (R4.3), and returns at once: [`Driver::overlay_wait`]
-    /// lets it run. Started while one runs, it takes over from where the picture is: a slide
-    /// reversed (R4.6).
+    /// `layer`'s picture with its shadow, or without, the window staying where it is.
+    fn overlay_shadow(&mut self, layer: LayerRef, on: bool);
+    /// Starts `layer`'s picture sliding from where it shows now to the window at `to`, or past
+    /// `beyond`, over `duration`, easing as `direction` does (R4.3), and returns at once: the driver
+    /// runs it, never waiting on it. Started while one runs, it takes over from where the picture
+    /// is: a HUD flipped (R4.6).
     fn overlay_slide(
         &mut self,
+        layer: LayerRef,
         to: Rect,
         beyond: Option<Edge>,
         direction: Direction,
         duration: Duration,
     );
-    /// Starts the picture fading where it is, in toward whole or out toward clear, over `duration`,
-    /// easing as `direction` does (R9.1), and returns at once: [`Driver::overlay_wait`] lets it run, as
-    /// a slide's. Started while one runs, it takes over from the alpha the picture has: a fade
-    /// reversed (R4.6).
-    fn overlay_fade(&mut self, direction: Direction, duration: Duration);
-    /// Lets the platform run while the picture slides or fades, until it has arrived or for `max`, whichever
-    /// is sooner: whether it still slides.
-    fn overlay_wait(&mut self, max: Duration) -> bool;
-    /// The events posted that wait their turn, taken, oldest first: what a slide looks at while it
-    /// runs (R4.6).
-    fn take_posted(&mut self) -> Vec<Event>;
-    /// Puts `events` back, in their order and before any posted since, to be handled once the event
-    /// being handled is.
-    fn put_back(&mut self, events: Vec<Event>);
-    /// Hides the overlay.
-    fn overlay_hide(&mut self);
+    /// Starts `layer`'s picture fading where it is, in toward whole or out toward clear, over
+    /// `duration`, easing as `direction` does (R9.1), and returns at once, as a slide does. Started
+    /// while one runs, it takes over from the alpha the picture has: a fade flipped (R4.6).
+    fn overlay_fade(&mut self, layer: LayerRef, direction: Direction, duration: Duration);
+    /// Takes `layer`'s picture away, stopping what it did.
+    fn overlay_hide(&mut self, layer: LayerRef);
 
     /// Places the HUD window (R10.1), flush with its corner or not.
     fn place_hud_window(&mut self, spot: Rect, flush: bool);

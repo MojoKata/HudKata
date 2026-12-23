@@ -5,6 +5,8 @@ use hudkata_core::geometry::Rect;
 use hudkata_core::places::Display;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSRunningApplication, NSScreen};
+#[allow(deprecated)]
+use objc2_core_graphics::CGDisplayIsCaptured;
 use objc2_core_graphics::{CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber};
 use objc2_foundation::{NSNumber, NSRect, NSString};
 
@@ -74,6 +76,17 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
             }
         })
         .collect()
+}
+
+/// Whether an app has captured `d` (`CGDisplayIsCaptured`), as a game or a presentation may, so no
+/// other app's window shows on it (R6.4, A2.6). Apple marks the call deprecated, with nothing in its
+/// place that says it; it still answers.
+#[allow(deprecated)]
+pub fn captured(mtm: MainThreadMarker, d: &Display) -> bool {
+    let h = main_height(mtm);
+    NSScreen::screens(mtm)
+        .iter()
+        .any(|s| to_ax(s.frame(), h) == d.frame && CGDisplayIsCaptured(display_id(&s)))
 }
 
 /// The Dock's bar, as Accessibility has it (an AXList among the Dock's children), if it shows on a

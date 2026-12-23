@@ -2,7 +2,8 @@
 //! the events X tells HudKata, translated for the core ([`LinuxDriver::translate`]). Events and timers
 //! wait in a queue of their own ([`post`], [`due`]): what's posted while the core handles one waits its
 //! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
-//! A slide takes what waits, handles what it can (R4.6), and puts the rest back.
+//! Each HUD's picture moves in an overlay of its own, a frame at a time as the event loop runs
+//! ([`LinuxDriver::step_slides`]), so several move at once and nothing waits on one (R4.10).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -10,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
-    RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
+    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -216,8 +217,8 @@ struct Grab {
     dragging: bool,
 }
 
-/// The picture's slide while it runs (R4.5): a frame at a time, as the core waits on it, from where
-/// the picture was as it started, so a slide started over one running reverses it (R4.6); or its
+/// A HUD's picture's slide while it runs (R4.5): a frame at a time, as the event loop runs, from
+/// where the picture was as it started, so a slide started over one running flips it (R4.6); or its
 /// fade, under reduced motion (R9.1), from the alpha it had.
 struct Sliding {
     slide: Slide,
@@ -246,9 +247,10 @@ pub struct LinuxDriver {
     watched: HashMap<XWindow, WindowRef>,
     pictures: HashMap<u64, Held>,
     next_picture: u64,
-    overlay: Option<Overlay>,
-    /// The picture's slide, while it runs.
-    sliding: Option<Sliding>,
+    /// Each HUD's overlay, by its layer, kept while it lasts: so several move at once (R4.10).
+    overlays: HashMap<LayerRef, Overlay>,
+    /// Each HUD's picture's slide or fade, while it runs.
+    sliding: HashMap<LayerRef, Sliding>,
     hud_window: Option<HudWindow>,
     mode: Vec<hudwindow::SectorView>,
     hints: HashMap<HudId, String>,
@@ -337,8 +339,8 @@ impl LinuxDriver {
             watched: HashMap::new(),
             pictures: HashMap::new(),
             next_picture: 0,
-            overlay: None,
-            sliding: None,
+            overlays: HashMap::new(),
+            sliding: HashMap::new(),
             hud_window: None,
             mode: Vec::new(),
             hints: HashMap::new(),
@@ -384,8 +386,10 @@ impl LinuxDriver {
         self.quit
     }
 
-    /// The timers that are due, as events for the core (and the driver's own, done here).
+    /// The timers that are due, as events for the core (and the driver's own, done here), and each
+    /// moving picture's next frame, if it is due.
     pub fn fire_due(&mut self) {
+        self.step_slides();
         for d in take_due() {
             match d {
                 Due::Core(t) => post(Event::Timer(t)),
@@ -639,7 +643,7 @@ impl LinuxDriver {
         out.extend(self.picker.as_ref().map(|(p, _)| p.window));
         out.extend(self.notice.as_ref().map(|p| p.window));
         out.extend(self.menu.as_ref().map(|m| m.panel.window));
-        out.extend(self.overlay.as_ref().map(|o| o.window()));
+        out.extend(self.overlays.values().map(|o| o.window()));
         if let Some((panel, backdrop)) = self.rolodex.as_ref().map(|r| r.windows()) {
             out.extend([backdrop, panel]);
         }
@@ -1128,7 +1132,8 @@ impl LinuxDriver {
             .map(|(id, _)| *id)
     }
 
-    /// Reads X's events for `seconds`, posting what they mean (a slide, a wait for a window to move).
+    /// Reads X's events for `seconds`, posting what they mean (a wait for a window to move), the
+    /// pictures moving on meanwhile.
     fn read_for(&mut self, seconds: f64) {
         let end = Instant::now() + Duration::from_secs_f64(seconds);
         loop {
@@ -1137,28 +1142,41 @@ impl LinuxDriver {
                     post(ev);
                 }
             }
-            self.step_slide();
+            self.step_slides();
             let now = Instant::now();
             if now >= end {
                 break;
             }
-            let frame = self
-                .sliding
-                .as_ref()
-                .map_or(Duration::MAX, |s| s.next.saturating_duration_since(now));
+            let frame = self.until_frame().unwrap_or(Duration::MAX);
             std::thread::sleep(Duration::from_millis(2).min(end - now).min(frame));
         }
     }
 
-    /// Starts the picture sliding from `from` to `to`, `direction` saying which end is shown: a
-    /// frame now, the rest as the core waits ([`Self::step_slide`]).
-    fn slide_overlay(&mut self, from: Rect, to: Rect, direction: Direction, duration: Duration) {
-        let Some(overlay) = self.overlay.as_ref() else {
+    /// How long until a moving picture's next frame, while one moves: the event loop wakes for it.
+    pub fn until_frame(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.sliding
+            .values()
+            .map(|s| s.next.saturating_duration_since(now))
+            .min()
+    }
+
+    /// Starts `layer`'s picture sliding from `from` to `to`, `direction` saying which end is shown: a
+    /// frame now, the rest as the event loop runs ([`Self::step_slides`]).
+    fn slide_overlay(
+        &mut self,
+        layer: LayerRef,
+        from: Rect,
+        to: Rect,
+        direction: Direction,
+        duration: Duration,
+    ) {
+        let Some(overlay) = self.overlays.get(&layer) else {
             return;
         };
         let Some(d) = SlideDuration::new(duration) else {
             let _ = overlay.move_to(&self.x, to);
-            self.sliding = None;
+            self.sliding.remove(&layer);
             return;
         };
         let (beyond, shown) = match direction {
@@ -1166,43 +1184,52 @@ impl LinuxDriver {
             Direction::Out => (to, from),
         };
         let start = Instant::now();
-        self.sliding = Some(Sliding {
-            slide: Slide::new(direction, Duration::ZERO, d),
-            start,
-            motion: Motion::Move { beyond, shown },
-            next: start,
-        });
-        self.step_slide();
+        self.sliding.insert(
+            layer,
+            Sliding {
+                slide: Slide::new(direction, Duration::ZERO, d),
+                start,
+                motion: Motion::Move { beyond, shown },
+                next: start,
+            },
+        );
+        self.step_slides();
     }
 
-    /// The picture moved to where its slide is now, or faded to the alpha its fade has now (R9.1),
-    /// once a frame; the slide over once it has arrived.
-    fn step_slide(&mut self) {
-        let Some(s) = self.sliding.as_mut() else {
-            return;
-        };
+    /// Each moving picture moved to where its slide is now, or faded to the alpha its fade has now
+    /// (R9.1), once a frame; a move over once it has arrived, its picture left at its end for the
+    /// core to take away.
+    pub fn step_slides(&mut self) {
         let now = Instant::now();
-        if now < s.next {
-            return;
+        let mut done = Vec::new();
+        let mut frames = Vec::new();
+        for (layer, s) in &mut self.sliding {
+            if now < s.next {
+                continue;
+            }
+            let t = now - s.start;
+            frames.push((*layer, s.motion, s.slide.progress(t), s.slide.direction()));
+            if s.slide.finished(t) {
+                done.push(*layer);
+            }
+            while s.next <= now {
+                s.next += FRAME;
+            }
         }
-        let t = now - s.start;
-        let motion = s.motion;
-        let progress = s.slide.progress(t);
-        let direction = s.slide.direction();
-        let done = s.slide.finished(t);
-        while s.next <= now {
-            s.next += FRAME;
+        for layer in done {
+            self.sliding.remove(&layer);
         }
-        if done {
-            self.sliding = None;
+        for (layer, motion, progress, direction) in frames {
+            let Some(o) = self.overlays.get(&layer) else {
+                continue;
+            };
+            let _ = match motion {
+                Motion::Move { beyond, shown } => {
+                    o.move_to(&self.x, beyond.toward(shown, progress))
+                }
+                Motion::Fade(from) => o.set_alpha(&self.x, faded(from, direction, progress)),
+            };
         }
-        let Some(o) = self.overlay.as_ref() else {
-            return;
-        };
-        let _ = match motion {
-            Motion::Move { beyond, shown } => o.move_to(&self.x, beyond.toward(shown, progress)),
-            Motion::Fade(from) => o.set_alpha(&self.x, faded(from, direction, progress)),
-        };
     }
 }
 
@@ -1442,9 +1469,10 @@ impl Driver for LinuxDriver {
     fn number(&self, w: WindowRef) -> Option<u32> {
         self.client(w)
     }
-    fn full_screen(&self, display: &Display) -> Option<FullScreen> {
+    fn cover(&self, display: &Display) -> Option<Cover> {
         // The front-most of the windows KWin has in full screen there, on this desktop (it unmaps
-        // the others' frames), not minimized; never one of HudKata's.
+        // the others' frames), not minimized; never one of HudKata's. Nothing covers HudKata's own
+        // windows on X11, override-redirect as they are, so that is all there is.
         let ours = std::process::id();
         self.stacking().into_iter().rev().find_map(|w| {
             let pid = self.x.pid(w).filter(|p| *p != ours)?;
@@ -1455,16 +1483,20 @@ impl Driver for LinuxDriver {
                     .x
                     .frame(w)
                     .is_some_and(|f| hudkata_core::places::fills(display, f));
-            fills.then_some(FullScreen {
+            fills.then_some(Cover::FullScreen(FullScreen {
                 app: pid as Pid,
                 number: w,
-            })
+            }))
         })
     }
-    fn slides_over_full_screen(&self) -> bool {
+    fn over_full_screen(&self) -> OverFullScreen {
         // HudKata's own windows are override-redirect, which KWin paints over every window it
         // manages; the HUD's window, given the focus, takes the app in full screen out of KWin's
         // layer for the active window in full screen, so it is stacked over it (A4.1).
+        OverFullScreen::SlidesOver
+    }
+    fn to_space_of(&mut self, _w: WindowRef) -> bool {
+        // A HUD slides over an app in full screen on the desktop the user is on (A4.1).
         true
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
@@ -1622,6 +1654,7 @@ impl Driver for LinuxDriver {
     }
     fn overlay_show(
         &mut self,
+        layer: LayerRef,
         display: &Display,
         p: PictureRef,
         _window_in: Rect,
@@ -1633,19 +1666,21 @@ impl Driver for LinuxDriver {
         let Some(held) = self.pictures.get(&p.0).copied() else {
             return;
         };
-        self.sliding = None;
+        self.sliding.remove(&layer);
         if !self
-            .overlay
-            .as_ref()
+            .overlays
+            .get(&layer)
             .is_some_and(|o| o.area() == display.frame)
         {
             // An overlay for another display: the one there was goes, with its colormap.
-            if let Some(o) = self.overlay.take() {
+            if let Some(o) = self.overlays.remove(&layer) {
                 o.destroy(&self.x);
             }
-            self.overlay = Overlay::new(&self.x, display.frame).ok();
+            if let Ok(o) = Overlay::new(&self.x, display.frame) {
+                self.overlays.insert(layer, o);
+            }
         }
-        let Some(o) = self.overlay.as_mut() else {
+        let Some(o) = self.overlays.get_mut(&layer) else {
             return;
         };
         // Over the window or clear there, painted, so it can fade (R9.1); a slide in's, as it was.
@@ -1657,15 +1692,20 @@ impl Driver for LinuxDriver {
             Start::Clear => o.show_painted(&self.x, &held, at, 0.0),
         };
     }
-    fn overlay_shadow(&mut self, _on: bool) {}
+    fn overlay_shadow(&mut self, _layer: LayerRef, _on: bool) {}
     fn overlay_slide(
         &mut self,
+        layer: LayerRef,
         to: Rect,
         beyond: Option<Edge>,
         direction: Direction,
         duration: Duration,
     ) {
-        let Some(from) = self.overlay.as_ref().and_then(|o| o.picture_at(&self.x)) else {
+        let Some(from) = self
+            .overlays
+            .get(&layer)
+            .and_then(|o| o.picture_at(&self.x))
+        else {
             return;
         };
         let area = self
@@ -1678,60 +1718,34 @@ impl Driver for LinuxDriver {
             (Direction::Out, Some(edge)) => edge.beyond(from, area),
             _ => to,
         };
-        self.slide_overlay(from, end, direction, duration);
+        self.slide_overlay(layer, from, end, direction, duration);
     }
-    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
-        let Some(overlay) = self.overlay.as_ref() else {
+    fn overlay_fade(&mut self, layer: LayerRef, direction: Direction, duration: Duration) {
+        let Some(overlay) = self.overlays.get(&layer) else {
             return;
         };
-        // From the alpha it has: a fade started over one running reverses it (R4.6).
+        // From the alpha it has: a fade started over one running flips it (R4.6).
         let from = overlay.alpha().unwrap_or(direction.reversed().target());
         let Some(d) = SlideDuration::new(duration) else {
             let _ = overlay.set_alpha(&self.x, direction.target());
-            self.sliding = None;
+            self.sliding.remove(&layer);
             return;
         };
         let start = Instant::now();
-        self.sliding = Some(Sliding {
-            slide: Slide::new(direction, Duration::ZERO, d),
-            start,
-            motion: Motion::Fade(from),
-            next: start,
-        });
-        self.step_slide();
+        self.sliding.insert(
+            layer,
+            Sliding {
+                slide: Slide::new(direction, Duration::ZERO, d),
+                start,
+                motion: Motion::Fade(from),
+                next: start,
+            },
+        );
+        self.step_slides();
     }
-    fn overlay_wait(&mut self, max: Duration) -> bool {
-        let end = Instant::now() + max;
-        loop {
-            self.step_slide();
-            if self.sliding.is_none() {
-                return false;
-            }
-            let now = Instant::now();
-            if now >= end {
-                return true;
-            }
-            self.read_for((end - now).min(Duration::from_millis(2)).as_secs_f64());
-        }
-    }
-    fn take_posted(&mut self) -> Vec<Event> {
-        // The tray's choices too, which the event loop otherwise reads (R7.1).
-        for ev in self.tray_events() {
-            post(ev);
-        }
-        QUEUE.with(|q| q.borrow_mut().drain(..).collect())
-    }
-    fn put_back(&mut self, events: Vec<Event>) {
-        QUEUE.with(|q| {
-            let mut q = q.borrow_mut();
-            for e in events.into_iter().rev() {
-                q.push_front(e);
-            }
-        });
-    }
-    fn overlay_hide(&mut self) {
-        self.sliding = None;
-        if let Some(o) = self.overlay.as_mut() {
+    fn overlay_hide(&mut self, layer: LayerRef) {
+        self.sliding.remove(&layer);
+        if let Some(o) = self.overlays.get_mut(&layer) {
             let _ = o.hide(&self.x);
         }
     }

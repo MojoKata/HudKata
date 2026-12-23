@@ -1,12 +1,12 @@
 //! A fake driver (A1.2): apps and windows as records, a clock that moves only when told, and every
 //! call written down, so the manager's tests run without a display.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::driver::{
-    Driver, Event, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
-    RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, Driver, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
+    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
@@ -80,21 +80,13 @@ pub struct Fake {
     pub timers: Vec<(Duration, Timer)>,
     /// Every call that changes something, in words.
     pub calls: Vec<String>,
-    /// Each slide's duration, in order: a reversal's too (R4.6).
+    /// Each slide's duration, in order: a flip's too (R4.6).
     pub durations: Vec<Duration>,
     /// Each fade, which way and its duration, in order (R9.1).
     pub fades: Vec<(Direction, Duration)>,
-    /// When the picture's slide or fade ends, while it runs.
-    pub slide_end: Option<Duration>,
-    /// Events the platform posts, each at a time: what comes while a slide runs (R4.6).
-    pub posted: Vec<(Duration, Event)>,
-    /// Events to post that long into the next slide to start, as it starts: a key's own stamp
-    /// (`Flags`, `Solo`) counts from the slide's start too.
-    pub into_slide: Vec<(Duration, Event)>,
-    /// Events put back by a slide, to be handled after the event that slid ([`Fake::next_queued`]).
-    pub queued: VecDeque<Event>,
-    /// The picture never says it has arrived: a slide waited on goes on waiting.
-    pub stuck: bool,
+    /// What each layer's picture is doing, while it shows: which way it moves, as a slide or a
+    /// fade, and when that ends (R4.10).
+    pub moving: BTreeMap<LayerRef, (Direction, bool, Duration)>,
     /// What was logged.
     pub logs: Vec<String>,
     /// How many pictures to fail before one is had.
@@ -102,8 +94,12 @@ pub struct Fake {
     /// Pictures held.
     pub pictures: Vec<PictureRef>,
     next_picture: u64,
-    /// The overlay's picture, if it shows.
-    pub overlay: Option<PictureRef>,
+    /// The overlay's pictures that show, by their layers (R4.10).
+    pub overlays: BTreeMap<LayerRef, PictureRef>,
+    /// A window over every display, or a display captured: nothing of HudKata's shows (R6.4).
+    pub covered: bool,
+    /// Whether the user can be taken to a HUD's Space, away from an app in full screen (R6.4).
+    pub spaces_reachable: bool,
     /// HUD mode open, with these sectors.
     pub mode: Option<Vec<SectorView>>,
     /// The HUD window pressed: it has the keyboard.
@@ -153,7 +149,7 @@ pub struct Fake {
     /// Windows watched.
     pub watched: Vec<WindowRef>,
     /// Plays Linux rather than macOS: hides no apps, parks past every display, lists a window or
-    /// not, and slides a HUD in over an app in full screen.
+    /// not, and slides a HUD in over an app in full screen, where macOS shows it on its own Space.
     pub plays_linux: bool,
     /// Windows left out of the taskbar, the pager and the switcher.
     pub unlisted: Vec<WindowRef>,
@@ -220,6 +216,7 @@ impl Fake {
                 usable,
                 scale: 2.0,
             }],
+            spaces_reachable: true,
             apps: BTreeMap::from([(
                 US,
                 App {
@@ -323,28 +320,6 @@ impl Fake {
 
     fn call(&mut self, s: String) {
         self.calls.push(s);
-    }
-
-    /// The picture's slide or fade started, or taken over, to end `duration` from now; the first of
-    /// a run posts what [`Fake::into_slide`] holds, timed from its start.
-    fn start_motion(&mut self, duration: Duration) {
-        if self.slide_end.is_none() {
-            let now = self.now;
-            self.posted.extend(self.into_slide.drain(..).map(|(d, e)| {
-                let e = match e {
-                    Event::Flags(held, at) => Event::Flags(held, now + at),
-                    Event::Solo(key, down, at) => Event::Solo(key, down, now + at),
-                    e => e,
-                };
-                (now + d, e)
-            }));
-        }
-        self.slide_end = Some(self.now + duration);
-    }
-
-    /// The next event a slide put back, as the platform hands it on once the one before is handled.
-    pub fn next_queued(&mut self) -> Option<Event> {
-        self.queued.pop_front()
     }
 }
 
@@ -510,7 +485,10 @@ impl Driver for Fake {
         let hidden = self.app_hidden(win.w.app);
         (win.here && !hidden && !win.w.minimized).then_some(win.number)
     }
-    fn full_screen(&self, display: &Display) -> Option<FullScreen> {
+    fn cover(&self, display: &Display) -> Option<Cover> {
+        if self.covered {
+            return Some(Cover::Above);
+        }
         self.windows
             .iter()
             .map(|(_, x)| x)
@@ -523,13 +501,33 @@ impl Driver for Fake {
                     && !self.app_hidden(x.w.app)
                     && crate::places::fills(display, x.w.frame)
             })
-            .map(|x| FullScreen {
-                app: x.w.app,
-                number: x.number,
+            .map(|x| {
+                Cover::FullScreen(FullScreen {
+                    app: x.w.app,
+                    number: x.number,
+                })
             })
     }
-    fn slides_over_full_screen(&self) -> bool {
-        self.plays_linux
+    fn over_full_screen(&self) -> OverFullScreen {
+        if self.plays_linux {
+            OverFullScreen::SlidesOver
+        } else {
+            OverFullScreen::ItsSpace
+        }
+    }
+    fn to_space_of(&mut self, w: WindowRef) -> bool {
+        self.call(format!("to the Space of {}", w.0));
+        if !self.spaces_reachable {
+            return false;
+        }
+        // The user on the window's Space: the apps in full screen on theirs.
+        for (_, x) in &mut self.windows {
+            if x.full_screen {
+                x.here = false;
+            }
+        }
+        self.win_mut(w).here = true;
+        true
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
         self.windows
@@ -623,6 +621,7 @@ impl Driver for Fake {
     }
     fn overlay_show(
         &mut self,
+        layer: LayerRef,
         _display: &Display,
         p: PictureRef,
         _window_in: Rect,
@@ -635,13 +634,15 @@ impl Driver for Fake {
             "overlay {} at {at:?} {start:?} shadow {shadow}",
             p.0
         ));
-        self.overlay = Some(p);
+        self.overlays.insert(layer, p);
     }
-    fn overlay_shadow(&mut self, on: bool) {
+    fn overlay_shadow(&mut self, layer: LayerRef, on: bool) {
+        let _ = layer;
         self.call(format!("shadow {on}"));
     }
     fn overlay_slide(
         &mut self,
+        layer: LayerRef,
         to: Rect,
         beyond: Option<Edge>,
         direction: Direction,
@@ -649,52 +650,18 @@ impl Driver for Fake {
     ) {
         self.call(format!("slide {direction:?} to {to:?} beyond {beyond:?}"));
         self.durations.push(duration);
-        self.start_motion(duration);
+        self.moving
+            .insert(layer, (direction, false, self.now + duration));
     }
-    fn overlay_wait(&mut self, max: Duration) -> bool {
-        let Some(end) = self.slide_end else {
-            return false;
-        };
-        if self.stuck {
-            self.now += max;
-            return true;
-        }
-        // On to the slide's end, or the next event posted before it, no further than `max`.
-        let next = self
-            .posted
-            .iter()
-            .map(|(at, _)| *at)
-            .filter(|at| *at > self.now)
-            .min()
-            .unwrap_or(end);
-        self.now = self.now.max((self.now + max).min(end).min(next));
-        if self.now >= end {
-            self.slide_end = None;
-        }
-        self.slide_end.is_some()
-    }
-    fn take_posted(&mut self) -> Vec<Event> {
-        self.posted.sort_by_key(|(at, _)| *at);
-        let n = self
-            .posted
-            .iter()
-            .take_while(|(at, _)| *at <= self.now)
-            .count();
-        self.posted.drain(..n).map(|(_, e)| e).collect()
-    }
-    fn put_back(&mut self, events: Vec<Event>) {
-        for e in events.into_iter().rev() {
-            self.queued.push_front(e);
-        }
-    }
-    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+    fn overlay_fade(&mut self, layer: LayerRef, direction: Direction, duration: Duration) {
         self.call(format!("fade {direction:?}"));
         self.fades.push((direction, duration));
-        self.start_motion(duration);
+        self.moving
+            .insert(layer, (direction, true, self.now + duration));
     }
-    fn overlay_hide(&mut self) {
-        self.overlay = None;
-        self.slide_end = None;
+    fn overlay_hide(&mut self, layer: LayerRef) {
+        self.overlays.remove(&layer);
+        self.moving.remove(&layer);
     }
     fn place_hud_window(&mut self, spot: Rect, flush: bool) {
         self.hud_window = Some((spot, flush));

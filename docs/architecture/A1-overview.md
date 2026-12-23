@@ -54,8 +54,10 @@ What was weighed against it:
   and Qt cost far more memory than the work needs.
 
 A1.2. **The core and the drivers.** The core holds no platform code: the HUDs and their settings,
-the list of windows out of sight (R2.7), each HUD's state (out of sight, sliding in, shown, sliding
-out), the clock and easing of a slide (R4.3, R4.5), reversing (R4.6), and the choice of A1.3. A
+the list of windows out of sight (R2.7), each HUD's state (out of sight, on its way in, shown, on its
+way out) and what each impulse does in it (R4.10, `toggle.rs`), the clock and easing of a slide
+(R4.3, R4.5), turning back (R4.6), the two windows the focus goes back to (R3.3), and the choice of
+A1.3. A
 driver per platform (A2, A3, A4) does the rest, behind one interface:
 
 - hotkeys: register, unregister, and report a press;
@@ -88,12 +90,13 @@ R4.2.2), and clips to the display (R4.2.1). The picture is a layer in it, and th
 animation the system's compositor runs (Core Animation, DirectComposition, or Clutter and KWin
 on Linux's Wayland sessions), not a redraw by HudKata each frame, so a busy HudKata can't make a slide
 stutter. X11 has no such animation (A4.1): there HudKata moves the picture itself each frame, the
-one platform where it does, and keeps that work small and apart from the rest. While a picture
-slides, the core waits on it in a loop of its own, looking every 10 ms at what was posted: what the
-user does that a slide allows (the prefix, HUD mode, the rolodex) is handled then, and the sliding
-HUD's id reverses it (R4.6): the picture slides back from where it shows, a new animation started
-there; the rest is handled after the slide, in order. Under reduced motion (R9.1) the picture fades
-where it is instead, waited on and reversed the same way, from the alpha it shows.
+one platform where it does, and keeps that work small and apart from the rest. Each HUD's picture is
+a layer of its own (the core's `LayerRef`), so several move at once (R4.10), and nothing waits on
+one: the driver runs it, and the core, which keeps its clock (`slide.rs`), is woken by a timer as it
+arrives (`Timer::Arrive`), when what comes of it is done; whatever comes meanwhile is handled as it
+comes. Turned back (R4.6), the picture slides back from where it shows, a new animation started
+there for the time left. Under reduced motion (R9.1) the picture fades where it is instead, the
+same moves with its alpha for its place.
 
 A1.5. **The handover** (R5.3). Sliding out: the overlay shows the picture at the window's frame, the
 compositor has drawn it, and only then does the window go out of sight. Sliding in: when the

@@ -32,9 +32,10 @@ slide.
 - **The slide** (`crates/linux/src/slide.rs`, Dec 21): the picture is a child window of the overlay
   whose background is the window's pixmap, so each frame is one move request and the X server copies
   the pixels. A 250 ms slide out of the top and back in ran its 16 frames 16.7 ms apart, the longest
-  16.8 ms, in the container. HudKata's own slide moves the picture a frame at a time as the core waits
-  on it, reading X's events between frames, so a press can reverse it (R4.6) from where the picture
-  is. Out of sight, the window is parked past every display rather than
+  16.8 ms, in the container. HudKata's own slide moves each HUD's picture, in an overlay of its own,
+  a frame at a time as the event loop runs (`step_slides`, the loop woken for the next frame), so
+  several move at once (R4.10) and nothing waits on one, and a press turns one back (R4.6) from where
+  its picture is. Out of sight, the window is parked past every display rather than
   minimized: KWin lets it go there, and it stays mapped, so its picture is current when it slides
   back in, and no minimize animation can show; while it's there it's left out of the taskbar, the
   pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's
@@ -50,8 +51,8 @@ slide.
   through a mask of one alpha (`Src`), and the child is cleared to draw it again, once a frame, the
   alpha following the core's easing over 100 ms, so the alpha is in the pixels, blended by any
   compositor, and the X server redraws it wherever the child shows, moving with a slide out too.
-  The fade steps a frame at a time as the core waits on it, as a slide does, so the HUD's id
-  reverses it (R4.6): a fade started over one goes on from the alpha last painted.
+  The fade steps a frame at a time as the event loop runs, as a slide does, and turns back as one
+  does (R4.6): a fade started over one goes on from the alpha last painted.
   The system's setting is KDE Plasma's animation speed: `AnimationDurationFactor` in `kdeglobals`'
   `[KDE]` group, 0 for **Instant**, the user's file (`$XDG_CONFIG_HOME`) over the system's
   (`$XDG_CONFIG_DIRS`); on GNOME (`$XDG_CURRENT_DESKTOP`), `org.gnome.desktop.interface
@@ -106,7 +107,7 @@ slide.
   over it, only as large as the stack can reach, which takes the keyboard with a grab, as the id
   picker does. Both are raised with HudKata's other windows over a desktop's panel mapped while it
   shows, highest of them.
-- **Full screen** (R6.4, `full_screen` in `crates/linux/src/driver.rs`, Dec 23): a display has an app
+- **Full screen** (R6.4, `cover` in `crates/linux/src/driver.rs`, Dec 23): a display has an app
   in full screen when KWin has one of its windows so (`_NET_WM_STATE_FULLSCREEN`) on the desktop the
   user is on (its frame mapped), not minimized, its frame filling the display; the front-most of
   them, by `_NET_CLIENT_LIST_STACKING`. A HUD slides in over it, on X11 nothing more than any slide:

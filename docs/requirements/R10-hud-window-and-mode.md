@@ -48,7 +48,7 @@ R10.4. **The keys in HUD mode.**
 | 1–9, 0, A–Z | Slides that HUD in or out (R3.2), and closes HUD mode; a letter with Shift is the same; an id with no HUD does nothing, leaving HUD mode open for the right one |
 | ↑ ↓ ← → | Makes the remembered window a HUD on that edge: top, bottom, left or right (R2.2, R4.1), and opens the id picker on it (R10.6); if it is a HUD already, moves it there |
 | ⌫ or ⌦ | Gives the remembered window's HUD back (R2.5) |
-| Esc | Slides out the remembered window's HUD, if it is shown, pinned or not, giving the focus back as its id would (R3.3); on any other window, only closes HUD mode |
+| Esc | Slides out the remembered window's HUD, if it is shown, pinned or not, giving the focus back as its id would (R3.3), or turns it back out on its way in (R4.6); on any other window, only closes HUD mode |
 | TAB (Shift+TAB) | Closes HUD mode and opens the rolodex (R10.7) on the card of the HUD shown with the focus (R3.2), either way; with none, on its first card (Shift+TAB, its last); with no HUDs, does nothing, leaving HUD mode open |
 | Cmd+Q | Quits HudKata, every HUD back in view first (R7.3) |
 
