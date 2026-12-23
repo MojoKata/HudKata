@@ -158,6 +158,10 @@ its `ci` job is the one check the master branch requires.
   keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
   leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the HUD window's menu brings the window back, and so does
   SIGTERM, as at logout.
+  Then it builds HudKata's AppImage (`packaging/appimage.sh`), so a change that breaks the
+  packaging fails before it merges, and starts it once in the session (`packaging/appimage-check.sh`:
+  it answers whether it starts at login, puts up its HUD window, and quits on SIGTERM), keeping it
+  as `hudkata-appimage`, which the `dev` job puts in the `dev` draft on a push to master.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`

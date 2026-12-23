@@ -251,7 +251,7 @@ jobs:
   # repository
   dev:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.repository.fork
-    needs: [unit, macos]
+    needs: [unit, macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -282,6 +282,11 @@ jobs:
           pattern: hudkata-dmg-*
           merge-multiple: true
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.changed.outputs.app == 'true'
+        with:
+          name: hudkata-appimage
+          path: dist
       - name: The dev draft
         if: steps.changed.outputs.app == 'true'
         env:
@@ -297,7 +302,7 @@ jobs:
     needs: tested
     if: needs.tested.outputs.tested != 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,6 +335,28 @@ jobs:
           name: linux-results
           path: linux-results
           if-no-files-found: ignore
+      # HudKata as an AppImage (packaging/appimage.sh), on every run, so a change that breaks it fails
+      # before it merges, and started once in the session (packaging/appimage-check.sh); the `dev` job
+      # puts it in the `dev` draft on a push to master
+      - name: The release build
+        run: cargo build --release --package hudkata-app
+      # Pillow 12.3, the newest for Ubuntu 22.04's Python 3.10 (13 needs 3.11); it draws the icon as
+      # the Mac's 13.0 does, pixel for pixel
+      - name: Packaging tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pack"
+          "$RUNNER_TEMP/pack/bin/pip" install --quiet pillow==12.3.0
+      - name: Package the app
+        env:
+          PACK_PYTHON: ${{ runner.temp }}/pack/bin/python
+        run: sh packaging/appimage.sh "$GITHUB_SHA" dist
+      - name: The AppImage runs
+        run: scripts/linux-session.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
+      - name: Keep the AppImage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hudkata-appimage
+          path: dist
 
   ci:
     if: always()
