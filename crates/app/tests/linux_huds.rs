@@ -249,8 +249,8 @@ mod linux {
     }
 
     /// A panel along the bottom of the screen, `h` tall, its strut keeping windows off it, as a
-    /// desktop's panel does: KWin leaves it out of the work area. It stops short of the bottom right
-    /// corner, where the HUD window is: mapped after it, it would be stacked over it.
+    /// desktop's panel does: KWin leaves it out of the work area. Mapped after HudKata, it would lie
+    /// over the HUD window in the corner, but for HudKata keeping that on top.
     fn bottom_panel(x: &X, h: u32) -> Option<Window> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{
@@ -274,7 +274,7 @@ mod linux {
                 x.root,
                 0,
                 (sh - h) as i16,
-                (sw - 200) as u16,
+                sw as u16,
                 h as u16,
                 0,
                 WindowClass::INPUT_OUTPUT,
@@ -304,7 +304,7 @@ mod linux {
                 w,
                 partial,
                 AtomEnum::CARDINAL,
-                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 201],
+                &[0, 0, 0, h, 0, 0, 0, 0, 0, 0, 0, sw - 1],
             )
             .ok()?;
         x.conn.map_window(w).ok()?;
@@ -388,6 +388,88 @@ mod linux {
         sleep(100);
         let _ = x.conn.xtest_fake_input(5, 1, 0, x.root, 0, 0, 0);
         let _ = x.conn.flush();
+    }
+
+    /// Where `w` is in the root's stacking, bottom first: the top-level window holding it.
+    fn stacked(x: &X, w: Window) -> Option<usize> {
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let top = x.top_level(w).unwrap_or(w);
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.iter().position(|c| *c == top)
+    }
+
+    /// HudKata's HUD window: the override-redirect window at `spot`.
+    fn hud_window_at(x: &X, spot: (f64, f64, f64, f64)) -> Option<Window> {
+        use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.into_iter().find(|c| {
+            let a = x
+                .conn
+                .get_window_attributes(*c)
+                .ok()
+                .and_then(|r| r.reply().ok());
+            let g = x.conn.get_geometry(*c).ok().and_then(|r| r.reply().ok());
+            a.zip(g).is_some_and(|(a, g)| {
+                a.override_redirect
+                    && a.map_state == MapState::VIEWABLE
+                    && (g.x as f64, g.y as f64, g.width as f64, g.height as f64) == spot
+            })
+        })
+    }
+
+    /// A tray's watcher, as KDE Plasma has: it hears each item that registers.
+    struct Watcher {
+        heard: std::sync::mpsc::Sender<String>,
+    }
+
+    #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+    impl Watcher {
+        fn register_status_notifier_item(&self, service: &str) {
+            let _ = self.heard.send(service.to_string());
+        }
+        fn register_status_notifier_host(&self, _service: &str) {}
+        #[zbus(property)]
+        fn is_status_notifier_host_registered(&self) -> bool {
+            true
+        }
+        #[zbus(property)]
+        fn protocol_version(&self) -> i32 {
+            0
+        }
+        #[zbus(property)]
+        fn registered_status_notifier_items(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    /// A row of the tray's menu: its id and label.
+    type Rows = Vec<(i32, String)>;
+
+    /// The tray's menu at `service`: its rows, separators left out.
+    fn tray_rows(conn: &zbus::blocking::Connection, service: &str) -> Option<Rows> {
+        use std::collections::HashMap;
+        use zbus::zvariant::OwnedValue;
+        type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+        let reply = conn
+            .call_method(
+                Some(service),
+                "/MenuBar",
+                Some("com.canonical.dbusmenu"),
+                "GetLayout",
+                &(0i32, -1i32, Vec::<String>::new()),
+            )
+            .ok()?;
+        let (_, (_, _, children)): (u32, Layout) = reply.body().deserialize().ok()?;
+        Some(
+            children
+                .into_iter()
+                .filter_map(|c| {
+                    let (id, props, _): Layout = c.try_into().ok()?;
+                    let label = String::try_from(props.get("label")?.try_clone().ok()?).ok()?;
+                    Some((id, label))
+                })
+                .collect(),
+        )
     }
 
     /// The mouse moved to `at`.
@@ -551,7 +633,85 @@ mod linux {
             json!({ "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)) }),
         );
 
+        // R7.1: a tray started after HudKata hears it register; its icon is HudKata's, its menu
+        // lists HUD 1, Settings… and Quit, and HUD 1's row slides it out and in.
+        let (heard, hears) = std::sync::mpsc::channel();
+        let tray = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
+            .and_then(|b| b.serve_at("/StatusNotifierWatcher", Watcher { heard }))
+            .and_then(|b| b.build());
+        let service = hears.recv_timeout(CEILING).ok();
+        let item = |name: &str| -> Option<zbus::zvariant::OwnedValue> {
+            let t = tray.as_ref().ok()?;
+            let reply = t
+                .call_method(
+                    service.as_deref(),
+                    "/StatusNotifierItem",
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &("org.kde.StatusNotifierItem", name),
+                )
+                .ok()?;
+            let v: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
+            Some(v)
+        };
+        let title = item("Title").and_then(|v| String::try_from(v).ok());
+        let icons = item("IconPixmap")
+            .and_then(|v| Vec::<(i32, i32, Vec<u8>)>::try_from(v).ok())
+            .unwrap_or_default();
+        let is_menu = item("ItemIsMenu").and_then(|v| bool::try_from(v).ok());
+        run.check(
+            "a tray started after HudKata hears it, its icon HudKata's, its title HudKata",
+            service.is_some()
+                && title.as_deref() == Some("HudKata")
+                && is_menu == Some(true)
+                && icons.iter().any(|(w, h, p)| *w == 22 && *h == 22 && p.len() == 22 * 22 * 4),
+            json!({ "service": service, "title": title, "icons": icons.iter().map(|i| [i.0, i.1]).collect::<Vec<_>>() }),
+        );
+        let rows = tray
+            .as_ref()
+            .ok()
+            .zip(service.as_deref())
+            .and_then(|(t, s)| tray_rows(t, s))
+            .unwrap_or_default();
+        let has = |p: &str| {
+            rows.iter()
+                .find(|(_, l)| l.starts_with(p))
+                .map(|(id, _)| *id)
+        };
+        run.check(
+            "its menu lists HUD 1, Settings… and Quit HudKata",
+            has("1  ").is_some() && has("Settings").is_some() && has("Quit HudKata").is_some(),
+            json!(rows),
+        );
+        let choose_row = |id: i32| {
+            if let (Ok(t), Some(s)) = (tray.as_ref(), service.as_deref()) {
+                let _ = t.call_method(
+                    Some(s),
+                    "/MenuBar",
+                    Some("com.canonical.dbusmenu"),
+                    "Event",
+                    &(id, "clicked", zbus::zvariant::Value::from(0i32), 0u32),
+                );
+            }
+        };
+        if let Some(one) = has("1  ") {
+            choose_row(one);
+            let out = run.until(|r| r.hud("1")["shown"] == false);
+            sleep(600);
+            choose_row(one);
+            let back = run.until(|r| r.hud("1")["shown"] == true);
+            run.check(
+                "HUD 1's row in it slides it out, and in again",
+                out && back,
+                run.hud("1"),
+            );
+        }
+        drop(tray);
+        sleep(400);
+
         // R10.1: a click on the HUD window opens HUD mode; the prefix again closes it.
+        let _ = run.until(|r| r.state()["hudWindow"].is_array());
         let spot = run.state()["hudWindow"].as_array().and_then(|a| {
             Some((
                 a.first()?.as_f64()?,
@@ -902,8 +1062,21 @@ mod linux {
         prefix(&x);
         tap(&x, ONE);
         let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
-        // A desktop's panel along the bottom: the work area ends above it.
+        // A desktop's panel along the bottom, mapped after HudKata: the work area ends above it, and
+        // the HUD window stays over it.
         let panel = bottom_panel(&x, 60);
+        sleep(600);
+        let hud_window = spot.and_then(|s| hud_window_at(&x, s));
+        let over = hud_window.zip(panel).is_some_and(|(h, p)| {
+            stacked(&x, h)
+                .zip(stacked(&x, p))
+                .is_some_and(|(h, p)| h > p)
+        });
+        run.check(
+            "a panel mapped after HudKata leaves the HUD window over it",
+            over,
+            json!({ "hud": hud_window.and_then(|h| stacked(&x, h)), "panel": panel.and_then(|p| stacked(&x, p)) }),
+        );
         let area = {
             let end = Instant::now() + CEILING;
             let mut a = x.workarea();

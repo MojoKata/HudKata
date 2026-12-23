@@ -108,7 +108,7 @@ fn starting_places_the_hud_window_and_the_menu() {
         .collect();
     assert_eq!(
         titles,
-        vec!["Make the front window a HUD", "Settings…", "Quit"]
+        vec!["Make the front window a HUD", "Settings…", "Quit HudKata"]
     );
 }
 

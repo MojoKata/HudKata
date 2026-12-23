@@ -20,6 +20,8 @@ mod atoms {
             _NET_FRAME_EXTENTS,
             _NET_MOVERESIZE_WINDOW,
             _NET_WM_STATE,
+            _NET_WM_WINDOW_TYPE,
+            _NET_WM_WINDOW_TYPE_DOCK,
             _NET_WM_STATE_HIDDEN,
             _NET_WM_STATE_SKIP_TASKBAR,
             _NET_WM_STATE_SKIP_PAGER,

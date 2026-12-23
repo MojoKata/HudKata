@@ -197,6 +197,20 @@ impl X {
         )
     }
 
+    /// Whether the top-level window `top` holds a desktop's panel (`_NET_WM_WINDOW_TYPE_DOCK`): on
+    /// the window itself, or on the client in it.
+    pub fn is_dock(&self, top: Window) -> bool {
+        let dock = |w: Window| {
+            self.cardinals(w, self.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM)
+                .contains(&self.atoms._NET_WM_WINDOW_TYPE_DOCK)
+        };
+        dock(top)
+            || self
+                .clients()
+                .into_iter()
+                .any(|c| self.top_level(c) == Some(top) && dock(c))
+    }
+
     /// The window manager's states of `w` (`_NET_WM_STATE`).
     pub fn states(&self, w: Window) -> Vec<u32> {
         self.cardinals(w, self.atoms._NET_WM_STATE, AtomEnum::ATOM)

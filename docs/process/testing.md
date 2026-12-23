@@ -117,8 +117,12 @@ its `ci` job is the one check the master branch requires.
   it, or an empty commit, changes nothing they would test. Any doubt answers `false`, and a push to
   master always runs in full.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
-  warnings failing) and the unit tests; on Linux, the coverage and the requirements' report above.
-- **`macos`,** the end-to-end tests on an Apple silicon runner, whose image grants Accessibility and
+  warnings failing) and the unit tests; on Linux, the coverage, the scripts' own tests and the
+  requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
+- **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
+  same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
+  real Intel Mac shows is on #48's checklist); each packages its own `.dmg` (`-arm64`, `-x86_64`)
+  for the `dev` draft. The Apple silicon image grants Accessibility and
   Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
   They check what came of what they did (the window moved, the still's size, HudKata refusing
   to start beside HudKata-POC and stepping aside when it starts); what they measured
@@ -149,15 +153,23 @@ its `ci` job is the one check the master branch requires.
   nothing written; its HUDs tab draws the id picker (HUD 1's id in its color, an id no HUD has dim),
   HUD 1's slide is set there to 0 ms and to stay when the focus leaves, Save writes it all and closes
   it, HudKata takes it, and its id then hides and shows the window at once; Start at login stays on
-  as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; the settings saved, the requests' file is
+  as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; a tray
+  started after HudKata (the test plays KDE's StatusNotifierWatcher on D-Bus) hears it register, with
+  HudKata's icon and title, and its menu lists HUD 1, Settings… and Quit HudKata, HUD 1's row sliding
+  it out and in; the settings saved, the requests' file is
   taken and made once, and at the bottom its tab dragged up makes it taller, still docked; Alt, Alt
   and then Scroll Lock, tapped once, become the prefix; with the
-  keyboard held by another client no menu opens, and with a panel along the bottom the HUD window's
-  menu stays above it; Quit HudKata in the HUD window's menu brings the window back, and so does
+  keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
+  leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the HUD window's menu brings the window back, and so does
   SIGTERM, as at logout.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
-- **`ci`** passes only when every job before it did, or when `tested` answered `true`. On a pull
+- **`ci`** passes only when every job before it did, or when `tested` answered `true`
+  (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
+  On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
+  are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
+  Dec 22). If master's Mac job gets no runner, its run is started again by hand
+  (`workflow_dispatch`). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.
 

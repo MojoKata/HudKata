@@ -13,7 +13,7 @@ later ([`LICENSE`](LICENSE)).
 | The macOS proof of concept | HudKata-POC since Dec 21 (below): kept in `poc/`, not built |
 | The stack (A1.1) | Rust, for the core and every driver; the three macOS calls work in Rust |
 | Code | The Rust workspace, in `crates/`: the core (the HUDs and HUD mode, through one driver trait, A1.2), the macOS driver, and the app, HudKata, in the `dev` draft; HudKata-POC in `poc/` |
-| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms, in two tabs: the prefix (a modifier's double tap, Scroll Lock, Pause or None, with R3.6's notes on macOS), starting at login (the system's own), and on macOS the permissions; and the HUDs, chosen in the id picker, each with its edge, display, pin, duration, sliding out when the focus leaves, and title pattern, which HudKata learns; the tray icon next |
+| Next | Linux on X11 ([#54](https://github.com/MojoKata/HudKata/issues/54)): HudKata binds and slides there, through the core, on the Linux driver (`crates/linux`), with HUD mode, the id picker, frames and popup menus; and Settings ([#53](https://github.com/MojoKata/HudKata/issues/53)) on both platforms, in two tabs: the prefix (a modifier's double tap, Scroll Lock, Pause or None, with R3.6's notes on macOS), starting at login (the system's own), and on macOS the permissions; and the HUDs, chosen in the id picker, each with its edge, display, pin, duration, sliding out when the focus leaves, and title pattern, which HudKata learns; the tray icon (StatusNotifierItem) |
 
 ## The plan of attack
 
@@ -77,7 +77,8 @@ Next, installed beside the proof of concept; the proof of concept is now **HudKa
 - **The prefix is Cmd, Cmd** (either side) and nothing else (R3.6's default), until Settings (R7.2)
   lets it be changed.
 - **The `dev` draft pre-release:** each push to master that changes the Rust app replaces it with a
-  `.dmg` of `HudKata.app` (`packaging/release-dev.sh`), signed with the development certificate
+  `.dmg` of `HudKata.app` for each Mac, Apple silicon (`-arm64`) and Intel (`-x86_64`), both on
+  macOS 26, the one version supported (`packaging/release-dev.sh`), signed with the development certificate
   "HudKata Dev (CI)" (A2.7), so its grants last from build to build, and carry over from the proof
   of concept, which had the same id and certificate. Its packaging is the top-level `packaging/`.
 

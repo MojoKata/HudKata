@@ -77,7 +77,7 @@ pub fn main(args: &[String]) -> i32 {
             let mut m = manager.borrow_mut();
             m.handle(e);
             if let Some(path) = &report {
-                let _ = std::fs::write(path, m.report());
+                crate::paths::write_report(path, &m.report());
             }
         });
     }

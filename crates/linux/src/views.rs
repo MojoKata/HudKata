@@ -261,6 +261,26 @@ pub fn menu(
     Some((c, rows))
 }
 
+/// HudKata's tray icon (R7.1), `size` pixels square: the HUD window's tab, navy with its orange mark,
+/// as StatusNotifierItem takes it: ARGB32, unpremultiplied, in network byte order.
+pub fn tray_icon(size: u32) -> Option<crate::tray::Pixmap> {
+    let s = size as f64;
+    let mut c = Canvas::new(size, size)?;
+    let tab = draw::rounded(0.0, 0.0, s, s, s * 0.22, [true; 4])?;
+    c.fill(&tab, NAVY);
+    if let Some(m) = draw::mark(s / 2.0, s / 2.0 + s * 0.02, s * 0.3) {
+        c.stroke(&m, crate::draw::ORANGE, (s * 0.09).max(1.5));
+    }
+    let mut argb = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let p = c.at(x, y)?;
+            argb.extend_from_slice(&[p.3, p.0, p.1, p.2]);
+        }
+    }
+    Some((size as i32, size as i32, argb))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
