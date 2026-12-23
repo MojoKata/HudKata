@@ -159,7 +159,9 @@ its `ci` job is the one check the master branch requires.
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
   drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD
-  selected, Esc and a click outside close it, and a click on a card chooses it;
+  selected, Esc and a click outside close it, with HUD 2's window focused TAB opens it on HUD 2's
+  card (TAB and Shift+TAB open on the card of the HUD shown with the focus, else the first or the
+  last), and a click on a card chooses it;
   Settings… in the HUD window's menu opens the Settings window, drawn, on its Settings tab and on the
   HUD whose window had the focus, and again brings the same one to the front, Discard closes it with
   nothing written; its HUDs tab draws the id picker (HUD 1's id in its color, an id no HUD has dim),
