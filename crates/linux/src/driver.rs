@@ -502,6 +502,26 @@ impl LinuxDriver {
         let _ = self.x.conn.flush();
     }
 
+    /// The keyboard back to what of HudKata's is still open, as one of its windows that had it goes:
+    /// a menu keeps it (it holds the pointer too); then the rolodex, the id picker, HUD mode; else the
+    /// apps. Every close comes here, so none leaves another without the keyboard.
+    fn keyboard_back(&self) {
+        if self.menu.is_some() {
+            return;
+        }
+        if let Some(r) = self.rolodex.as_ref() {
+            self.grab_keyboard(r.windows().0);
+        } else if let Some((p, _)) = self.picker.as_ref() {
+            self.grab_keyboard(p.window);
+        } else if self.mode_open
+            && let Some(h) = self.hud_window.as_ref()
+        {
+            self.grab_keyboard(h.window());
+        } else {
+            self.ungrab_keyboard();
+        }
+    }
+
     /// What `e` means to the core, if anything: the events to post.
     pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
         // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
@@ -824,16 +844,7 @@ impl LinuxDriver {
         let _ = m.panel.hide(&self.x);
         let _ = self.x.conn.destroy_window(m.panel.window);
         let _ = self.x.conn.ungrab_pointer(x11rb::CURRENT_TIME);
-        // The keyboard back to what held it: HUD mode, the picker, or nothing.
-        match (
-            self.picker.as_ref(),
-            self.mode_open,
-            self.hud_window.as_ref(),
-        ) {
-            (Some((p, _)), _, _) => self.grab_keyboard(p.window),
-            (None, true, Some(h)) => self.grab_keyboard(h.window()),
-            _ => self.ungrab_keyboard(),
-        }
+        self.keyboard_back();
         let _ = self.x.conn.flush();
     }
 
@@ -1351,7 +1362,7 @@ impl Driver for LinuxDriver {
         self.mode_open = false;
         self.hovered = None;
         self.hide_label();
-        self.ungrab_keyboard();
+        self.keyboard_back();
         if let Some(h) = self.hud_window.as_mut() {
             let _ = h.idle(&self.x);
             let w = h.window();
@@ -1395,9 +1406,7 @@ impl Driver for LinuxDriver {
         if let Some((p, _)) = self.picker.take() {
             let _ = p.hide(&self.x);
             let _ = self.x.conn.destroy_window(p.window);
-            if !self.mode_open {
-                self.ungrab_keyboard();
-            }
+            self.keyboard_back();
         }
     }
     fn open_rolodex(&mut self, view: RolodexView) {
@@ -1468,9 +1477,7 @@ impl Driver for LinuxDriver {
     fn close_rolodex(&mut self) {
         if let Some(r) = self.rolodex.take() {
             r.close(&self.x);
-            if !self.mode_open && self.picker.is_none() {
-                self.ungrab_keyboard();
-            }
+            self.keyboard_back();
         }
     }
     fn show_frame(&mut self, view: FrameView) {

@@ -44,6 +44,19 @@ pub struct Win {
     pub closed: bool,
 }
 
+/// What holds the keyboard, as the Linux driver grabs it for HudKata's own windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    /// The HUD window, in HUD mode.
+    Mode,
+    /// The id picker.
+    Picker,
+    /// The rolodex.
+    Rolodex,
+    /// A popup menu, until [`Fake::menu_closed`].
+    Menu,
+}
+
 /// The fake driver.
 #[derive(Debug, Default)]
 pub struct Fake {
@@ -86,6 +99,9 @@ pub struct Fake {
     pub rolls: Vec<i32>,
     /// Where the mouse is.
     pub pointer: (f64, f64),
+    /// What holds the keyboard: the last of HudKata's windows to take it, and, as one closes, what
+    /// is still open, as the Linux driver gives it back; none, the apps have it.
+    pub grab: Option<Holder>,
     /// The frames shown.
     pub frames: BTreeMap<HudId, FrameView>,
     /// The HUD window's spot.
@@ -120,6 +136,29 @@ pub struct Fake {
 }
 
 impl Fake {
+    /// A popup menu closed: the keyboard back to what is still open.
+    pub fn menu_closed(&mut self) {
+        self.grab = None;
+        self.keyboard_back();
+    }
+
+    /// The keyboard back to what of HudKata's is still open, as the Linux driver gives it back: a
+    /// menu keeps it; then the rolodex, the id picker, HUD mode; else the apps.
+    fn keyboard_back(&mut self) {
+        if self.grab == Some(Holder::Menu) {
+            return;
+        }
+        self.grab = if self.rolodex.is_some() {
+            Some(Holder::Rolodex)
+        } else if self.picker.is_some() {
+            Some(Holder::Picker)
+        } else if self.mode.is_some() {
+            Some(Holder::Mode)
+        } else {
+            None
+        };
+    }
+
     /// One display, 1440 × 900, with a 25-point menu bar.
     pub fn new() -> Self {
         let frame = Rect::new(0.0, 0.0, 1440.0, 900.0);
@@ -475,29 +514,35 @@ impl Driver for Fake {
     }
     fn open_mode(&mut self, sectors: Vec<SectorView>) {
         self.mode = Some(sectors);
+        self.grab = Some(Holder::Mode);
     }
     fn close_mode(&mut self) {
         self.mode = None;
         self.hud_window_key = false;
+        self.keyboard_back();
     }
     fn hud_window_has_keyboard(&self) -> bool {
         self.mode.is_some() || self.hud_window_key
     }
     fn open_picker(&mut self, view: PickerView) {
         self.picker = Some(view);
+        self.grab = Some(Holder::Picker);
     }
     fn close_picker(&mut self) {
         self.picker = None;
+        self.keyboard_back();
     }
     fn open_rolodex(&mut self, view: RolodexView) {
         self.rolls.clear();
         self.rolodex = Some(view);
+        self.grab = Some(Holder::Rolodex);
     }
     fn roll_rolodex(&mut self, by: i32) {
         self.rolls.push(by);
     }
     fn close_rolodex(&mut self) {
         self.rolodex = None;
+        self.keyboard_back();
     }
     fn show_frame(&mut self, view: FrameView) {
         self.frames.insert(view.id, view);
@@ -510,6 +555,7 @@ impl Driver for Fake {
     }
     fn menu(&mut self, entries: Vec<MenuEntry>) {
         self.menu = Some(entries);
+        self.grab = Some(Holder::Menu);
     }
     fn status_menu(&mut self, entries: Vec<MenuEntry>) {
         self.status = entries;

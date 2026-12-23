@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::driver::{
     Choice, Driver, Event, Key, KeyPress, MenuEntry, PressTarget, Timer, WindowRef,
 };
-use crate::fake::{Fake, US};
+use crate::fake::{Fake, Holder, US};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::manager::{Away, Manager};
@@ -1421,4 +1421,109 @@ fn the_rolodex_opens_on_the_display_under_the_mouse() {
     m.driver_mut().displays.clear();
     press(&mut m, Key::Tab);
     assert!(m.rolodex().is_none(), "no display: none");
+}
+
+/// R10.7: anything else of HudKata's taking the keyboard or the mouse (a HUD's menu, from its tab or
+/// its sector; a click on its tab; the id picker; a menu's choice) closes the rolodex, so it never
+/// stays open without the keyboard; the focus is left where that goes.
+#[test]
+fn anything_else_taking_input_closes_the_rolodex() {
+    let (mut m, _, _) = three_huds();
+    let closed = |m: &Manager<Fake>| m.rolodex().is_none() && m.driver().rolodex.is_none();
+    for e in [
+        Event::TabMenu(id('1')),
+        Event::SectorMenu(id('2')),
+        Event::HudWindowMenu,
+    ] {
+        press(&mut m, Key::Tab);
+        assert_eq!(m.driver().grab, Some(Holder::Rolodex));
+        m.driver_mut().calls.clear();
+        m.handle(e.clone());
+        assert!(closed(&m), "{e:?}");
+        assert_eq!(m.driver().grab, Some(Holder::Menu), "{e:?}");
+        assert!(!m.driver().calls.iter().any(|c| c.starts_with("raise")));
+        m.driver_mut().menu_closed();
+        assert_eq!(
+            m.driver().grab,
+            None,
+            "{e:?}: the keyboard back to the apps"
+        );
+    }
+    for e in [Event::TabGrab(id('1'), true), Event::TabClick(id('1'))] {
+        press(&mut m, Key::Tab);
+        m.handle(e.clone());
+        assert!(closed(&m), "{e:?}");
+        assert_eq!(m.driver().grab, None, "{e:?}");
+    }
+    press(&mut m, Key::Tab);
+    m.handle(Event::Chose(Choice::ChangeId(id('2'))));
+    assert!(closed(&m) && m.picking() == Some(id('2')));
+    assert_eq!(m.driver().grab, Some(Holder::Picker));
+}
+
+/// R10.7: every way the rolodex closes gives the keyboard back.
+#[test]
+fn every_way_the_rolodex_closes_lets_the_keyboard_go() {
+    let (mut m, _, _) = three_huds();
+    type Close = Box<dyn Fn(&mut Manager<Fake>)>;
+    let ways: Vec<(&str, Close)> = vec![
+        ("Esc", Box::new(|m| rkey(m, Key::Escape))),
+        ("Enter", Box::new(|m| rkey(m, Key::Return))),
+        (
+            "a click on a card",
+            Box::new(|m| m.handle(Event::RolodexClick(Some(id('2'))))),
+        ),
+        (
+            "a click outside",
+            Box::new(|m| m.handle(Event::RolodexClick(None))),
+        ),
+        ("resigned", Box::new(|m| m.handle(Event::RolodexResigned))),
+        ("the prefix", Box::new(prefix)),
+        (
+            "the HUD window",
+            Box::new(|m| m.handle(Event::HudWindowClick)),
+        ),
+    ];
+    for (name, close) in ways {
+        press(&mut m, Key::Tab);
+        assert_eq!(m.driver().grab, Some(Holder::Rolodex), "{name}");
+        close(&mut m);
+        assert!(m.rolodex().is_none(), "{name}");
+        assert_eq!(m.driver().grab, None, "{name}");
+    }
+    press(&mut m, Key::Tab);
+    m.handle(Event::Quit);
+    assert_eq!(m.driver().grab, None, "quitting");
+}
+
+/// The fake's grab model gives the keyboard back as the Linux driver does: a menu keeps it while it's
+/// open; then the rolodex, the id picker, HUD mode; else the apps.
+#[test]
+fn the_fake_gives_the_keyboard_back_as_linux_does() {
+    let mut f = Fake::new();
+    let picker = || crate::driver::PickerView {
+        center: (100.0, 100.0),
+        current: id('1'),
+        used: vec![],
+    };
+    f.open_mode(vec![]);
+    f.open_picker(picker());
+    f.menu(vec![]);
+    f.close_picker();
+    assert_eq!(f.grab, Some(Holder::Menu), "the menu keeps it");
+    f.menu_closed();
+    assert_eq!(f.grab, Some(Holder::Mode));
+    f.open_picker(picker());
+    f.close_mode();
+    assert_eq!(f.grab, Some(Holder::Picker));
+    f.close_picker();
+    assert_eq!(f.grab, None);
+    f.open_rolodex(crate::driver::RolodexView {
+        display: f.displays[0].clone(),
+        cards: vec![],
+        selected: 0,
+    });
+    f.menu(vec![]);
+    f.menu_closed();
+    assert_eq!(f.grab, Some(Holder::Rolodex));
 }

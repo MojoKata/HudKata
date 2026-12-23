@@ -417,6 +417,7 @@ impl<D: Driver> Manager<D> {
                 }
             }
             Event::HudWindowMenu => {
+                self.input_elsewhere("the HUD window's menu");
                 if self.mode_open {
                     self.close_mode(true);
                 }
@@ -448,6 +449,9 @@ impl<D: Driver> Manager<D> {
             Event::SectorMenu(id) => self.hud_menu(id),
             Event::TabClick(id) => self.tab_clicked(id),
             Event::TabGrab(id, on) => {
+                if on {
+                    self.input_elsewhere(&format!("HUD {id}'s tab pressed"));
+                }
                 if let Some(i) = self.index(id) {
                     // Let go: the drag's last size asked once more, as a window manager busy with
                     // the app's last resize may have let a later one go (KWin, R2.6).
@@ -463,7 +467,10 @@ impl<D: Driver> Manager<D> {
             }
             Event::TabDrag(id, dx, dy) => self.resize(id, dx, dy),
             Event::TabMenu(id) => self.hud_menu(id),
-            Event::Chose(c) => self.chose(c),
+            Event::Chose(c) => {
+                self.input_elsewhere("a menu's choice");
+                self.chose(c)
+            }
             Event::PickerKey(k) => self.picker_key(k),
             Event::PickerClick(id) => self.pick(id),
             Event::PickerNear => self.picker_gen += 1,
@@ -800,6 +807,14 @@ impl<D: Driver> Manager<D> {
         }
         self.close_rolodex(&format!("HUD {id} chosen ({by})"), false);
         self.toggle(id);
+    }
+
+    /// Something else of HudKata's takes the keyboard or the mouse (a menu, the id picker, a HUD's
+    /// tab): the rolodex closes, as another window taking the keyboard closes it, the focus left where
+    /// it goes (R10.7). Every such path comes here, so the rolodex never stays open without the
+    /// keyboard.
+    fn input_elsewhere(&mut self, by: &str) {
+        self.close_rolodex(by, false);
     }
 
     /// The rolodex closes, the pictures taken for it dropped (R8.4), and, `give_focus_back`, the focus
@@ -1756,6 +1771,7 @@ impl<D: Driver> Manager<D> {
 
     /// A click on a HUD's tab (R4.9): unpinned, it is pinned; pinned, the pin goes and it slides out.
     fn tab_clicked(&mut self, id: HudId) {
+        self.input_elsewhere(&format!("HUD {id}'s tab clicked"));
         let Some(i) = self.index(id) else { return };
         if !self.huds[i].shown {
             return;
@@ -2040,6 +2056,7 @@ impl<D: Driver> Manager<D> {
     // MARK: Menus (R7.1, R10.3)
 
     fn hud_menu(&mut self, id: HudId) {
+        self.input_elsewhere(&format!("HUD {id}'s menu"));
         let Some(h) = self.hud(id) else { return };
         let mut items = Vec::new();
         for e in Edge::ALL {
@@ -2183,6 +2200,7 @@ impl<D: Driver> Manager<D> {
     // MARK: The id picker (R10.6)
 
     fn open_picker(&mut self, id: HudId, auto_close: bool) {
+        self.input_elsewhere("the id picker");
         let Some(i) = self.index(id) else { return };
         self.close_mode(false);
         let h = &self.huds[i];

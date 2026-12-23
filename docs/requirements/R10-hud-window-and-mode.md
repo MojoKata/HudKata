@@ -97,6 +97,7 @@ left end LCARS orange, the id in the HUD's color.
 | Enter, or a click on a card | Closes the rolodex, and does what the card's HUD's id does (R3.2): slides it in, out, or gives it the focus |
 | Esc, a click outside the cards, the prefix, or a click on the HUD window | Closes it, the focus back to the remembered window (R10.5) |
 
-Another window taking the keyboard closes it, leaving the focus there. One card doesn't roll. Other
-keys do nothing. The rolodex waits, never closing by itself.
+Another window taking the keyboard closes it, leaving the focus there; so does anything else of
+HudKata's that takes the keyboard or the mouse: a menu, the id picker, a press on a HUD's tab. One
+card doesn't roll. Other keys do nothing. The rolodex waits, never closing by itself.
 
