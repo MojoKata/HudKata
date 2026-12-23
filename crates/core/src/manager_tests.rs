@@ -56,11 +56,17 @@ fn wait(m: &mut Manager<Fake>, n: u64) {
     }
 }
 
+/// The modifiers held changed to `held`, now.
+fn flags(m: &mut Manager<Fake>, held: Modifiers) {
+    let now = m.driver().now;
+    m.handle(Event::Flags(held, now));
+}
+
 fn prefix(m: &mut Manager<Fake>) {
     for _ in 0..2 {
-        m.handle(Event::Flags(Modifiers::CMD));
+        flags(m, Modifiers::CMD);
         m.driver_mut().now += ms(50);
-        m.handle(Event::Flags(Modifiers::NONE));
+        flags(m, Modifiers::NONE);
         m.driver_mut().now += ms(100);
     }
 }
@@ -1087,12 +1093,58 @@ fn the_prefix_can_be_ctrl_ctrl() {
     prefix(&mut m);
     assert!(!m.mode_open(), "Cmd, Cmd isn't the prefix now");
     for _ in 0..2 {
-        m.handle(Event::Flags(Modifiers::CTRL));
+        flags(&mut m, Modifiers::CTRL);
         m.driver_mut().now += ms(50);
-        m.handle(Event::Flags(Modifiers::NONE));
+        flags(&mut m, Modifiers::NONE);
         m.driver_mut().now += ms(100);
     }
     assert!(m.mode_open());
+}
+
+/// R3.6: the taps are timed by when the keys moved, not by when the core gets to them. A quick
+/// Ctrl, Ctrl (each tap 40 ms, 120 ms apart) whose every change is handled 400 ms after the one
+/// before it, the driver busy drawing between (a sector's label showing), still closes HUD mode
+/// opened by a click; a tap the keys held 300 ms, handled at once, still isn't one.
+#[test]
+fn a_quick_prefix_handled_late_is_still_the_prefix() {
+    let (mut m, _, _) = setup();
+    m.set_prefix(crate::prefix::Modifier::Ctrl);
+    m.handle(Event::HudWindowClick);
+    assert!(m.mode_open());
+    let base = m.driver().now;
+    for (held, at) in [
+        (Modifiers::CTRL, 0),
+        (Modifiers::NONE, 40),
+        (Modifiers::CTRL, 160),
+        (Modifiers::NONE, 200),
+    ] {
+        m.handle(Event::Flags(held, base + ms(at)));
+        m.driver_mut().now += ms(400);
+    }
+    assert!(!m.mode_open(), "the prefix closed HUD mode");
+    let base = m.driver().now;
+    for (held, at) in [
+        (Modifiers::CTRL, 0),
+        (Modifiers::NONE, 300),
+        (Modifiers::CTRL, 400),
+        (Modifiers::NONE, 440),
+    ] {
+        m.handle(Event::Flags(held, base + ms(at)));
+    }
+    assert!(!m.mode_open(), "a held tap isn't one, handled at once");
+    // The single-tap key the same: a quick tap handled late is the prefix.
+    use crate::prefix::Solo;
+    m.handle(Event::Configure(
+        crate::settings::Settings {
+            prefix: Some("pause".into()),
+        },
+        crate::prefix::Modifier::Ctrl,
+    ));
+    let base = m.driver().now;
+    m.handle(Event::Solo(Solo::Pause, true, base));
+    m.driver_mut().now += ms(400);
+    m.handle(Event::Solo(Solo::Pause, false, base + ms(60)));
+    assert!(m.mode_open(), "Pause, tapped, opened HUD mode");
 }
 
 /// R7.2, R3.6: the settings set the prefix, or none; the changes asked for are made once each.
@@ -1165,9 +1217,11 @@ fn a_single_tap_key_can_be_the_prefix() {
     prefix(&mut m);
     assert!(!m.mode_open(), "Cmd, Cmd isn't the prefix now");
     let tap = |m: &mut Manager<Fake>, k: Solo| {
-        m.handle(Event::Solo(k, true));
+        let now = m.driver().now;
+        m.handle(Event::Solo(k, true, now));
         m.driver_mut().now += ms(60);
-        m.handle(Event::Solo(k, false));
+        let now = m.driver().now;
+        m.handle(Event::Solo(k, false, now));
         m.driver_mut().now += ms(100);
     };
     tap(&mut m, Solo::Pause);

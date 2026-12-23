@@ -579,18 +579,20 @@ impl LinuxDriver {
                 {
                     return vec![];
                 }
-                XEvent::KeyPress(k) if k.detail == code => return vec![Event::Solo(key, true)],
+                XEvent::KeyPress(k) if k.detail == code => {
+                    return vec![Event::Solo(key, true, self.keys.at(k.time))];
+                }
                 XEvent::KeyRelease(k) if k.detail == code => {
-                    return vec![Event::Solo(key, false)];
+                    return vec![Event::Solo(key, false, self.keys.at(k.time))];
                 }
                 _ => {}
             }
         }
         if let Some(raw) = self.keys.read(e) {
             return match raw {
-                Raw::Flags(m) => vec![Event::Flags(m)],
+                Raw::Flags(m, at) => vec![Event::Flags(m, at)],
                 Raw::KeyDown => vec![Event::KeyDown],
-                Raw::Solo(k, down) => vec![Event::Solo(k, down)],
+                Raw::Solo(k, down, at) => vec![Event::Solo(k, down, at)],
                 Raw::Press => {
                     let p = self
                         .x
