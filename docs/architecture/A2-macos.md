@@ -137,7 +137,9 @@ slide looks at.
   picture over the window, the window out of sight under it, then the picture's layer's opacity
   animated to clear where the window was; coming in, the picture clear where the window comes,
   its opacity animated to whole, then the window back under it and the picture gone. Core Animation
-  runs it, 100 ms, easing as the slide would. The system's setting is
+  runs it, 100 ms, easing as the slide would, and the core waits on it as on a slide, so the HUD's
+  id reverses it (R4.6): the running animation taken off with the opacity its presentation shows, a
+  new one started from there in the share of 100 ms the alpha back is. The system's setting is
   `NSWorkspace.accessibilityDisplayShouldReduceMotion`, read as HudKata starts and again at each
   `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, and told to the core
   (`crates/macos/src/monitors.rs`). The rolodex under reduced motion lays its cards out in their new

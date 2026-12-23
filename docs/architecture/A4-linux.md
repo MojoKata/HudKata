@@ -50,6 +50,8 @@ slide.
   through a mask of one alpha (`Src`), and the child is cleared to draw it again, once a frame, the
   alpha following the core's easing over 100 ms, so the alpha is in the pixels, blended by any
   compositor, and the X server redraws it wherever the child shows, moving with a slide out too.
+  The fade steps a frame at a time as the core waits on it, as a slide does, so the HUD's id
+  reverses it (R4.6): a fade started over one goes on from the alpha last painted.
   The system's setting is KDE Plasma's animation speed: `AnimationDurationFactor` in `kdeglobals`'
   `[KDE]` group, 0 for **Instant**, the user's file (`$XDG_CONFIG_HOME`) over the system's
   (`$XDG_CONFIG_DIRS`); on GNOME (`$XDG_CURRENT_DESKTOP`), `org.gnome.desktop.interface

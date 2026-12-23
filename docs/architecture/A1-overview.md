@@ -92,7 +92,8 @@ one platform where it does, and keeps that work small and apart from the rest. W
 slides, the core waits on it in a loop of its own, looking every 10 ms at what was posted: what the
 user does that a slide allows (the prefix, HUD mode, the rolodex) is handled then, and the sliding
 HUD's id reverses it (R4.6): the picture slides back from where it shows, a new animation started
-there; the rest is handled after the slide, in order.
+there; the rest is handled after the slide, in order. Under reduced motion (R9.1) the picture fades
+where it is instead, waited on and reversed the same way, from the alpha it shows.
 
 A1.5. **The handover** (R5.3). Sliding out: the overlay shows the picture at the window's frame, the
 compositor has drawn it, and only then does the window go out of sight. Sliding in: when the

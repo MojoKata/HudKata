@@ -20,7 +20,7 @@ R4.2    the path
 R4.3    duration and easing (200 ms by default; set per HUD in Settings)
 R4.4    docked
 R4.5    smooth: the slide's clock
-R4.6    reversing: the id, its sector, card or menu line, or Esc during a slide (crates/core/src/manager.rs)
+R4.6    reversing: the id, its sector, card or menu line, or Esc during a slide or a fade (crates/core/src/manager.rs)
 R4.7    sliding out when the focus leaves
 R4.8    a picture looks like the window
 R4.9    the frame and its tab
@@ -35,7 +35,7 @@ R7.2    Settings: its two tabs and the fields built so far (crates/app/src/setti
 R7.3    quitting brings every window back
 R8.1    permissions on macOS
 R8.4    pictures dropped when a HUD is given back
-R9.1    reduced motion: the system's setting or HudKata's own, a HUD's fade, the rolodex at once
+R9.1    reduced motion: the system's setting or HudKata's own, a HUD's fade, reversed as a slide is, the rolodex at once
 R10.1   the HUD window
 R10.2   opening HUD mode
 R10.3   the HUDs on rings

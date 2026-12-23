@@ -11,7 +11,7 @@ use crate::id::HudId;
 use crate::manager::{Away, Manager};
 use crate::places::Display;
 use crate::prefix::Modifiers;
-use crate::slide::{Direction, Edge};
+use crate::slide::{Direction, Edge, FADE};
 
 const TEXT: i32 = 10;
 const OTHER: i32 = 20;
@@ -3767,4 +3767,160 @@ fn a_picture_that_never_arrives_isnt_waited_for_long() {
     assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
     let gone = m.driver().now - before;
     assert!(gone >= ms(1200) && gone < ms(1700), "{gone:?}");
+}
+
+// MARK: Reversing a fade (R9.1, R4.6)
+
+/// HUD 1 bound, its slide 500 ms, HudKata's own Reduce motion on, shown with the focus, in from
+/// Finder's window; past the 600 ms in which the focus moving doesn't count.
+fn shown_faded() -> (Manager<Fake>, WindowRef, WindowRef) {
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    slide_for(&mut m, 500);
+    own_reduce_motion(&mut m, true);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && m.driver().frontmost == Some(TEXT));
+    wait(&mut m, 700);
+    m.driver_mut().fades.clear();
+    m.driver_mut().calls.clear();
+    (m, note, other)
+}
+
+/// R9.1, R4.6: the id pressed while its HUD fades out reverses the fade from the alpha it has, back
+/// in where it is, in the share of 100 ms the alpha back is of the whole: 40 ms into a fade out,
+/// which eases in, less than 40% of the way, so less than 40 ms. It ends as a slide out reversed
+/// does: in view, its app shown again, crossed off the list (R2.7), its frame, the focus its. No
+/// slide at all.
+#[test]
+fn the_id_during_a_fade_out_brings_it_back_in_where_it_is() {
+    let (mut m, note, _) = shown_faded();
+    into_slide(&mut m, 40, Event::HudWindowClick);
+    into_slide(&mut m, 40, Event::ModeKey(KeyPress::plain(Key::Char('1'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    let back = FADE.mul_f64(Direction::Out.ease(0.4));
+    let fades = m.driver().fades.clone();
+    assert_eq!(fades.len(), 2, "{fades:?}");
+    assert_eq!(fades[0], (Direction::Out, FADE));
+    assert_eq!(fades[1].0, Direction::In);
+    assert!(
+        fades[1].1.abs_diff(back) <= Duration::from_micros(1),
+        "{:?} {back:?}",
+        fades[1].1
+    );
+    assert!(back < ms(40));
+    let n = format!(
+        "HUD 1: reversed {:.0}% in: in again over {} ms, fading",
+        (1.0 - Direction::Out.ease(0.4)) * 100.0,
+        back.as_millis()
+    );
+    assert!(m.events.contains(&n), "{n} in {:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(away(&m).is_empty(), "crossed off the list");
+    assert!(m.driver().frames.contains_key(&id('1')), "its frame");
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    assert!(!m.mode_open() && m.driver().overlay.is_none());
+    assert!(m.driver().durations.is_empty(), "no slide");
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("slide")));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("HUD 1: out of the top, reversed: in again (AppHidden)"))
+    );
+}
+
+/// R9.1, R4.6, R3.3: the id pressed while its HUD fades in reverses it back out from the alpha it
+/// has, in the share of 100 ms: 40 ms into a fade in, which eases out, more than 40% of the way, so
+/// more than 40 ms back. The window never came back: still out of sight, its app hidden, still
+/// written down; the focus back to the window that had it.
+#[test]
+fn the_id_during_a_fade_in_sends_it_back_out() {
+    let (mut m, note, _) = shown_faded();
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    let listed = away(&m);
+    wait(&mut m, 100);
+    m.driver_mut().fades.clear();
+    let writes = m.driver().away_writes.len();
+    into_slide(&mut m, 40, Event::Chose(Choice::Toggle(id('1'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    let back = FADE.mul_f64(Direction::In.ease(0.4));
+    let fades = m.driver().fades.clone();
+    assert_eq!(fades.len(), 2, "{fades:?}");
+    assert_eq!(fades[0], (Direction::In, FADE));
+    assert_eq!(fades[1].0, Direction::Out);
+    assert!(
+        fades[1].1.abs_diff(back) <= Duration::from_micros(1),
+        "{:?} {back:?}",
+        fades[1].1
+    );
+    assert!(back > ms(40));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert!(m.driver().app_hidden(TEXT));
+    assert_eq!(away(&m), listed, "still written down");
+    assert_eq!(m.driver().away_writes.len(), writes, "never crossed off");
+    assert_eq!(m.driver().frontmost, Some(OTHER));
+    assert!(!m.driver().frames.contains_key(&id('1')));
+    assert!(m.driver().overlay.is_none());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: in from the top, reversed: out again (AppHidden)")
+    );
+    // Its id again: in, faded.
+    wait(&mut m, 100);
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().fades.last(), Some(&(Direction::In, FADE)));
+}
+
+/// R9.1, R4.6: a fade reversed twice goes on from where it is each time, and what waits for a slide
+/// waits for a fade: another HUD's id, put back for after it, in order.
+#[test]
+fn a_fade_reversed_twice_ends_where_it_began_and_others_wait() {
+    let (mut m, note, _) = shown_faded();
+    // Back in from 30 ms (12 ms back), out again 6 ms into that, then another HUD's id.
+    into_slide(&mut m, 30, Event::Chose(Choice::Toggle(id('1'))));
+    into_slide(&mut m, 36, Event::Chose(Choice::Toggle(id('1'))));
+    into_slide(&mut m, 38, Event::Chose(Choice::Toggle(id('2'))));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 2, "{:?}", m.events);
+    let directions: Vec<Direction> = m.driver().fades.iter().map(|(d, _)| *d).collect();
+    assert_eq!(
+        directions,
+        vec![Direction::Out, Direction::In, Direction::Out]
+    );
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(
+        m.driver().queued.iter().cloned().collect::<Vec<_>>(),
+        vec![Event::Chose(Choice::Toggle(id('2')))],
+        "another HUD's id waits"
+    );
+}
+
+/// R9.1, R4.6, R10.4: Esc on a HUD fading in sends it back out, as on one sliding in.
+#[test]
+fn esc_on_a_hud_fading_in_sends_it_back_out() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    own_reduce_motion(&mut m, true);
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown);
+    m.driver_mut().focus(TEXT, Some(note));
+    wait(&mut m, 700);
+    prefix(&mut m);
+    into_slide(&mut m, 40, Event::ModeKey(KeyPress::plain(Key::Escape)));
+    m.handle(Event::Chose(Choice::Toggle(id('1'))));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("Esc: HUD 1 out: reversed ") && e.ends_with(", fading"))
+    );
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
 }
