@@ -1304,8 +1304,7 @@ impl<D: Driver> Manager<D> {
     fn find(&self, s: &SavedHud, strong_only: bool) -> Option<(WindowRef, Pid, u32, String)> {
         let taken: Vec<WindowRef> = self.huds.iter().filter_map(|h| h.window).collect();
         if s.window_number != 0
-            && let Some(started) = self.driver.started(s.pid)
-            && (started - s.started).abs() < 1.0
+            && self.same_process(s.pid, s.started, &s.boot)
             && let Some(w) = self.driver.window_numbered(s.pid, s.window_number)
         {
             if taken.contains(&w) {
@@ -1494,6 +1493,16 @@ impl<D: Driver> Manager<D> {
 
     // MARK: Out of sight, written down (R2.7)
 
+    /// Whether `pid` is still the process that started at `started`, in `boot` (R2.3): the driver's
+    /// start is one a change to the clock doesn't move.
+    fn same_process(&self, pid: Pid, started: f64, boot: &str) -> bool {
+        boot == self.driver.boot()
+            && self
+                .driver
+                .started(pid)
+                .is_some_and(|s| (s - started).abs() < 1.0)
+    }
+
     /// HUD `i`'s window written down as out of sight, before it is: parked, its app hidden, or both,
     /// and where it showed.
     fn remember_away(&mut self, i: usize, parked: bool, app_hidden: bool) {
@@ -1502,6 +1511,7 @@ impl<D: Driver> Manager<D> {
         let entry = OutOfSight {
             pid: h.app,
             started: self.driver.started(h.app).unwrap_or(0.0),
+            boot: self.driver.boot(),
             window_number: self.driver.number(w).unwrap_or(h.number),
             title: self.driver.window(w).map(|w| w.title).unwrap_or_default(),
             parked,
@@ -1545,19 +1555,22 @@ impl<D: Driver> Manager<D> {
         let displays = self.driver.displays();
         for e in list {
             let title = &e.title;
-            let lives = self
-                .driver
-                .started(e.pid)
-                .is_some_and(|s| (s - e.started).abs() < 1.0);
-            if !lives {
+            let w = (e.window_number != 0)
+                .then(|| self.driver.window_numbered(e.pid, e.window_number))
+                .flatten();
+            // Its process by its start; or, should that not match, by its owning the window still,
+            // with the title it had: a window number isn't another process's while its own lives.
+            let owns = w.is_some_and(|w| {
+                self.driver
+                    .window(w)
+                    .is_some_and(|win| win.app == e.pid && win.title == e.title)
+            });
+            if !owns && !self.same_process(e.pid, e.started, &e.boot) {
                 self.note(format!(
                     "{title}, left out of sight: its app has gone, as HudKata starts"
                 ));
                 continue;
             }
-            let w = (e.window_number != 0)
-                .then(|| self.driver.window_numbered(e.pid, e.window_number))
-                .flatten();
             if e.app_hidden {
                 self.driver.set_app_hidden(e.pid, false);
             }
@@ -1606,6 +1619,10 @@ impl<D: Driver> Manager<D> {
             h.number
         };
         let old = h.saved.clone().unwrap_or_default();
+        let (started, boot) = match self.driver.started(h.app) {
+            Some(s) => (s, self.driver.boot()),
+            None => (old.started, old.boot),
+        };
         let title = win
             .as_ref()
             .map(|w| w.title.clone())
@@ -1617,7 +1634,8 @@ impl<D: Driver> Manager<D> {
             display: Some(h.display.clone()),
             pinned: h.pinned,
             pid: h.app,
-            started: self.driver.started(h.app).unwrap_or(old.started),
+            started,
+            boot,
             window_number: number,
             bundle_id: self.driver.bundle(h.app).or(old.bundle_id),
             title,

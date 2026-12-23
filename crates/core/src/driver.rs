@@ -323,8 +323,14 @@ pub trait Driver {
     fn bundle(&self, app: Pid) -> Option<String>;
     /// The running apps with bundle id `bundle`.
     fn apps_with(&self, bundle: &str) -> Vec<Pid>;
-    /// When `app` started, in seconds since 1970; none, no such process.
+    /// When `app` started, in seconds, as a time that a change to the clock (NTP stepping it, the user
+    /// setting it) doesn't move: on macOS since 1970, as the system noted it at the start; on Linux
+    /// since the boot named by [`Driver::boot`]. None, no such process. Only kept and compared, to
+    /// know a pid is still the same process (R2.3, R2.7).
     fn started(&self, app: Pid) -> Option<f64>;
+    /// The boot that [`Driver::started`] counts from (Linux's `boot_id`); empty where it doesn't
+    /// count from one (macOS).
+    fn boot(&self) -> String;
 
     /// `app`'s focused window, or else its main window.
     fn focused_window(&self, app: Pid) -> Option<WindowRef>;

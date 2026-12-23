@@ -1338,9 +1338,10 @@ fn after_a_crash_what_has_gone_is_skipped() {
     press(&mut m, Key::Char('2'));
     assert_eq!(away(&m).len(), 2);
     m.driver_mut().saved = None;
-    // TextEdit's parked window closed; Finder quit and started again, a new process.
+    // TextEdit's parked window closed; Finder quit and started again, a new process, its window gone.
     m.driver_mut().win_mut(note).closed = true;
     m.driver_mut().apps.get_mut(&OTHER).unwrap().started = 999.0;
+    m.driver_mut().win_mut(other).closed = true;
     let m = crash(&mut m);
     assert!(m.events.iter().any(|e| e.contains("its window has gone")));
     assert!(m.events.iter().any(|e| e.contains("its app has gone")));
@@ -1381,4 +1382,36 @@ fn an_empty_list_brings_nothing_back() {
     m.driver_mut().away_file = Some("[]".into());
     let m = crash(&mut m);
     assert!(m.driver().away_writes.is_empty());
+}
+
+/// R2.7, R2.3: the clock stepped (NTP), so the start the driver gives no longer matches what was
+/// written down; the process still owns the window by its number, with its title: it is brought back.
+#[test]
+fn after_a_crash_a_window_its_process_still_owns_is_brought_back_though_its_start_moved() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().app_hidden(TEXT));
+    m.driver_mut().saved = None;
+    m.driver_mut().apps.get_mut(&TEXT).unwrap().started += 3600.0;
+    let m = crash(&mut m);
+    assert!(!m.driver().app_hidden(TEXT), "{:?}", m.events);
+    assert!(m.events.iter().any(|e| e.contains("back into view")));
+    assert!(!m.driver().out_of_sight(note) && away(&m).is_empty());
+}
+
+/// R2.7, R2.3: a start of another boot is another process's, though the pid and the start match.
+#[test]
+fn after_a_crash_a_process_of_another_boot_is_another() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().boot = "first".into();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(away(&m)[0].boot, "first");
+    m.driver_mut().saved = None;
+    m.driver_mut().win_mut(note).closed = true;
+    m.driver_mut().boot = "second".into();
+    let m = crash(&mut m);
+    assert!(m.driver().app_hidden(TEXT), "not HudKata's to show");
+    assert!(m.events.iter().any(|e| e.contains("its app has gone")));
 }

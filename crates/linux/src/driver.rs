@@ -935,18 +935,26 @@ impl LinuxDriver {
     }
 }
 
+/// When `pid` started, in seconds since the boot: its start in clock ticks, `/proc/PID/stat`'s 22nd
+/// field, at 100 a second (`USER_HZ`). Not added to the boot's time of day (`/proc/stat`'s `btime`),
+/// which the kernel works out from the clock as it is now, so that NTP stepping the clock moves it.
 fn read_proc_start(pid: Pid) -> Option<f64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    start_of(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The start in a process's `stat` line, in seconds since the boot. Its name, in parentheses, may
+/// hold spaces and parentheses itself, so the fields are counted from the last `)`.
+fn start_of(stat: &str) -> Option<f64> {
     let after = stat.rsplit_once(')')?.1;
-    let ticks: f64 = after.split_whitespace().nth(19)?.parse().ok()?;
-    let boot = std::fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("btime ")
-                .and_then(|v| v.trim().parse::<f64>().ok())
-        })?;
-    Some(boot + ticks / 100.0)
+    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    Some(ticks as f64 / 100.0)
+}
+
+/// This boot's id, which the starts count from; empty, none to be read.
+fn read_boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 impl Driver for LinuxDriver {
@@ -1033,6 +1041,9 @@ impl Driver for LinuxDriver {
     }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)
+    }
+    fn boot(&self) -> String {
+        read_boot_id()
     }
 
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
@@ -1535,4 +1546,32 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
     let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R2.3, R2.7: a process's start is counted from the boot, in its own ticks, never from the boot's
+    /// time of day, which moves as the clock is stepped: this process started before now, since the
+    /// boot, and this boot has an id.
+    #[test]
+    fn a_start_is_counted_from_the_boot() {
+        let line = "4242 (a (b) c) S 1 4242 4242 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 123456 0 0";
+        assert_eq!(start_of(line), Some(1234.56));
+        assert_eq!(start_of("4242 (short) S 1"), None);
+        let up: f64 = std::fs::read_to_string("/proc/uptime")
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mine = read_proc_start(std::process::id() as Pid).unwrap();
+        assert!(
+            mine > 0.0 && mine <= up + 0.01,
+            "{mine} since the boot, up {up}"
+        );
+        assert!(!read_boot_id().is_empty());
+    }
 }

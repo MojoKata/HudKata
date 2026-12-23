@@ -94,6 +94,8 @@ pub struct Fake {
     pub saved: Option<String>,
     /// How many times it was written.
     pub saves: usize,
+    /// The boot that apps' starts count from.
+    pub boot: String,
     /// The file of the windows out of sight (R2.7).
     pub away_file: Option<String>,
     /// Each time it was written, what it said, in order: each write is also a call, "out of sight
@@ -319,6 +321,9 @@ impl Driver for Fake {
     }
     fn started(&self, app: Pid) -> Option<f64> {
         self.apps.get(&app).map(|a| a.started)
+    }
+    fn boot(&self) -> String {
+        self.boot.clone()
     }
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
         self.apps

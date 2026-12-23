@@ -24,8 +24,11 @@ pub struct SavedHud {
     pub pinned: bool,
     /// Its window's process.
     pub pid: i32,
-    /// When that process started, in seconds since 1970.
+    /// When that process started, in seconds, as the driver gives it (`Driver::started`).
     pub started: f64,
+    /// The boot it counts from (`Driver::boot`); none where the platform has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub boot: String,
     /// Its window's number in the window server; 0, not known.
     pub window_number: u32,
     /// Its app's bundle id.
@@ -70,8 +73,12 @@ pub fn read(text: &str) -> Vec<SavedHud> {
 pub struct OutOfSight {
     /// Its process.
     pub pid: i32,
-    /// When that process started, in seconds since 1970: a pid may be another's after a restart.
+    /// When that process started, in seconds, as the driver gives it (`Driver::started`): a pid may
+    /// be another's after a restart.
     pub started: f64,
+    /// The boot it counts from (`Driver::boot`); none where the platform has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub boot: String,
     /// Its number in the window server.
     pub window_number: u32,
     /// Its title, for whoever reads the file.
@@ -106,6 +113,7 @@ mod tests {
             pinned: false,
             pid: 42,
             started: 1_700_000_000.5,
+            boot: String::new(),
             window_number: 1234,
             bundle_id: Some("com.apple.TextEdit".into()),
             title: "note.txt".into(),
@@ -123,6 +131,7 @@ mod tests {
             SavedHud {
                 id: "2".into(),
                 display: None,
+                boot: "a1b2".into(),
                 original: None,
                 ..hud()
             },
@@ -163,6 +172,7 @@ mod tests {
             OutOfSight {
                 pid: 42,
                 started: 1_700_000_000.5,
+                boot: "a1b2".into(),
                 window_number: 1234,
                 title: "note.txt".into(),
                 parked: true,

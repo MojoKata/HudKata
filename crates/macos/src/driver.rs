@@ -195,6 +195,11 @@ impl Driver for MacDriver {
         (app > 0 && got == size)
             .then(|| info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
     }
+    fn boot(&self) -> String {
+        // A process's start is the time of day the system noted as it started, which a change to the
+        // clock after doesn't move: no boot to count from.
+        String::new()
+    }
 
     fn focused_window(&self, app: Pid) -> Option<WindowRef> {
         windows::focused_window(app)
