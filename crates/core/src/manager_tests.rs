@@ -1539,3 +1539,24 @@ fn a_window_found_parked_with_its_app_hidden_is_written_down_parked_only() {
     let e = &away(&m)[0];
     assert!(e.parked && !e.app_hidden, "{e:?}");
 }
+
+/// R2.7, A4.1: where the platform doesn't hide apps, an only window parked while a panel held the
+/// keyboard has nothing done once the panel lets it go: nothing hidden, the list not written again.
+#[test]
+fn where_apps_arent_hidden_a_panel_letting_go_writes_nothing() {
+    let (mut m, _, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    assert!(!hud(&m, '1').shown && away(&m)[0].parked);
+    let writes = m.driver().away_writes.len();
+    m.driver_mut().calls.clear();
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert_eq!(m.driver().away_writes.len(), writes);
+    let calls = &m.driver().calls;
+    assert!(!calls.iter().any(|c| c.starts_with("hide")), "{calls:?}");
+    assert!(!away(&m)[0].app_hidden);
+}

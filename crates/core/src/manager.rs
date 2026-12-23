@@ -1007,7 +1007,9 @@ impl<D: Driver> Manager<D> {
             self.driver.pump(0.03);
         }
         let gone = self.put_out_of_sight(i, park);
-        if park && others == 0 {
+        // Its app hidden once the panel lets the keyboard go, where the platform hides apps: where it
+        // doesn't, there is nothing to do then, nor to write down.
+        if park && others == 0 && self.driver.hides_apps() {
             self.huds[i].hide_when_free = holder;
         }
         let edge = self.huds[i].edge;
@@ -1534,6 +1536,11 @@ impl<D: Driver> Manager<D> {
     /// HUD `i`'s window written down as out of sight, before it is: parked, its app hidden, or both,
     /// and where it showed. False, the list couldn't be written: the list is as it was, the user is
     /// told why, and the window mustn't go.
+    ///
+    /// A write is the file and its folder synced to the disk, which the slide waits for: some
+    /// milliseconds on an SSD (5 ms at the median, 11 at most, on a Linux VM's XFS), more on a busy
+    /// or spinning disk. So the list is written only when what it says changes: an entry as it was
+    /// isn't written again.
     fn remember_away(&mut self, i: usize, parked: bool, app_hidden: bool) -> bool {
         let h = &self.huds[i];
         let Some(w) = h.window else { return true };
