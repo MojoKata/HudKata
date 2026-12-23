@@ -144,6 +144,9 @@ its `ci` job is the one check the master branch requires.
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
   and ↑ bind it, its id slides it out (parked past the display, out of the taskbar) and back, a click
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
+  with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
+  drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD
+  selected, Esc and a click outside close it, and a click on a card chooses it;
   Settings… in the HUD window's menu opens the Settings window, drawn, and again brings the same one
   to the front, Discard closes it with nothing written, Save writes and closes it, and Start at login
   stays on as the autostart entry made elsewhere says; the settings saved, the requests' file is

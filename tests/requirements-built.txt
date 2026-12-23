@@ -39,3 +39,4 @@ R10.3   the HUDs on rings
 R10.4   the keys in HUD mode
 R10.5   closing HUD mode
 R10.6   the id picker
+R10.7   the rolodex

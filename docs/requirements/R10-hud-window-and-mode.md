@@ -49,6 +49,7 @@ R10.4. **The keys in HUD mode.**
 | ↑ ↓ ← → | Makes the remembered window a HUD on that edge: top, bottom, left or right (R2.2, R4.1), and opens the id picker on it (R10.6); if it is a HUD already, moves it there |
 | ⌫ or ⌦ | Gives the remembered window's HUD back (R2.5) |
 | Esc | Slides out the remembered window's HUD, if it is shown, pinned or not, giving the focus back as its id would (R3.3); on any other window, only closes HUD mode |
+| TAB (Shift+TAB) | Closes HUD mode and opens the rolodex (R10.7) on its first card (Shift+TAB, its last); with no HUDs, does nothing, leaving HUD mode open |
 | Cmd+Q | Quits HudKata, every HUD back in view first (R7.3) |
 
 Other keys do nothing yet.
@@ -75,3 +76,27 @@ arrow binding a new HUD (R10.4), it closes by itself after 5 seconds, unless the
 it or near it (its square); opened by **Change id** in the HUD's menu (R10.3, R4.9), it waits, even
 through a click elsewhere. As it closes, the focus goes back to the HUD's window, if the HUD is shown.
 On a HUD that's out of sight, it opens in the middle of the HUD's display.
+
+R10.7. **The rolodex** (`docs/mockups/rolodex`), as Windows' 3D Alt+Tab shows windows. TAB in HUD
+mode (R10.4) closes HUD mode, still remembering the window it was opened from, and shows every HUD as
+a card, in id order (R2.2), six at a time, over the display under the mouse, darkened (black at 55%),
+the cards centered on it. Each card is turned 28° in true perspective, its right side away, and
+stacked in depth, each one behind the one before it further up and to the left; the selected card is
+in front, behind it the cards after it, round to the first again. A card is its window's picture: the
+one taken as it slid out (R5.1), or, for a HUD in view, one taken as the rolodex opens, kept only
+while it is open (R8.4); as large as fits a card's box (40% of the display's width, five-eighths as
+tall, or less to keep it to 45% of the display's height), its shape kept, on the box's bottom. A HUD
+whose window has gone shows its app's icon, large, on a navy card bordered in its HUD's color. The
+selected card's HUD id is at the left of its picture, aligned to the picture's bottom: a navy tab, its
+left end LCARS orange, the id in the HUD's color.
+
+| Key or mouse | Does |
+|---|---|
+| ↓, TAB, the scroll wheel toward the user | Rolls forward: the next card comes to the front, round from the last to the first, animated (0.25 s, easing out); the card leaving the front fades as it comes in again at the back |
+| ↑, Shift+TAB, the scroll wheel away | Rolls back, the same way |
+| Enter, or a click on a card | Closes the rolodex, and does what the card's HUD's id does (R3.2): slides it in, out, or gives it the focus |
+| Esc, a click outside the cards, the prefix, or a click on the HUD window | Closes it, the focus back to the remembered window (R10.5) |
+
+Another window taking the keyboard closes it, leaving the focus there. One card doesn't roll. Other
+keys do nothing. The rolodex waits, never closing by itself.
+

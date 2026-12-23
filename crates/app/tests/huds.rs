@@ -333,6 +333,24 @@ mod mac {
             json!(format!("{again:?}")),
         );
 
+        // R10.7: the prefix and TAB show the rolodex, HUD 1's card selected; Esc closes it, nothing
+        // slid.
+        sleep(600);
+        synth::prefix();
+        synth::key(code::TAB, NONE);
+        let open = run.until(|r| {
+            r.state()["rolodex"]["cards"] == json!(["1"]) && r.state()["rolodex"]["selected"] == "1"
+        });
+        sleep(500);
+        run.shot("rolodex", (0.0, 0.0, 1440.0, 900.0));
+        synth::key(code::ESCAPE, NONE);
+        let closed = run.until(|r| r.state()["rolodex"].is_null());
+        run.check(
+            "the prefix and TAB show the rolodex, HUD 1 selected; Esc closes it",
+            open && closed && run.shown("1") == Some(true),
+            run.state()["rolodex"].clone(),
+        );
+
         // R2.6, R4.9: the tab resizes it, centered on its edge; its own right edge doesn't.
         sleep(800);
         if let Some(w) = frame(text) {
