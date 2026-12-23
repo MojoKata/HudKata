@@ -310,9 +310,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Starts `entry`'s app, in its own process group (so a Ctrl+C meant for HudKata doesn't reach it),
-/// its process reaped once it ends: its process id.
-pub fn start(entry: &Entry) -> std::io::Result<u32> {
+/// The variables the AppImage runtime sets as HudKata starts from its AppImage: they tell of
+/// HudKata's AppImage, and an app started with them would take it for its own.
+const APPIMAGE_VARIABLES: [&str; 4] = ["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
+
+/// What runs `entry`'s app: its `Exec`, in its `Path`, in its own process group (so a Ctrl+C meant
+/// for HudKata doesn't reach it), without the AppImage runtime's variables.
+fn process(entry: &Entry) -> std::io::Result<std::process::Command> {
     use std::os::unix::process::CommandExt;
     let words = command(&entry.exec);
     let Some((program, args)) = words.split_first() else {
@@ -324,10 +328,18 @@ pub fn start(entry: &Entry) -> std::io::Result<u32> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .process_group(0);
+    for v in APPIMAGE_VARIABLES {
+        c.env_remove(v);
+    }
     if let Some(p) = entry.path.as_deref().filter(|p| Path::new(p).is_dir()) {
         c.current_dir(p);
     }
-    let mut child = c.spawn()?;
+    Ok(c)
+}
+
+/// Starts `entry`'s app ([`process`]), its process reaped once it ends: its process id.
+pub fn start(entry: &Entry) -> std::io::Result<u32> {
+    let mut child = process(entry)?.spawn()?;
     let pid = child.id();
     std::thread::spawn(move || child.wait());
     Ok(pid)
@@ -563,5 +575,25 @@ mod tests {
             ..e
         };
         assert!(start(&missing).is_err());
+    }
+
+    /// R2.4: an app started from HudKata's AppImage isn't told of it: the runtime's variables are
+    /// left out.
+    #[test]
+    fn an_app_started_has_none_of_the_appimages_variables() {
+        let e = parse(
+            "t.desktop",
+            "[Desktop Entry]\nType=Application\nExec=true\n",
+        )
+        .unwrap();
+        let c = process(&e).unwrap();
+        let removed: Vec<_> = c
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            assert!(removed.iter().any(|r| r == v), "{v}");
+        }
     }
 }

@@ -54,7 +54,8 @@ R2.4. **A window that has gone, and launchers.** When a HUD's id (R10.4) finds n
   shown, and on macOS a HUD's window out of sight by its app hidden (R5.2) is parked first, as
   asking shows the app;
 - else, if **Start the app when it isn't running** is on for this HUD (R7.2), HudKata starts the
-  app (on macOS by its bundle id; on Linux its desktop entry's `Exec`, without its field codes) and
+  app (on macOS by its bundle id; on Linux its desktop entry's `Exec`, without its field codes, nor
+  the variables HudKata's AppImage is given, `APPIMAGE`, `APPDIR`, `ARGV0` and `OWD`) and
   binds its first window that matches, sliding it in once it shows; an app that starts but has
   shown no window after 3 seconds is asked for one, as above;
 - a window asked for, or an app started, is waited for up to 10 seconds from the last of those;
