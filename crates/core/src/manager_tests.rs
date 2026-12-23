@@ -1415,3 +1415,73 @@ fn after_a_crash_a_process_of_another_boot_is_another() {
     assert!(m.driver().app_hidden(TEXT), "not HudKata's to show");
     assert!(m.events.iter().any(|e| e.contains("its app has gone")));
 }
+
+/// R2.7: the list can't be written: the window isn't put out of sight (it isn't written down), and
+/// HudKata says why, in its short notice and its log; once it can be, the window goes.
+#[test]
+fn a_window_that_cant_be_written_down_stays_in_view() {
+    let why = "No space left on device";
+    let say = format!("HUD 1: can't remember it out of sight: {why}");
+    for linux in [false, true] {
+        let (mut m, note, _) = setup();
+        m.driver_mut().plays_linux = linux;
+        bind(&mut m);
+        let docked = frame(&m, note);
+        m.driver_mut().away_fails = Some(why.into());
+        m.driver_mut().calls.clear();
+        press(&mut m, Key::Char('1'));
+        assert!(hud(&m, '1').shown, "linux {linux}: {:?}", m.events);
+        assert!(!m.driver().out_of_sight(note) && !m.driver().app_hidden(TEXT));
+        assert_eq!(frame(&m, note), docked);
+        let calls = &m.driver().calls;
+        assert!(
+            !calls.iter().any(|c| c.starts_with("overlay")),
+            "no slide: {calls:?}"
+        );
+        assert_eq!(m.driver().notices, vec![say.clone()]);
+        assert!(m.events.contains(&say));
+        assert!(away(&m).is_empty() && m.driver().away_writes.is_empty());
+        m.driver_mut().away_fails = None;
+        press(&mut m, Key::Char('1'));
+        assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+        assert_eq!(away(&m).len(), 1);
+    }
+}
+
+/// R2.7: as HudKata starts, a HUD's window that can't be written down isn't put out of sight (R2.8):
+/// it is shown, docked; nor is one found parked kept out of sight; nor, the list not written, is an
+/// app hidden once a panel lets the keyboard go.
+#[test]
+fn a_window_not_written_down_isnt_put_out_of_sight_as_hudkata_starts_or_by_a_panel() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::Quit);
+    m.driver_mut().quit = false;
+    m.driver_mut().away_fails = Some("Read-only file system".into());
+    let m = crash(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().notices.len(), 1, "{:?}", m.events);
+    // Found parked (a HudKata before the list left it so).
+    let (mut m, note, _) = setup();
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().away_file = None;
+    m.driver_mut().away_fails = Some("Read-only file system".into());
+    let m = crash(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    // Parked while a panel held the keyboard; the panel lets it go, the list not written.
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    wait(&mut m, 700);
+    m.driver_mut().keyboard = Some(OTHER);
+    wait(&mut m, 600);
+    assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
+    m.driver_mut().away_fails = Some("Read-only file system".into());
+    m.driver_mut().keyboard = Some(TEXT + 100);
+    wait(&mut m, 300);
+    assert!(!m.driver().app_hidden(TEXT));
+    assert!(away(&m)[0].parked && !away(&m)[0].app_hidden);
+}

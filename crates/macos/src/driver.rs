@@ -475,8 +475,8 @@ impl Driver for MacDriver {
     fn load(&self) -> Option<String> {
         std::fs::read_to_string(&self.store).ok()
     }
-    fn save_out_of_sight(&mut self, text: &str) {
-        let _ = write_whole(&self.out_of_sight, text);
+    fn save_out_of_sight(&mut self, text: &str) -> Result<(), String> {
+        write_whole(&self.out_of_sight, text).map_err(|e| e.to_string())
     }
     fn load_out_of_sight(&self) -> Option<String> {
         std::fs::read_to_string(&self.out_of_sight).ok()

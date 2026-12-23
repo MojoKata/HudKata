@@ -73,7 +73,10 @@ still there back into view first.
   id, and when it started), the system's id for the window (R2.3), its title, and how to bring it
   back: its app shown again, where HudKata hid the app; moved back to the frame it showed and listed
   again (A4.1), where HudKata parked it; or both, where its app was hidden while it was parked
-  (R5.2). A window whose app the user hid isn't in it: HudKata didn't put it out of sight.
+  (R5.2). A window whose app the user hid isn't in it: HudKata didn't put it out of sight. A window
+  the list can't be written for (the disk full, its folder read-only) isn't put out of sight: it
+  stays in view, with no slide, and HudKata says why, in a short notice by its edge ("HUD 1: can't
+  remember it out of sight: ...").
 - **Crossed off** once the window is back: slid in, brought back as HudKata quits (R7.3), given
   back (R2.5); or gone, closed or its app quit.
 - **As HudKata starts,** each window in the list whose process still runs is brought back, at the
