@@ -187,7 +187,9 @@ its `ci` job is the one check the master branch requires.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
-  Plasma 6.6's KWin on X11, in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
+  Plasma 6.6's KWin on X11 and Breeze's window decoration (`kwin-style-breeze`), so KWin draws title
+  bars round the windows as on a KDE desktop (the X11 calls keep `_NET_FRAME_EXTENTS` as
+  `its decoration`), in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
   (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run
   by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
   measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon

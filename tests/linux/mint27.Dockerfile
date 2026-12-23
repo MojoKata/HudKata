@@ -1,5 +1,6 @@
 # HudKata's second Linux test machine (A4.1, #59): Linux Mint 27 "Adrien" (Ubuntu 26.04.1 LTS) with
 # KDE Plasma 6.6's window manager, KWin, on X11 (kwin-x11, installed on top: Mint has no KDE edition),
+# with Breeze's window decoration (kwin-style-breeze), so KWin draws title bars as on a KDE desktop,
 # on a virtual display (Xvfb), with KWrite as the test app and Rust to build HudKata. The packages are
 # scripts/linux-packages-mint27.txt. scripts/linux.sh builds this image (HUDKATA_DISTRO=mint27) and
 # runs the tests in it, here and in CI's linux-mint job.

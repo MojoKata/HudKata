@@ -410,7 +410,7 @@ jobs:
           path: target/mint27
           key: cargo-linux-mint27-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tests/linux/mint27.Dockerfile', 'scripts/linux-packages-mint27.txt') }}
       - name: The test machine, and its X11 session
-        run: scripts/linux.sh sh -c 'cat /etc/linuxmint/info /etc/os-release 2>/dev/null; dpkg-query -W kwin-x11 kwrite xvfb'
+        run: scripts/linux.sh sh -c 'cat /etc/linuxmint/info /etc/os-release 2>/dev/null; dpkg-query -W kwin-x11 kwin-style-breeze kwrite xvfb'
       - name: The X11 calls of A4.1
         run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
       - name: HudKata's HUDs, end to end
