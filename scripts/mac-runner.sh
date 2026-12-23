@@ -38,9 +38,12 @@
 #      online, the repository's variable HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the
 #      Apple silicon Mac jobs to it (.github/workflows/ci.yml).
 #
-# The guard: the runner runs a job only from ci.yml's `unit` and `macos` jobs of $REPO, on a push, a
-# run by hand, or a pull request by the repository's owner, a member or a collaborator; any other
-# fails at its start. It lives in the VM, so a pull request can't change it.
+# The guard: the runner runs a job only from ci.yml's `unit` and `macos` jobs of $REPO, on a push to
+# master, a run by hand by one of the trusted logins below, or a pull request by the repository's
+# owner (author association OWNER) or by a trusted login from a trusted login's repository (the
+# owner's pull requests come from the fork donclaudio777/HudKata, his agent's); any other fails at
+# its start. It lives in the VM, so a pull request can't change it. The same list goes to the
+# repository's variable HUDKATA_MAC_TRUSTED, by which ci.yml chooses the runner.
 #
 # A failed download stops it, naming the host that refused it.
 set -eu
@@ -64,6 +67,11 @@ DISPLAY_SIZE=${HUDKATA_VM_DISPLAY:-1920x1080}
 # 1: keep the Mac from sleeping when idle while the VM runs (caffeinate -i); its display still sleeps
 AWAKE=${HUDKATA_VM_AWAKE:-0}
 VM=${HUDKATA_VM:-hudkata-mac}
+# The logins trusted with the runner (the guard, above): the owner and his agent's account, which
+# owns the fork his pull requests come from. The one list, for the VM's guard and for ci.yml (the
+# repository's variable of the same name)
+TRUSTED=$(printf '%s' "${HUDKATA_MAC_TRUSTED:-dongryphon donclaudio777}" | tr '[:upper:]' '[:lower:]')
+TRUSTED_VAR=HUDKATA_MAC_TRUSTED
 RUNNER_NAME=hudkata-mac
 LABEL=hudkata-mac
 SWITCH=HUDKATA_MAC_RUNNER
@@ -75,6 +83,10 @@ AGENT_PLIST=$HOME/Library/LaunchAgents/$AGENT.plist
 say() { echo "mac-runner.sh: $*" >&2; }
 die() { say "$*"; exit 1; }
 usage() { sed -n '2,/^set -eu/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 2; }
+
+case $TRUSTED in
+    *[!a-z0-9\ -]* | '' | ' ') die "HUDKATA_MAC_TRUSTED: GitHub logins, space separated, not '$TRUSTED'" ;;
+esac
 
 ACTION=setup FORCE=
 for arg in "$@"; do
@@ -147,6 +159,18 @@ switch_off() {
         gh api -X DELETE "repos/$REPO/actions/variables/$SWITCH"
         say "$SWITCH deleted: the Apple silicon Mac jobs run on GitHub's macos-26 again"
     fi
+}
+
+# The trusted logins as ci.yml reads them, a JSON array
+trusted_json() {
+    # shellcheck disable=SC2086 # its words
+    printf '%s\n' $TRUSTED | jq -R . | jq -sc .
+}
+
+# The switch on, and the trusted logins beside it
+switch_on() {
+    gh variable set "$TRUSTED_VAR" -R "$REPO" --body "$(trusted_json)"
+    gh variable set "$SWITCH" -R "$REPO" --body self-hosted
 }
 
 not_busy() {
@@ -330,21 +354,32 @@ fi
 echo "$PATH" > .path
 
 # The guard: the job-started hook (docs.github.com, "Running scripts before or after a job")
-sed "s|@REPO@|$REPO|g" > hudkata-guard.sh <<'HOOK_EOF'
+sed -e "s|@REPO@|$REPO|g" -e "s|@TRUSTED@|$TRUSTED|g" > hudkata-guard.sh <<'HOOK_EOF'
 #!/bin/sh
 # Written by HudKata's scripts/mac-runner.sh: this runner runs only ci.yml's unit and macos jobs of
-# @REPO@, on a push, a run by hand, or a pull request by the repository's owner, a member or a
-# collaborator. A nonzero exit fails the job before it starts.
+# @REPO@, on a push to master, a run by hand by a trusted login, or a pull request by the
+# repository's owner or by a trusted login from a trusted login's repository. A nonzero exit fails
+# the job before it starts.
 set -eu
-no() { echo "hudkata-guard: $*: this runner takes only @REPO@'s ci.yml unit and macos jobs, from its owner, members and collaborators" >&2; exit 1; }
+TRUSTED="@TRUSTED@"
+no() { echo "hudkata-guard: $*: this runner takes only @REPO@'s ci.yml unit and macos jobs, from its owner ($TRUSTED)" >&2; exit 1; }
+trusted() {
+    l=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    for t in $TRUSTED; do [ "$t" = "$l" ] && return 0; done
+    return 1
+}
 [ "${GITHUB_REPOSITORY:-}" = "@REPO@" ] || no "repository ${GITHUB_REPOSITORY:-?}"
 case ${GITHUB_WORKFLOW_REF:-} in "@REPO@/.github/workflows/ci.yml@"*) ;; *) no "workflow ${GITHUB_WORKFLOW_REF:-?}" ;; esac
 case ${GITHUB_JOB:-} in unit | macos) ;; *) no "job ${GITHUB_JOB:-?}" ;; esac
 case ${GITHUB_EVENT_NAME:-} in
-    push | workflow_dispatch) ;;
+    push) [ "${GITHUB_REF:-}" = refs/heads/master ] || no "a push to ${GITHUB_REF:-?}" ;;
+    workflow_dispatch) trusted "${GITHUB_TRIGGERING_ACTOR:-}" || no "a run by hand by ${GITHUB_TRIGGERING_ACTOR:-?}" ;;
     pull_request)
-        who=$(jq -r '.pull_request.author_association // "none"' "$GITHUB_EVENT_PATH")
-        case $who in OWNER | MEMBER | COLLABORATOR) ;; *) no "a pull request by $who" ;; esac ;;
+        who=$(jq -r '.pull_request.author_association // ""' "$GITHUB_EVENT_PATH")
+        user=$(jq -r '.pull_request.user.login // ""' "$GITHUB_EVENT_PATH")
+        from=$(jq -r '.pull_request.head.repo.owner.login // ""' "$GITHUB_EVENT_PATH")
+        [ "$who" = OWNER ] || { trusted "$user" && trusted "$from"; } ||
+            no "a pull request by ${user:-?} ($who) from ${from:-?}'s repository" ;;
     *) no "event ${GITHUB_EVENT_NAME:-?}" ;;
 esac
 HOOK_EOF
@@ -413,8 +448,8 @@ provision() {
     token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
     rc=0
     {
-        printf "REPO='%s' RUNNER_NAME='%s' LABEL='%s' REGISTERED='%s' TOKEN='%s'\n" \
-            "$REPO" "$RUNNER_NAME" "$LABEL" "$reg" "$token"
+        printf "REPO='%s' RUNNER_NAME='%s' LABEL='%s' TRUSTED='%s' REGISTERED='%s' TOKEN='%s'\n" \
+            "$REPO" "$RUNNER_NAME" "$LABEL" "$TRUSTED" "$reg" "$token"
         printf "RUNNER_VERSION='%s' RUNNER_SHA256='%s' RUSTUP_VERSION='%s' RUSTUP_SHA256='%s'\n" \
             "$RUNNER_VERSION" "$RUNNER_SHA256" "$RUSTUP_VERSION" "$RUSTUP_SHA256"
         guest_script
@@ -468,7 +503,7 @@ setup() {
             die "the runner isn't online after 10 minutes (in the VM: ~/Library/Logs/hudkata-runner)"
         sleep 20
     done
-    gh variable set "$SWITCH" -R "$REPO" --body self-hosted
+    switch_on
     say "the runner $RUNNER_NAME is online, and $SWITCH is self-hosted: $REPO's Apple silicon Mac jobs run here"
 }
 
@@ -502,6 +537,9 @@ stop() {
 remove() {
     not_busy
     switch_off
+    if gh api "repos/$REPO/actions/variables/$TRUSTED_VAR" >/dev/null 2>&1; then
+        gh api -X DELETE "repos/$REPO/actions/variables/$TRUSTED_VAR"
+    fi
     r=$(runner)
     if [ -n "$r" ]; then
         gh api -X DELETE "repos/$REPO/actions/runners/${r%% *}"

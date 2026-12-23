@@ -171,13 +171,18 @@ A LaunchAgent of yours, `com.mojokata.hudkata.mac-runner`, keeps the VM running 
 the Mac still sleeps when idle, and the jobs wait for it (`HUDKATA_VM_AWAKE=1` keeps it awake while
 the VM runs). The variables apply when the script runs with the VM stopped; the disk only grows.
 
-**The guards:** the workflow sends a job to the runner only in MojoKata/HudKata, and on a pull
-request only for one by the owner, a member or a collaborator; the repository has a fork's pull
-request from anyone else wait for an admin's approval before any of it runs (`scripts/repo-admin.sh`).
-As a pull request runs its own copy of the workflow, the runner checks for itself: its job-started
-hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or `macos` of this repository, on a
-push, a run by hand, or such a pull request. A job runs as the VM's admin, with nothing of yours in
-it: no secrets but its runner's own registration, and only the network Tart gives it.
+**The guards:** the runner is trusted to the owner alone, as `HUDKATA_MAC_TRUSTED` lists him: the
+logins `dongryphon` and `donclaudio777`, his agent's account, whose fork his pull requests come from
+(one setting: the script's `HUDKATA_MAC_TRUSTED`, space separated, which it writes to the VM's guard
+and, as a JSON array, to the repository's variable of the same name, which `ci.yml` reads). The
+workflow sends a job to the runner only in MojoKata/HudKata: on a push to master, a run by hand by a
+listed login, or a pull request by the repository's owner (author association `OWNER`) or by a listed
+login from a listed login's repository; an organization's member or a collaborator is not enough. The
+repository has a fork's pull request from anyone else wait for an admin's approval before any of it
+runs (`scripts/repo-admin.sh`). As a pull request runs its own copy of the workflow, the runner
+checks for itself: its job-started hook, in the VM, fails any job that isn't `ci.yml`'s `unit` or
+`macos` of this repository under the same rule. A job runs as the VM's admin, with nothing of yours
+in it: no secrets but its runner's own registration, and only the network Tart gives it.
 
 **Turning it off:** `scripts/mac-runner.sh --stop` (back on with `scripts/mac-runner.sh`), or
 `--remove` to take it all away; Tart itself stays if it was yours.

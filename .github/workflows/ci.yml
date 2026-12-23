@@ -25,9 +25,13 @@
 # 26 VM there (scripts/mac-runner.sh, DEVELOP.md's "A Mac of your own as CI's Mac runner"), when the
 # repository's variable HUDKATA_MAC_RUNNER is `self-hosted`, which that script sets once its runner
 # is online and `--stop` deletes; unset, or set to anything else, they run on GitHub's `macos-26`.
-# `tested` chooses (its `mac` output), from MojoKata/HudKata only, and on a pull request only for one
-# by the owner, a member or a collaborator (a fork's pull request still waits for an admin's approval
-# before it runs, the repository's setting); the runner's own job-started hook refuses any other job.
+# `tested` chooses (its `mac` output), from MojoKata/HudKata only: a push to master, a run by hand by
+# a login the repository's variable HUDKATA_MAC_TRUSTED lists (a JSON array the script sets: the
+# owner and his agent's account), or a pull request by the owner (author association OWNER) or by a
+# listed login from a listed login's repository (the owner's come from his agent's fork); a fork's
+# pull request still waits for an admin's approval before it runs, the repository's setting. The
+# runner's own job-started hook, in the VM, refuses any other job, as a pull request runs its own copy
+# of this file.
 # Their job names stay `unit (macos-26)` and `macos (macos-26)`, which scripts/ci_gate.py groups.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
@@ -67,8 +71,13 @@ jobs:
       # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26
       mac: >-
         ${{ vars.HUDKATA_MAC_RUNNER == 'self-hosted' && github.repository == 'MojoKata/HudKata'
-        && (github.event_name != 'pull_request'
-        || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))
+        && ((github.event_name == 'push' && github.ref == 'refs/heads/master')
+        || (github.event_name == 'workflow_dispatch'
+        && contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.triggering_actor))
+        || (github.event_name == 'pull_request'
+        && (github.event.pull_request.author_association == 'OWNER'
+        || (contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.event.pull_request.user.login)
+        && contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.event.pull_request.head.repo.owner.login)))))
         && '["self-hosted","hudkata-mac"]' || '"macos-26"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
