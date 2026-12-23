@@ -4,11 +4,11 @@
 //! moved, beyond the display's edges too; hidden as minimizing does and shown again; the focus given
 //! to it and back; the prefix's taps (Ctrl, Ctrl) seen in the raw key events; its picture, and made
 //! smaller on the X server through XRender, as the rolodex's cards are; its slide out of the top edge
-//! and back in HudKata's overlay; staying docked when moved; and HudKata's own HUD window, idle and
-//! in HUD mode, drawn in Rust (kept as pictures in the results), with KWrite's icon. Each check
-//! prints `ok` or `FAIL`; what was measured goes to the results folder given (or `results`) as
-//! `x11-calls.json`. Give it a full path: `cargo test` runs it from `crates/linux`. Exits with 1 if
-//! a check failed.
+//! and back in HudKata's overlay, whose colormaps go with its windows; staying docked when moved; and
+//! HudKata's own HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results),
+//! with KWrite's icon. Each check prints `ok` or `FAIL`; what was measured goes to the results folder
+//! given (or `results`) as `x11-calls.json`. Give it a full path: `cargo test` runs it from
+//! `crates/linux`. Exits with 1 if a check failed.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -75,6 +75,16 @@ mod linux {
             std::thread::sleep(Duration::from_millis(50));
         }
         None
+    }
+
+    /// Whether `colormap` is gone: a request on it gets BadColor. One the X server still has answers.
+    fn colormap_gone(x: &X, colormap: u32) -> bool {
+        use x11rb::errors::ReplyError;
+        use x11rb::protocol::ErrorKind;
+        match x.conn.query_colors(colormap, &[]).map(|c| c.reply()) {
+            Ok(Err(ReplyError::X11Error(e))) => e.error_kind == ErrorKind::Colormap,
+            _ => false,
+        }
     }
 
     /// Whether `a` is at `b`, to the pixel: a frame's place is computed from the clock.
@@ -181,6 +191,8 @@ mod linux {
         run.measure("its title", json!(x.title(w)));
         let first = until(|| x.frame(w).filter(|f| f.w > 100.0));
         run.check("its frame", first.is_some(), rect(first));
+        // What KWin's decoration adds round it, its title bar on top (left, right, top, bottom).
+        run.measure("its decoration", json!(x.extents(w)));
 
         // Moving it: where KWin lets a window go.
         let to = moved(&x, w, (200, 150));
@@ -373,6 +385,7 @@ mod linux {
                 let at = moved(&x, w, (shown.x as i32, shown.y as i32));
                 run.check("docked at the top", at == Some(shown), rect(at));
                 // The picture draws in the overlay: its window shows the window's pixels.
+                let mut picture_colormap = None;
                 if let Some(top) = x.top_level(w) {
                     let _ = overlay.show(&x, top, shown);
                     std::thread::sleep(Duration::from_millis(100));
@@ -386,7 +399,11 @@ mod linux {
                             && seen.as_ref().map(|p| p.size) == source.as_ref().map(|p| p.size),
                         json!({ "colors": seen.as_ref().map(|p| p.colors(16)), "size": seen.as_ref().map(|p| [p.size.0, p.size.1]) }),
                     );
+                    // Held while the picture shows, gone once it's taken away.
+                    let c = overlay.picture_colormap();
+                    let before = c.map(|c| !colormap_gone(&x, c));
                     let _ = overlay.hide(&x);
+                    picture_colormap = c.zip(before).map(|(c, b)| (b, colormap_gone(&x, c)));
                 }
                 let summary = |m: &Measured| {
                     let n = m.intervals.len().max(1) as f64;
@@ -487,6 +504,25 @@ mod linux {
                         json!({ "corrections": corrected, "frame": rect(x.frame(w)) }),
                     );
                 }
+                // Its colormaps go with its windows, which the X server keeps for as long as HudKata
+                // is connected otherwise: the picture's as the picture is taken away, the overlay's
+                // as it's let go. Each answers while its window is there, and gets BadColor after.
+                let (window, colormap) = (overlay.window(), overlay.colormap());
+                let held_before = !colormap_gone(&x, colormap);
+                overlay.destroy(&x);
+                let (gone, window_gone) = (
+                    colormap_gone(&x, colormap),
+                    x.conn
+                        .get_window_attributes(window)
+                        .ok()
+                        .is_some_and(|c| c.reply().is_err()),
+                );
+                run.check(
+                    "the overlay's colormaps go with its windows",
+                    held_before && gone && window_gone && picture_colormap == Some((true, true)),
+                    json!({ "overlay": [held_before, gone], "window gone": window_gone,
+                            "picture's": picture_colormap }),
+                );
             }
         }
 

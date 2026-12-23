@@ -339,8 +339,10 @@ pub struct RolodexView {
     pub selected: usize,
 }
 
-/// Everything the core needs of a platform. Calls that wait (a slide, a window going) run the
-/// platform's event loop meanwhile; events that come then reach the manager after.
+/// Everything the core needs of a platform. Calls that wait (a window going) run the platform's event
+/// loop meanwhile; events that come then reach the manager after. A slide is the core's own loop
+/// ([`Driver::overlay_wait`]), which takes the events posted as it runs, handles those a slide can
+/// (R4.6), and puts the rest back.
 pub trait Driver {
     /// Now, on a clock that only goes forward.
     fn now(&self) -> Duration;
@@ -466,8 +468,10 @@ pub trait Driver {
     );
     /// The picture with its shadow, or without, the window staying where it is.
     fn overlay_shadow(&mut self, on: bool);
-    /// Slides the picture to the window at `to`, or past `beyond`, over `duration`, easing as
-    /// `direction` does (R4.3), and returns once it has.
+    /// Starts the picture sliding from where it shows now to the window at `to`, or past `beyond`,
+    /// over `duration`, easing as `direction` does (R4.3), and returns at once: [`Driver::overlay_wait`]
+    /// lets it run. Started while one runs, it takes over from where the picture is: a slide
+    /// reversed (R4.6).
     fn overlay_slide(
         &mut self,
         to: Rect,
@@ -475,9 +479,20 @@ pub trait Driver {
         direction: Direction,
         duration: Duration,
     );
-    /// Fades the picture where it is, in from clear to whole or out from whole to clear, over
-    /// `duration`, easing as `direction` does (R9.1), and returns once it has.
+    /// Starts the picture fading where it is, in toward whole or out toward clear, over `duration`,
+    /// easing as `direction` does (R9.1), and returns at once: [`Driver::overlay_wait`] lets it run, as
+    /// a slide's. Started while one runs, it takes over from the alpha the picture has: a fade
+    /// reversed (R4.6).
     fn overlay_fade(&mut self, direction: Direction, duration: Duration);
+    /// Lets the platform run while the picture slides or fades, until it has arrived or for `max`, whichever
+    /// is sooner: whether it still slides.
+    fn overlay_wait(&mut self, max: Duration) -> bool;
+    /// The events posted that wait their turn, taken, oldest first: what a slide looks at while it
+    /// runs (R4.6).
+    fn take_posted(&mut self) -> Vec<Event>;
+    /// Puts `events` back, in their order and before any posted since, to be handled once the event
+    /// being handled is.
+    fn put_back(&mut self, events: Vec<Event>);
     /// Hides the overlay.
     fn overlay_hide(&mut self);
 

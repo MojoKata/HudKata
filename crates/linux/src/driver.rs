@@ -2,6 +2,7 @@
 //! the events X tells HudKata, translated for the core ([`LinuxDriver::translate`]). Events and timers
 //! wait in a queue of their own ([`post`], [`due`]): what's posted while the core handles one waits its
 //! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
+//! A slide takes what waits, handles what it can (R4.6), and puts the rest back.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -215,6 +216,24 @@ struct Grab {
     dragging: bool,
 }
 
+/// The picture's slide while it runs (R4.5): a frame at a time, as the core waits on it, from where
+/// the picture was as it started, so a slide started over one running reverses it (R4.6); or its
+/// fade, under reduced motion (R9.1), from the alpha it had.
+struct Sliding {
+    slide: Slide,
+    start: Instant,
+    motion: Motion,
+    next: Instant,
+}
+
+/// What a slide moves: the picture's place, between past its edge and shown; or its alpha, from the
+/// one it had as the fade started, toward whole (in) or clear (out).
+#[derive(Clone, Copy)]
+enum Motion {
+    Move { beyond: Rect, shown: Rect },
+    Fade(f64),
+}
+
 /// The driver.
 pub struct LinuxDriver {
     x: X,
@@ -228,6 +247,8 @@ pub struct LinuxDriver {
     pictures: HashMap<u64, Held>,
     next_picture: u64,
     overlay: Option<Overlay>,
+    /// The picture's slide, while it runs.
+    sliding: Option<Sliding>,
     hud_window: Option<HudWindow>,
     mode: Vec<hudwindow::SectorView>,
     hints: HashMap<HudId, String>,
@@ -317,6 +338,7 @@ impl LinuxDriver {
             pictures: HashMap::new(),
             next_picture: 0,
             overlay: None,
+            sliding: None,
             hud_window: None,
             mode: Vec::new(),
             hints: HashMap::new(),
@@ -1045,6 +1067,8 @@ impl LinuxDriver {
         let area = self.area();
         let x = (self.pointer.0 - w - 6.0).clamp(area.x + 4.0, area.x + area.w - w - 4.0);
         let y = (self.pointer.1 - h - 14.0).clamp(area.y + 4.0, area.y + area.h - h - 4.0);
+        // One label at a time: one showing goes with its panel, never left behind by the new one.
+        self.hide_label();
         if let Ok(p) = Panel::new(&self.x, Rect::new(x, y, w, h), false) {
             let _ = p.show(&self.x, &canvas);
             self.label = Some(p);
@@ -1113,39 +1137,81 @@ impl LinuxDriver {
                     post(ev);
                 }
             }
-            if Instant::now() >= end {
+            self.step_slide();
+            let now = Instant::now();
+            if now >= end {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(2).min(end - Instant::now()));
+            let frame = self
+                .sliding
+                .as_ref()
+                .map_or(Duration::MAX, |s| s.next.saturating_duration_since(now));
+            std::thread::sleep(Duration::from_millis(2).min(end - now).min(frame));
         }
     }
 
+    /// Starts the picture sliding from `from` to `to`, `direction` saying which end is shown: a
+    /// frame now, the rest as the core waits ([`Self::step_slide`]).
     fn slide_overlay(&mut self, from: Rect, to: Rect, direction: Direction, duration: Duration) {
         let Some(overlay) = self.overlay.as_ref() else {
             return;
         };
         let Some(d) = SlideDuration::new(duration) else {
             let _ = overlay.move_to(&self.x, to);
+            self.sliding = None;
             return;
         };
         let (beyond, shown) = match direction {
             Direction::In => (from, to),
             Direction::Out => (to, from),
         };
-        let slide = Slide::new(direction, Duration::ZERO, d);
         let start = Instant::now();
-        let mut next = start;
-        loop {
-            let now = start.elapsed();
-            let _ = overlay.move_to(&self.x, slide.frame(now, beyond, shown));
-            if slide.finished(now) {
-                break;
-            }
-            next += FRAME;
-            if let Some(wait) = next.checked_duration_since(Instant::now()) {
-                std::thread::sleep(wait);
-            }
+        self.sliding = Some(Sliding {
+            slide: Slide::new(direction, Duration::ZERO, d),
+            start,
+            motion: Motion::Move { beyond, shown },
+            next: start,
+        });
+        self.step_slide();
+    }
+
+    /// The picture moved to where its slide is now, or faded to the alpha its fade has now (R9.1),
+    /// once a frame; the slide over once it has arrived.
+    fn step_slide(&mut self) {
+        let Some(s) = self.sliding.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        if now < s.next {
+            return;
         }
+        let t = now - s.start;
+        let motion = s.motion;
+        let progress = s.slide.progress(t);
+        let direction = s.slide.direction();
+        let done = s.slide.finished(t);
+        while s.next <= now {
+            s.next += FRAME;
+        }
+        if done {
+            self.sliding = None;
+        }
+        let Some(o) = self.overlay.as_ref() else {
+            return;
+        };
+        let _ = match motion {
+            Motion::Move { beyond, shown } => o.move_to(&self.x, beyond.toward(shown, progress)),
+            Motion::Fade(from) => o.set_alpha(&self.x, faded(from, direction, progress)),
+        };
+    }
+}
+
+/// A fade's alpha (R9.1) from `from`, at `progress` of a slide `direction` (0 to 1 in, 1 to 0 out):
+/// toward whole in, toward clear out, eased as the slide is.
+fn faded(from: f64, direction: Direction, progress: f64) -> f64 {
+    match direction {
+        Direction::In => from + (1.0 - from) * progress,
+        Direction::Out => from * progress,
     }
 }
 
@@ -1542,13 +1608,15 @@ impl Driver for LinuxDriver {
         let Some(held) = self.pictures.get(&p.0).copied() else {
             return;
         };
+        self.sliding = None;
         if !self
             .overlay
             .as_ref()
             .is_some_and(|o| o.area() == display.frame)
         {
-            if let Some(mut o) = self.overlay.take() {
-                let _ = o.hide(&self.x);
+            // An overlay for another display: the one there was goes, with its colormap.
+            if let Some(o) = self.overlay.take() {
+                o.destroy(&self.x);
             }
             self.overlay = Overlay::new(&self.x, display.frame).ok();
         }
@@ -1591,28 +1659,53 @@ impl Driver for LinuxDriver {
         let Some(overlay) = self.overlay.as_ref() else {
             return;
         };
-        // The alpha follows the core's clock and easing from the start, a frame at a time, as a
-        // slide's place does (R4.5).
+        // From the alpha it has: a fade started over one running reverses it (R4.6).
+        let from = overlay.alpha().unwrap_or(direction.reversed().target());
         let Some(d) = SlideDuration::new(duration) else {
             let _ = overlay.set_alpha(&self.x, direction.target());
+            self.sliding = None;
             return;
         };
-        let fade = Slide::new(direction, Duration::ZERO, d);
         let start = Instant::now();
-        let mut next = start;
+        self.sliding = Some(Sliding {
+            slide: Slide::new(direction, Duration::ZERO, d),
+            start,
+            motion: Motion::Fade(from),
+            next: start,
+        });
+        self.step_slide();
+    }
+    fn overlay_wait(&mut self, max: Duration) -> bool {
+        let end = Instant::now() + max;
         loop {
-            let now = start.elapsed();
-            let _ = overlay.set_alpha(&self.x, fade.progress(now));
-            if fade.finished(now) {
-                break;
+            self.step_slide();
+            if self.sliding.is_none() {
+                return false;
             }
-            next += FRAME;
-            if let Some(wait) = next.checked_duration_since(Instant::now()) {
-                std::thread::sleep(wait);
+            let now = Instant::now();
+            if now >= end {
+                return true;
             }
+            self.read_for((end - now).min(Duration::from_millis(2)).as_secs_f64());
         }
     }
+    fn take_posted(&mut self) -> Vec<Event> {
+        // The tray's choices too, which the event loop otherwise reads (R7.1).
+        for ev in self.tray_events() {
+            post(ev);
+        }
+        QUEUE.with(|q| q.borrow_mut().drain(..).collect())
+    }
+    fn put_back(&mut self, events: Vec<Event>) {
+        QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            for e in events.into_iter().rev() {
+                q.push_front(e);
+            }
+        });
+    }
     fn overlay_hide(&mut self) {
+        self.sliding = None;
         if let Some(o) = self.overlay.as_mut() {
             let _ = o.hide(&self.x);
         }
@@ -1972,6 +2065,22 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R9.1, R4.6: a fade's alpha runs from the one it had toward whole in and clear out, so a fade
+    /// reversed part way goes on from where it was, never jumping.
+    #[test]
+    fn a_fade_goes_on_from_the_alpha_it_had() {
+        assert_eq!(faded(0.0, Direction::In, 0.0), 0.0);
+        assert_eq!(faded(0.0, Direction::In, 1.0), 1.0);
+        assert_eq!(faded(1.0, Direction::Out, 1.0), 1.0);
+        assert_eq!(faded(1.0, Direction::Out, 0.0), 0.0);
+        // Reversed at 0.4 on its way in: out from 0.4, to clear.
+        assert_eq!(faded(0.4, Direction::Out, 1.0), 0.4);
+        assert_eq!(faded(0.4, Direction::Out, 0.0), 0.0);
+        // Reversed at 0.4 on its way out: in from 0.4, to whole.
+        assert_eq!(faded(0.4, Direction::In, 0.0), 0.4);
+        assert_eq!(faded(0.4, Direction::In, 1.0), 1.0);
+    }
 
     /// R2.4: asked for a window, an app shows its minimized one; a copy HudKata started that shows
     /// none yet isn't started again; else its entry runs again.

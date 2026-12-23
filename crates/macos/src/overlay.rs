@@ -2,7 +2,7 @@
 //! holding a window's picture in a layer that Core Animation slides (R4, R5.3), or, under reduced
 //! motion, fades where the window is (R9.1).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hudkata_core::driver::Start;
 use hudkata_core::geometry::Rect;
@@ -19,7 +19,7 @@ use objc2_quartz_core::{
     kCAMediaTimingFunctionEaseOut,
 };
 
-use crate::{ax, panels};
+use crate::panels;
 
 /// The overlay on one display.
 pub struct Overlay {
@@ -36,7 +36,12 @@ pub struct Overlay {
     window_in: Rect,
     scale: f64,
     shadow: bool,
+    /// When the picture's slide will have arrived, while it runs (with a frame to spare).
+    until: Option<Instant>,
 }
+
+/// The frame past a slide's end that its arriving is waited for.
+const SPARE: Duration = Duration::from_millis(50);
 
 fn point(x: f64, y: f64) -> CGPoint {
     CGPoint::new(x, y)
@@ -86,6 +91,7 @@ impl Overlay {
             window_in: Rect::new(0.0, 0.0, 0.0, 0.0),
             scale: d.scale,
             shadow: true,
+            until: None,
         }
     }
 
@@ -210,8 +216,10 @@ impl Overlay {
         CATransaction::flush();
     }
 
-    /// Slides the picture to the window at `to`, or past `beyond`, over `duration`, easing as
-    /// `direction` does (R4.3), letting the system run until it has: the compositor runs it (A1.4).
+    /// Starts the picture sliding to the window at `to`, or past `beyond`, over `duration`, easing as
+    /// `direction` does (R4.3): the compositor runs it (A1.4), and [`Self::left`] says how long until
+    /// it has arrived. Started while one runs, it goes on from where the picture shows now, the
+    /// running one stopped there: a slide reversed (R4.6).
     pub fn slide(
         &mut self,
         to: Rect,
@@ -230,6 +238,17 @@ impl Overlay {
                 Direction::Out => kCAMediaTimingFunctionEaseIn,
             }
         };
+        if self.left().is_some() {
+            // SAFETY: the layer's presentation copy, read on the main thread.
+            let here = unsafe { self.picture.presentationLayer() }.map(|p| p.position());
+            transaction(true, || {
+                self.picture.removeAllAnimations();
+                if let Some(here) = here {
+                    self.picture.setPosition(here);
+                }
+            });
+            CATransaction::flush();
+        }
         CATransaction::begin();
         CATransaction::setAnimationDuration(duration.as_secs_f64());
         CATransaction::setAnimationTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
@@ -238,12 +257,20 @@ impl Overlay {
         self.picture.setPosition(target);
         CATransaction::commit();
         CATransaction::flush();
-        ax::run_until(duration.as_secs_f64() + 0.05, || false);
+        self.until = Some(Instant::now() + duration + SPARE);
     }
 
-    /// Fades the picture where it is, in to whole or out to clear, over `duration`, easing as
-    /// `direction` does, letting the system run until it has (R9.1): the compositor runs it, as it
-    /// does a slide (A1.4).
+    /// How long until the picture's slide has arrived, while one runs.
+    pub fn left(&self) -> Option<Duration> {
+        self.until
+            .map(|u| u.saturating_duration_since(Instant::now()))
+            .filter(|d| !d.is_zero())
+    }
+
+    /// Starts the picture fading where it is, in to whole or out to clear, over `duration`, easing
+    /// as `direction` does (R9.1): the compositor runs it, as it does a slide (A1.4), and
+    /// [`Self::left`] says how long until it has arrived. Started while one runs, it goes on from the
+    /// alpha the picture shows now, the running one stopped there: a fade reversed (R4.6).
     pub fn fade(&mut self, direction: Direction, duration: Duration) {
         // SAFETY: constants Core Animation defines.
         let name = unsafe {
@@ -252,6 +279,17 @@ impl Overlay {
                 Direction::Out => kCAMediaTimingFunctionEaseIn,
             }
         };
+        if self.left().is_some() {
+            // SAFETY: the layer's presentation copy, read on the main thread.
+            let here = unsafe { self.picture.presentationLayer() }.map(|p| p.opacity());
+            transaction(true, || {
+                self.picture.removeAllAnimations();
+                if let Some(here) = here {
+                    self.picture.setOpacity(here);
+                }
+            });
+            CATransaction::flush();
+        }
         CATransaction::begin();
         CATransaction::setAnimationDuration(duration.as_secs_f64());
         CATransaction::setAnimationTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
@@ -263,11 +301,12 @@ impl Overlay {
         });
         CATransaction::commit();
         CATransaction::flush();
-        ax::run_until(duration.as_secs_f64() + 0.05, || false);
+        self.until = Some(Instant::now() + duration + SPARE);
     }
 
     /// Hides it.
     pub fn hide(&mut self) {
+        self.until = None;
         transaction(true, || {
             self.picture.setHidden(true);
             self.picture.setOpacity(1.0);

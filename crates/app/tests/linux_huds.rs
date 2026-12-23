@@ -455,6 +455,36 @@ mod linux {
         })
     }
 
+    /// Waits until HudKata's HUD window `hw` is in HUD mode (`open`), or idle: whether it was. Seen
+    /// in X, for while a slide runs, when HudKata writes no report: open, the quarter-disc, larger than
+    /// its idle `spot`, taking clicks only on its circle, an input shape HudKata sets in the same
+    /// request as it takes the keyboard (the window is placed, then drawn, before either); idle, its
+    /// spot again.
+    fn mode_drawn(x: &X, hw: Window, spot: (f64, f64, f64, f64), open: bool) -> bool {
+        use x11rb::protocol::shape::{ConnectionExt as _, SK};
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            let g = x.conn.get_geometry(hw).ok().and_then(|r| r.reply().ok());
+            let idle = g.is_some_and(|g| (g.width as f64, g.height as f64) == (spot.2, spot.3));
+            let rows = x
+                .conn
+                .shape_get_rectangles(hw, SK::INPUT)
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .map_or(0, |r| r.rectangles.len());
+            if if open {
+                g.is_some() && !idle && rows > 1
+            } else {
+                idle
+            } {
+                return true;
+            }
+            sleep(2);
+        }
+        false
+    }
+
     /// A tray's watcher, as KDE Plasma has: it hears each item that registers.
     struct Watcher {
         heard: std::sync::mpsc::Sender<String>,
@@ -998,6 +1028,64 @@ mod linux {
             "a title pattern saved is taken, set by hand",
             set,
             run.hud("1"),
+        );
+        // R4.6: at 1000 ms, its id pressed while it slides out reverses it, back in from where it is
+        // before reaching its end: docked, listed again, crossed off the list (R2.7). HudKata writes
+        // no report while a slide runs: HUD mode closing and opening again then is seen in X.
+        save_settings(
+            &dir,
+            json!({}),
+            Some(json!([{ "kind": "duration", "id": "1", "ms": 1000 }])),
+            app.id(),
+        );
+        let slow = run.until(|r| r.hud("1")["durationMs"] == 1000);
+        let hw = spot.and_then(|s| hud_window_at(&x, s));
+        let focused = activate(&x, w) && run.until(|r| r.hud("1")["shown"] == true);
+        prefix(&x);
+        let opened = run.mode(true);
+        tap(&x, ONE);
+        let closed = hw
+            .zip(spot)
+            .is_some_and(|(h, s)| mode_drawn(&x, h, s, false));
+        prefix(&x);
+        let reopened = hw
+            .zip(spot)
+            .is_some_and(|(h, s)| mode_drawn(&x, h, s, true));
+        tap(&x, ONE);
+        let reversed_at = |r: &Run| {
+            r.state()["events"].as_array().and_then(|e| {
+                e.iter().find_map(|v| {
+                    v.as_str()?
+                        .strip_prefix("HUD 1: reversed ")?
+                        .split_once("% in")?
+                        .0
+                        .parse::<f64>()
+                        .ok()
+                })
+            })
+        };
+        let reversed = run.until(|r| reversed_at(r).is_some());
+        let back = run.until(|r| r.hud("1")["shown"] == true)
+            && run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw && f.y.abs() < 2.0));
+        let at = reversed_at(&run);
+        let listed = !x.states(w).contains(&x.atoms._NET_WM_STATE_SKIP_TASKBAR);
+        let written = std::fs::read_to_string(&list).ok();
+        let crossed = written
+            .as_deref()
+            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            .is_some_and(|v| v.as_array().is_some_and(|a| a.is_empty()));
+        run.check(
+            "its id pressed while it slides out brings it back in from where it is, before its end",
+            slow && focused
+                && opened
+                && closed
+                && reopened
+                && reversed
+                && back
+                && at.is_some_and(|p| p > 0.0)
+                && listed
+                && crossed,
+            json!({ "slow": slow, "focused": focused, "opened": opened, "closed": closed, "reopened": reopened, "at": at, "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "listed": listed, "list": written, "events": run.state()["events"] }),
         );
         // Back to a slide of 200 ms, and sliding out when the focus leaves, for what follows.
         save_settings(
@@ -1644,8 +1732,9 @@ mod linux {
 
     /// R10.7: the rolodex, with a second HUD (another KWrite, at the bottom, slid out): the prefix and
     /// TAB show every HUD a card, HUD 1 selected, drawn (kept as `rolodex.png`); ↓, Shift+TAB and TAB
-    /// roll it; Enter slides in the HUD selected; Esc, and a click outside the cards, close it; a click
-    /// on a card chooses it. Then HUD 2 is given back, and HUD 1 is in view again, as before.
+    /// roll it; Enter slides in the HUD selected; Esc, and a click outside the cards, close it; with
+    /// HUD 2's window focused, TAB opens on HUD 2's card; a click on a card chooses it. Then HUD 2 is
+    /// given back, and HUD 1 is in view again, as before.
     fn rolodex(run: &mut Run, x: &X, dir: &Path, w: Window) {
         use hudkata_core::rolodex::Stage;
         let note = dir.join("second.txt");
@@ -1763,14 +1852,22 @@ mod linux {
             json!({ "hud": run.hud("2"), "rolodex": rolodex_state(run) }),
         );
 
-        // A click on HUD 2's card, behind HUD 1's: its top left shows past it.
+        // With HUD 2's window focused, TAB opens on HUD 2's card (R10.7); ↓ brings HUD 1's to the
+        // front, and a click on HUD 2's card, behind it, where its top left shows past it.
         sleep(400);
         activate(x, w2);
         prefix(x);
         let _ = run.mode(true);
         tap(x, TAB);
+        let focused = run.until(|r| rolodex_state(r)["selected"] == "2");
+        run.check(
+            "with HUD 2's window focused, TAB opens the rolodex on HUD 2's card",
+            focused,
+            rolodex_state(run),
+        );
+        tap(x, DOWN);
         let _ = run.until(|r| rolodex_state(r)["selected"] == "1");
-        sleep(300);
+        sleep(400);
         let stage = Stage::on(hudkata_core::geometry::Rect::new(
             0.0,
             0.0,

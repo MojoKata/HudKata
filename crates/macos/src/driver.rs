@@ -14,11 +14,11 @@ use hudkata_core::places::Display;
 use hudkata_core::slide::{Direction, Edge};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
-    NSWorkspaceOpenConfiguration,
+    NSApplication, NSApplicationActivationOptions, NSEvent, NSEventMask, NSRunningApplication,
+    NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
 
 use crate::cg::{self, Listed};
 use crate::dispatch::post;
@@ -447,6 +447,41 @@ impl Driver for MacDriver {
         if let Some(o) = self.overlay.as_mut() {
             o.fade(direction, duration);
         }
+    }
+    fn overlay_wait(&mut self, max: Duration) -> bool {
+        let Some(left) = self.overlay.as_ref().and_then(Overlay::left) else {
+            return false;
+        };
+        // The app's own events handed on as well as the run loop run, as its event loop would: the
+        // keys in HUD mode and the rolodex, clicks on HudKata's windows, and the event monitors
+        // (the prefix's taps) post what a slide looks at (R4.6).
+        let end = Instant::now() + max.min(left);
+        let app = NSApplication::sharedApplication(self.mtm);
+        loop {
+            let wait = end.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                break;
+            }
+            let until = NSDate::dateWithTimeIntervalSinceNow(wait.as_secs_f64());
+            // SAFETY: a constant Foundation defines.
+            let mode = unsafe { NSDefaultRunLoopMode };
+            match app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&until),
+                mode,
+                true,
+            ) {
+                Some(e) => app.sendEvent(&e),
+                None => break,
+            }
+        }
+        self.overlay.as_ref().and_then(Overlay::left).is_some()
+    }
+    fn take_posted(&mut self) -> Vec<Event> {
+        crate::dispatch::take()
+    }
+    fn put_back(&mut self, events: Vec<Event>) {
+        crate::dispatch::put_back(events);
     }
     fn overlay_hide(&mut self) {
         if let Some(o) = self.overlay.as_mut() {

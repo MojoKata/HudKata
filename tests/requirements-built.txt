@@ -20,7 +20,7 @@ R4.2    the path
 R4.3    duration and easing (200 ms by default; set per HUD in Settings)
 R4.4    docked
 R4.5    smooth: the slide's clock
-R4.6    reversing: the core's slide only; pressing during a slide comes in step 4
+R4.6    reversing: the id, its sector, card or menu line, or Esc during a slide (crates/core/src/manager.rs)
 R4.7    sliding out when the focus leaves
 R4.8    a picture looks like the window
 R4.9    the frame and its tab

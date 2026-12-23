@@ -160,7 +160,9 @@ its `ci` job is the one check the master branch requires.
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
   drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD
-  selected, Esc and a click outside close it, and a click on a card chooses it;
+  selected, Esc and a click outside close it, with HUD 2's window focused TAB opens it on HUD 2's
+  card (TAB and Shift+TAB open on the card of the HUD shown with the focus, else the first or the
+  last), and a click on a card chooses it;
   Settings… in the HUD window's menu opens the Settings window, drawn, on its Settings tab and on the
   HUD whose window had the focus, and again brings the same one to the front, Discard closes it with
   nothing written; Reduce motion is turned on on its Settings tab; its HUDs tab draws the id picker
@@ -192,7 +194,9 @@ its `ci` job is the one check the master branch requires.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
-  Plasma 6.6's KWin on X11, in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
+  Plasma 6.6's KWin on X11 and Breeze's window decoration (`kwin-style-breeze`), so KWin draws title
+  bars round the windows as on a KDE desktop (the X11 calls keep `_NET_FRAME_EXTENTS` as
+  `its decoration`), in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
   (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run
   by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
   measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
@@ -201,7 +205,18 @@ its `ci` job is the one check the master branch requires.
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
-  Dec 22). If master's Mac job gets no runner, its run is started again by hand
+  Dec 22). But while the owner's Mac takes the Apple silicon jobs, a pull request that changes Mac
+  code waits for them: when `HUDKATA_MAC_RUNNER` is `self-hosted` as `ci` runs and this run's Apple
+  silicon jobs went to the owner's Mac (`tested`'s `mac`), `unit (macos-26)` and
+  `macos (macos-26)` must pass, Intel's passing or given no runner. Mac code is `ci_gate.py`'s
+  `MAC_CODE`: `crates/macos/`, the app's macOS-only sources (`crates/app/src/mac*.rs`, the files
+  gated `#[cfg(target_os = "macos")]` whole) and its Mac tests (`crates/app/tests/huds.rs`,
+  `one_at_a_time.rs`), the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
+  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`) and `scripts/mac-runner.sh`. `tested`
+  finds the files a pull request changes (`git diff --name-only` of the merge against its base, its
+  first parent, in its checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
+  which `ci` passes to the gate; when git can't say, it counts as Mac code. A run `tested` passed
+  (`true`) still passes before the gate. If master's Mac job gets no runner, its run is started again by hand
   (`workflow_dispatch`), or the owner's Mac takes the Apple silicon jobs (above). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.

@@ -112,7 +112,11 @@ from under the menu bar (R4.2.2) and under the Dock. Sliding out (R4.2.3), the p
 level instead, ordered just above the HUD's window by its number (`order(.above, relativeTo:)`, which
 takes another app's window), so it lies under whatever covers that window. The picture is a `CALayer`, and the slide a Core
 Animation animation of its position, run by the window server: about 60 frames a second on the
-runners' 60 Hz display.
+runners' 60 Hz display. Reversed (R4.6), the running animation is taken off with the layer left where
+its presentation shows it, and the new one starts from there. While it runs the core's wait hands
+on the app's own events (`nextEventMatchingMask:` and `sendEvent:`, as the event loop would), so the
+keys in HUD mode, clicks on HudKata's windows and the event monitors (the prefix) post what the
+slide looks at.
 
 - **The handover can't be seen.** The picture without its shadow over the window changed 0–8
   pixels (frames compared at 256 wide, below the menu bar) for TextEdit, Safari and Electron; over

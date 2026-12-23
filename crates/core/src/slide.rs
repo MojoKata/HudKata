@@ -200,6 +200,16 @@ impl Slide {
         self.direction
     }
 
+    /// How long it takes, from its start.
+    pub fn length(&self) -> Duration {
+        self.length
+    }
+
+    /// How long it has still to go at `now`.
+    pub fn left(&self, now: Duration) -> Duration {
+        (self.start + self.length).saturating_sub(now)
+    }
+
     /// Its progress at `now`: 0 beyond the edge, 1 shown.
     pub fn progress(&self, now: Duration) -> f64 {
         let to = self.direction.target();
@@ -421,6 +431,9 @@ mod tests {
         assert_eq!(back.direction(), Direction::Out);
         assert!(close(back.progress(ms(100)), at), "no jump");
         let length = full.get().mul_f64(at);
+        assert_eq!(back.length(), length);
+        assert_eq!(back.left(ms(100)), length);
+        assert_eq!(back.left(ms(100) + length + ms(5)), Duration::ZERO);
         assert!(!back.finished(ms(100) + length - ms(1)));
         assert!(back.finished(ms(100) + length));
         assert_eq!(back.progress(ms(100) + length), 0.0);

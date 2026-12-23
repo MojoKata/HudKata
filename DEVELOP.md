@@ -43,9 +43,8 @@ found by trying it, not by reading. So the order is:
    run, on X11 ([#59](https://github.com/MojoKata/HudKata/issues/59)); KDE Plasma 6 on Wayland,
    through the KWin script ([#60](https://github.com/MojoKata/HudKata/issues/60)); GNOME on Wayland,
    through the GNOME Shell extension ([#61](https://github.com/MojoKata/HudKata/issues/61)).
-5. **The rest of the requirements,** for later, each with its issue: reversing a slide (R4.6,
-   [#55](https://github.com/MojoKata/HudKata/issues/55)), windows brought back after a crash (R2.7,
-   [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
+5. **The rest of the requirements,** for later, each with its issue: windows brought back after a
+   crash (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
    [#57](https://github.com/MojoKata/HudKata/issues/57)), and full-screen apps (R6.4,
    [#58](https://github.com/MojoKata/HudKata/issues/58), once the final look answers A2.6).
 6. **Windows,** with a small proof of concept first for A3's open questions (moving once a refresh, a
@@ -76,7 +75,9 @@ Next, installed beside the proof of concept; the proof of concept is now **HudKa
   (`crates/app/src/carry.rs`).
 - **The prefix is Cmd, Cmd** (either side) and nothing else (R3.6's default), until Settings (R7.2)
   lets it be changed.
-- **The `dev` draft pre-release:** each push to master that changes the Rust app replaces it with a
+- **The `dev` draft pre-release:** each push to master whose run passes, with the Rust app changed
+  since the commit the draft was built from (so a push whose run failed is caught up by the next),
+  replaces it with a
   `.dmg` of `HudKata.app` for each Mac, Apple silicon (`-arm64`) and Intel (`-x86_64`), both on
   macOS 26, the one version supported (`packaging/release-dev.sh`), signed with the development certificate
   "HudKata Dev (CI)" (A2.7), so its grants last from build to build, and carry over from the proof
@@ -202,7 +203,8 @@ within minutes rather than leaving them to wait a day. Set by hand, the watchdog
 it off with `--stop`. A job that went to the clones before the watchdog saw the loop stuck waits for
 a runner (GitHub fails it after a day), and so does one started while the Mac sleeps, as the
 watchdog doesn't run then: cancel it, and on a pull request the gate lets the other Mac's pass
-stand.
+stand, unless the pull request changes Mac code while the switch is still on, when it waits for
+Apple silicon's pass: run it again once the Mac is back (`scripts/ci_gate.py`; testing.md, "CI").
 
 **What it costs the Mac:** each job's cold start, a minute or two before its first step: the clone
 (seconds, as APFS copies on write), macOS booting and logging in, the runner registering, and the
