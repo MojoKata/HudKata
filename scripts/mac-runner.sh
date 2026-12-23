@@ -4,37 +4,41 @@
 # silicon runners are short (DEVELOP.md, "A Mac of your own as CI's Mac runner"). Run it in Terminal
 # on an Apple silicon Mac on macOS 26, logged in (Tart needs the login session and its keychain),
 # with gh logged in as an admin of the repository. It needs nothing else: macOS's own curl, shasum,
-# ssh and jq.
+# ssh and jq, and your password for sudo once (step 2).
 #
 #     mac-runner.sh            set it up, or start it again: each step below checks what's there first
 #     mac-runner.sh --status   the VM, its runner as GitHub sees it, and the switch
 #     mac-runner.sh --stop     the switch off (the jobs back on GitHub's Macs), then the VM stopped
 #     mac-runner.sh --remove   the same, then the runner deregistered, and the VM and the image (if
-#                              the script made the one and pulled the other), its key and the
-#                              script's Tart deleted
-#     mac-runner.sh --watchdog the watchdog's check, once (step 7: its LaunchAgent runs it)
+#                              the script made the one and pulled the other), Softnet, its key and
+#                              the script's Tart deleted
+#     mac-runner.sh --watchdog the watchdog's check, once (step 8: its LaunchAgent runs it)
 #
-# Setting it up, --stop and --remove each turn the switch (step 6) off first, so no job lands while
+# Setting it up, --stop and --remove each turn the switch (step 7) off first, so no job lands while
 # they work, then refuse while the runner is running a job, unless --force, leaving it as it was.
 #
 # Setting it up:
 #   1. Tart (Cirrus Labs, now OpenAI; Apple's Virtualization framework), the version below: the one
 #      on PATH if it is that version, else its release, checked by its SHA-256, in ~/.hudkata-mac-runner.
-#   2. The VM, $HUDKATA_VM, cloned from Cirrus Labs' macOS 26 (Tahoe) base image, pinned by its digest
+#   2. Softnet (github.com/openai/softnet), Tart's network isolation (the network, below), the version
+#      below, its release checked by its SHA-256, into /usr/local/libexec/hudkata-softnet-<version>:
+#      root's and set-user-ID root, as Tart itself sets it, since it makes the VM's network as root
+#      before it drops to you. sudo asks for your password for that, once.
+#   3. The VM, $HUDKATA_VM, cloned from Cirrus Labs' macOS 26 (Tahoe) base image, pinned by its digest
 #      (about 27 GB to download, once): auto-login as admin, passwordless sudo, Homebrew and its tools,
 #      and SIP off, as their image templates make it (github.com/cirruslabs/macos-image-templates).
 #      While it's stopped, its size is set from the variables below; its disk only ever grows. The
 #      script records the VM it clones (~/.hudkata-mac-runner/vm) and configures, resizes, stops
 #      or deletes no other: a VM of that name it didn't make stops it. --remove deletes the image
 #      from Tart's cache only if the clone pulled it.
-#   3. A LaunchAgent of yours, com.mojokata.hudkata.mac-runner, runs it headless (`tart run
-#      --no-graphics`) from now on, at your login and again whenever it stops, with the Mac kept
+#   4. A LaunchAgent of yours, com.mojokata.hudkata.mac-runner, runs it headless (`tart run
+#      --no-graphics`), on Softnet (the network, below), from now on, at your login and again whenever it stops, with the Mac kept
 #      from sleeping while it runs (caffeinate -i; HUDKATA_VM_AWAKE=0 not; a closed laptop lid
 #      still sleeps it); its log is ~/.hudkata-mac-runner/vm.log.
-#   4. Its IP (`tart ip`), then SSH as the image's documented user, admin (password admin): once with
-#      the password, to put a key of the script's own in, then with that key; step 5 then turns off
+#   5. Its IP (`tart ip`), then SSH as the image's documented user, admin (password admin): once with
+#      the password, to put a key of the script's own in, then with that key; step 6 then turns off
 #      the VM's password and keyboard-interactive SSH login, so the key alone gets in.
-#   5. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
+#   6. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
 #      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
 #      release checked by its SHA-256, registered for $REPO (with a token from gh, minted only when
 #      it isn't registered yet), labelled hudkata-mac, started by a LaunchAgent in admin's GUI
@@ -43,12 +47,12 @@
 #      admin's TCC databases as Cirrus Labs' and GitHub's images write theirs (SIP being off):
 #      Accessibility, Screen Recording and posting events for /bin/bash, the runner's own programs and
 #      osascript, and Apple Events from them to System Events, Finder and TextEdit.
-#   6. The VM restarted, so admin logs in and the runner starts in that session, when something that
-#      session reads as it starts changed in step 5 or the runner isn't online (a rerun that changes
+#   7. The VM restarted, so admin logs in and the runner starts in that session, when something that
+#      session reads as it starts changed in step 6 or the runner isn't online (a rerun that changes
 #      nothing leaves it running); once GitHub shows it online, the repository's variable
 #      HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the Apple silicon Mac jobs to it
 #      (.github/workflows/ci.yml).
-#   7. The watchdog, a LaunchAgent of yours, com.mojokata.hudkata.mac-runner.watchdog: every minute
+#   8. The watchdog, a LaunchAgent of yours, com.mojokata.hudkata.mac-runner.watchdog: every minute
 #      (and on waking), a copy of this script in ~/.hudkata-mac-runner deletes HUDKATA_MAC_RUNNER
 #      while the VM isn't running or GitHub doesn't show the runner online, so the jobs go to
 #      GitHub's Macs rather than wait a day for it, and sets it again once both are; its log is
@@ -62,11 +66,20 @@
 # its start. It lives in the VM, so a pull request can't change it. The same list goes to the
 # repository's variable HUDKATA_MAC_TRUSTED, by which ci.yml chooses the runner.
 #
-# PENDING, the owner's choice, not built: (a) a fresh VM for each job, an ephemeral runner in a VM
-# cloned for the job and deleted after it, so nothing a job leaves in the VM reaches the next; and
-# (b) the VM kept off the Mac's local network by Tart's Softnet (`tart run --net-softnet`, with
-# --net-softnet-allow for what it needs). Until then the one VM runs every job in turn, and reaches
-# whatever the Mac's network does (Tart's shared NAT). DEVELOP.md's "Pending" says the same.
+# The network: the VM runs on Softnet, a packet filter between the VM and the Mac's network that, by
+# default, lets the VM send only to globally routable IPv4 addresses and to the Mac's side of the VM
+# network (Tart's `tart run --help`, Softnet's README). Softnet filters by address, not by host name,
+# so the policy can't be cut down to the hosts the jobs use (GitHub, its actions, artifact and cache
+# storage, crates.io, static.rust-lang.org, PyPI), which are served from CDNs' and clouds' shared
+# ranges. It keeps the VM off what isn't the internet instead: on top of that default, the VM may
+# open no connection to the Mac but for DNS, which the Mac answers for it, nor to 10/8, 172.16/12,
+# 192.168/16, 169.254/16, 100.64/10 (carrier-grade NAT, and Tailscale's addresses), multicast
+# (224/4) or any of the Mac's own addresses (as they are when the script writes the LaunchAgent);
+# the Mac's SSH into it stays open. Softnet passes no IPv6 at all.
+#
+# PENDING, the owner's choice, not built: a fresh VM for each job, an ephemeral runner in a VM
+# cloned for the job and deleted after it, so nothing a job leaves in the VM reaches the next. Until
+# then the one VM runs every job in turn. DEVELOP.md's "Pending" says the same.
 #
 # A failed download stops it, naming the host that refused it.
 set -eu
@@ -76,6 +89,13 @@ REPO=MojoKata/HudKata
 TART_VERSION=2.43.0
 TART_URL=https://github.com/openai/tart/releases/download/$TART_VERSION/tart.tar.gz
 TART_SHA256=5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411
+# Softnet, the release current when that Tart was (Nov 17, 2026), and its program in the archive
+SOFTNET_VERSION=0.26.0
+SOFTNET_URL=https://github.com/openai/softnet/releases/download/$SOFTNET_VERSION/softnet.tar.gz
+SOFTNET_SHA256=8469759f9cdfaaba52a150b629877985129308461702bc074c3ad7727837db82
+SOFTNET_BIN_SHA256=2ea5572268f814317bc3944d1352032f1f4dafe00bfe453eefc64e9dc32627a3
+SOFTNET_DIR=/usr/local/libexec/hudkata-softnet-$SOFTNET_VERSION
+SOFTNET=$SOFTNET_DIR/softnet
 # ghcr.io/cirruslabs/macos-tahoe-base:latest as it was on Dec 22, 2026 (built Dec 5)
 IMAGE=ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a
 # The runner's version as installed: it updates itself from GitHub past this (DEVELOP.md)
@@ -106,6 +126,9 @@ AGENT=com.mojokata.hudkata.mac-runner
 AGENT_PLIST=$HOME/Library/LaunchAgents/$AGENT.plist
 WATCHDOG=$AGENT.watchdog
 WATCHDOG_PLIST=$HOME/Library/LaunchAgents/$WATCHDOG.plist
+# The network (above), as Softnet's rules (its `softnet --help`): what the VM may and may not reach
+NET_ALLOW='in proto tcp @host port 22,out proto udp @host port 53,out proto tcp @host port 53'
+NET_BLOCK='out @host,out 10.0.0.0/8,out 172.16.0.0/12,out 192.168.0.0/16,out 169.254.0.0/16,out 100.64.0.0/10,out 224.0.0.0/4'
 # ------------------------------------------------------------------------------------------------
 
 say() { echo "mac-runner.sh: $*" >&2; }
@@ -168,6 +191,36 @@ install_tart() {
     tar -xzf "$STATE/tart.tar.gz" -C "$STATE/tart-$TART_VERSION"
     rm -f "$STATE/tart.tar.gz"
     [ "$("$TART" --version)" = "$TART_VERSION" ] || die "$TART isn't Tart $TART_VERSION"
+}
+
+# Softnet as step 2 installs it: the pinned program, root's, set-user-ID, in a folder of root's
+softnet_ok() {
+    [ -f "$SOFTNET" ] && [ "$(stat -f '%u %Mp%Lp' "$SOFTNET")" = "0 4755" ] &&
+        [ "$(stat -f '%u' "$SOFTNET_DIR")" = 0 ] &&
+        [ "$(shasum -a 256 "$SOFTNET" | cut -d' ' -f1)" = "$SOFTNET_BIN_SHA256" ]
+}
+
+install_softnet() {
+    softnet_ok && return
+    say "Softnet $SOFTNET_VERSION, into $SOFTNET_DIR, root's and set-user-ID (it makes the VMs' network as root, then drops to you): sudo asks for your password"
+    mkdir -p "$STATE"
+    rm -rf "$STATE/softnet.x"
+    mkdir "$STATE/softnet.x"
+    fetch "$SOFTNET_URL" "$STATE/softnet.tar.gz" "$SOFTNET_SHA256"
+    tar -xzf "$STATE/softnet.tar.gz" -C "$STATE/softnet.x" softnet
+    sum=$(shasum -a 256 "$STATE/softnet.x/softnet" | cut -d' ' -f1)
+    [ "$sum" = "$SOFTNET_BIN_SHA256" ] || die "softnet in $SOFTNET_URL: SHA-256 $sum, not the pinned $SOFTNET_BIN_SHA256"
+    sudo install -d -o root -g wheel -m 755 "$SOFTNET_DIR"
+    sudo install -o root -g wheel -m 4755 "$STATE/softnet.x/softnet" "$SOFTNET"
+    rm -rf "$STATE/softnet.x" "$STATE/softnet.tar.gz"
+    echo "$SOFTNET_DIR" > "$STATE/softnet"
+    softnet_ok || die "$SOFTNET isn't root's, set-user-ID and the pinned one after its install"
+}
+
+# What the VM may not reach (the network, above): the rules, and the Mac's own addresses
+net_block() {
+    printf '%s' "$NET_BLOCK"
+    ifconfig | awk '$1 == "inet" && $2 !~ /^127\./ { printf ",out %s/32", $2 }'
 }
 
 vm_exists() { [ -x "$TART" ] && "$TART" get "$VM" >/dev/null 2>&1; }
@@ -263,9 +316,9 @@ vm_stop() {
     wait_stopped
 }
 
-# The LaunchAgent that keeps the VM running: tart run, stopped gracefully (SIGINT, as `tart stop`
-# does) when launchd stops it (SIGTERM), and started again whenever it exits (KeepAlive), as by a
-# shutdown in the VM. tart stays in the agent's process group (no `set -m`), so if launchd kills the
+# The LaunchAgent that keeps the VM running: tart run, on Softnet (which tart finds on PATH), stopped
+# (SIGINT, as `tart stop` does) when launchd stops it (SIGTERM), and started again whenever it exits
+# (KeepAlive), as by a shutdown in the VM. tart stays in the agent's process group (no `set -m`), so if launchd kills the
 # shell (SIGKILL, past ExitTimeOut) it kills tart and caffeinate with it rather than leave them
 # running unseen; tart hears SIGINT though a background command starts with it ignored, as it ignores
 # it itself and takes it from a dispatch source (Tart's Root.swift and Run.swift).
@@ -284,10 +337,14 @@ write_agent() {
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>${awake}"\$0" run --no-graphics "\$1" &amp; pid=\$!; trap 'kill -INT \$pid; wait \$pid; exit' TERM; wait \$pid</string>
+        <string>${awake}"\$0" run --no-graphics --net-softnet-allow="\$2" --net-softnet-block="\$3" "\$1" &amp; pid=\$!; trap 'kill -INT \$pid; wait \$pid; exit' TERM; wait \$pid</string>
         <string>$TART</string>
         <string>$VM</string>
+        <string>$NET_ALLOW</string>
+        <string>$(net_block)</string>
     </array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>$SOFTNET_DIR:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ExitTimeOut</key><integer>90</integer>
@@ -315,7 +372,7 @@ vm_start() {
     IP=$("$TART" ip "$VM" --wait 300) || die "the VM has no IP after 5 minutes ($STATE/vm.log)"
 }
 
-# The watchdog (step 7), its LaunchAgent running a copy of this script, so it doesn't hang on a
+# The watchdog (step 8), its LaunchAgent running a copy of this script, so it doesn't hang on a
 # checkout that moves or changes branch; it reads gh's stored login, not a GH_TOKEN of the shell's
 watchdog_loaded() { launchctl print "gui/$(id -u)/$WATCHDOG" >/dev/null 2>&1; }
 watchdog_off() {
@@ -656,6 +713,7 @@ EOF
 setup() {
     on_this_mac
     install_tart
+    install_softnet
     claim # before the jobs are held: a VM not this script's leaves them as they are
     hold # the VM may restart below
     if ! vm_exists; then
@@ -756,6 +814,11 @@ remove() {
     if [ -x "$TART" ] && [ "$(cat "$STATE/image" 2>/dev/null)" = "$IMAGE" ]; then
         "$TART" delete "$IMAGE" 2>/dev/null || true
         say "the image $IMAGE is deleted from Tart's cache"
+    fi
+    # Softnet, if this script installed it
+    if [ "$(cat "$STATE/softnet" 2>/dev/null)" = "$SOFTNET_DIR" ] && [ -d "$SOFTNET_DIR" ]; then
+        say "Softnet, from $SOFTNET_DIR: sudo asks for your password"
+        sudo rm -rf "$SOFTNET_DIR"
     fi
     rm -rf "$STATE"
     say "removed; a Tart of your own, if any, stays"
