@@ -202,6 +202,12 @@ SSH takes the script's own key alone (`~/.hudkata-mac-runner/id_ed25519`), its p
 keyboard-interactive login turned off once that key is in, so the image's documented `admin`/`admin`
 gets no one in over the network.
 
+**Pending, the owner's choice (not built):** a fresh VM for each job (an ephemeral runner in a VM
+cloned for the job and deleted after it, so nothing one job leaves in the VM reaches the next), and
+the VM kept off the Mac's local network by Tart's Softnet (`tart run --net-softnet`, allowing only
+what the jobs need). Until then the one VM runs every job in turn, and reaches whatever the Mac's
+network does (Tart's shared NAT). The script's header marks the same place.
+
 **Turning it off:** `scripts/mac-runner.sh --stop` (back on with `scripts/mac-runner.sh`), or
 `--remove` to take it all away; Tart itself stays if it was yours. The script records the VM it
 clones (`~/.hudkata-mac-runner/vm`) and configures, resizes, stops or deletes no other, stopping at a

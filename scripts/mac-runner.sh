@@ -62,6 +62,12 @@
 # its start. It lives in the VM, so a pull request can't change it. The same list goes to the
 # repository's variable HUDKATA_MAC_TRUSTED, by which ci.yml chooses the runner.
 #
+# PENDING, the owner's choice, not built: (a) a fresh VM for each job, an ephemeral runner in a VM
+# cloned for the job and deleted after it, so nothing a job leaves in the VM reaches the next; and
+# (b) the VM kept off the Mac's local network by Tart's Softnet (`tart run --net-softnet`, with
+# --net-softnet-allow for what it needs). Until then the one VM runs every job in turn, and reaches
+# whatever the Mac's network does (Tart's shared NAT). DEVELOP.md's "Pending" says the same.
+#
 # A failed download stops it, naming the host that refused it.
 set -eu
 
