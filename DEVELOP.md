@@ -159,17 +159,25 @@ SIP off (if it ever doesn't, the script stops and says what to click, once, in t
 **The switch** is the repository's variable `HUDKATA_MAC_RUNNER`: `self-hosted` sends the jobs to
 the runner, and anything else, or none, to GitHub's `macos-26` (`.github/workflows/ci.yml`; GitHub
 has no fallback of its own). The script sets it once the runner is online and `--stop` or `--remove`
-deletes it; by hand, `gh variable set HUDKATA_MAC_RUNNER -R MojoKata/HudKata --body self-hosted`, or
-`gh variable delete`. Jobs already waiting for the runner when it goes away wait for it to come back
-(GitHub drops them after a day): cancel them, and on a pull request the gate lets the other Mac's
-pass stand.
+deletes it. **The watchdog**, a LaunchAgent of yours, `com.mojokata.hudkata.mac-runner.watchdog`,
+keeps it true: every minute, and on waking, it deletes the variable while the VM isn't running or
+GitHub doesn't show the runner online, and sets it again once both are (its log,
+`~/.hudkata-mac-runner/watchdog.log`), so a runner gone offline sends the jobs back to GitHub's Macs
+within a minute rather than leaving them to wait a day for it. Set by hand, the watchdog puts it
+back: turn it off with `--stop`. A job that went to the runner before the watchdog saw it go waits
+for it to come back (GitHub drops it after a day), and so does one started while the Mac sleeps, as
+the watchdog doesn't run then: cancel it, and on a pull request the gate lets the other Mac's pass
+stand.
 
 **What it costs the Mac:** 4 CPUs and 8 GB of memory while the VM runs (`HUDKATA_VM_CPUS`,
 `HUDKATA_VM_MEMORY` in MB), busy only during a job; a 100 GB disk (`HUDKATA_VM_DISK`), filled as
 the VM writes, on top of the image Tart keeps in `~/.tart` (about 27 GB to download, more on disk).
-A LaunchAgent of yours, `com.mojokata.hudkata.mac-runner`, keeps the VM running from your login on;
-the Mac still sleeps when idle, and the jobs wait for it (`HUDKATA_VM_AWAKE=1` keeps it awake while
-the VM runs). The variables apply when the script runs with the VM stopped; the disk only grows.
+A LaunchAgent of yours, `com.mojokata.hudkata.mac-runner`, keeps the VM running from your login on,
+started again whenever it stops, and keeps the Mac from sleeping when idle while it runs
+(`caffeinate -i`; its display still sleeps; `HUDKATA_VM_AWAKE=0` lets the Mac sleep, and the jobs
+wait for it). A laptop's closed lid still sleeps it: `--stop` first, or the jobs started meanwhile
+wait for it to wake. The variables apply when the script runs with the VM stopped; the disk only
+grows.
 
 **The guards:** the runner is trusted to the owner alone, as `HUDKATA_MAC_TRUSTED` lists him: the
 logins `dongryphon` and `donclaudio777`, his agent's account, whose fork his pull requests come from

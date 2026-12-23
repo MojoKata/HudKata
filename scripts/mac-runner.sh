@@ -11,6 +11,7 @@
 #     mac-runner.sh --stop     the switch off (the jobs back on GitHub's Macs), then the VM stopped
 #     mac-runner.sh --remove   the same, then the runner deregistered and the VM, its key and the
 #                              script's Tart deleted
+#     mac-runner.sh --watchdog the watchdog's check, once (step 7: its LaunchAgent runs it)
 #
 # --stop and --remove refuse while the runner is running a job, unless --force.
 #
@@ -22,8 +23,9 @@
 #      and SIP off, as their image templates make it (github.com/cirruslabs/macos-image-templates).
 #      While it's stopped, its size is set from the variables below; its disk only ever grows.
 #   3. A LaunchAgent of yours, com.mojokata.hudkata.mac-runner, runs it headless (`tart run
-#      --no-graphics`) from now on, at your login and again if it stops by itself; its log is
-#      ~/.hudkata-mac-runner/vm.log.
+#      --no-graphics`) from now on, at your login and again whenever it stops, with the Mac kept
+#      from sleeping while it runs (caffeinate -i; HUDKATA_VM_AWAKE=0 not; a closed laptop lid
+#      still sleeps it); its log is ~/.hudkata-mac-runner/vm.log.
 #   4. Its IP (`tart ip`), then SSH as the image's documented user, admin (password admin): once with
 #      the password, to put a key of the script's own in, then with that key.
 #   5. In the VM: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
@@ -37,6 +39,12 @@
 #   6. The VM restarted, so admin logs in and the runner starts in that session; once GitHub shows it
 #      online, the repository's variable HUDKATA_MAC_RUNNER set to `self-hosted`, which sends the
 #      Apple silicon Mac jobs to it (.github/workflows/ci.yml).
+#   7. The watchdog, a LaunchAgent of yours, com.mojokata.hudkata.mac-runner.watchdog: every minute
+#      (and on waking), a copy of this script in ~/.hudkata-mac-runner deletes HUDKATA_MAC_RUNNER
+#      while the VM isn't running or GitHub doesn't show the runner online, so the jobs go to
+#      GitHub's Macs rather than wait a day for it, and sets it again once both are; its log is
+#      ~/.hudkata-mac-runner/watchdog.log. --stop and --remove stop it first; it can't run while the
+#      Mac sleeps, so a job started then waits for the Mac to wake.
 #
 # The guard: the runner runs a job only from ci.yml's `unit` and `macos` jobs of $REPO, on a push to
 # master, a run by hand by one of the trusted logins below, or a pull request by the repository's
@@ -64,8 +72,10 @@ CPUS=${HUDKATA_VM_CPUS:-4}
 MEMORY=${HUDKATA_VM_MEMORY:-8192}
 DISK=${HUDKATA_VM_DISK:-100}
 DISPLAY_SIZE=${HUDKATA_VM_DISPLAY:-1920x1080}
-# 1: keep the Mac from sleeping when idle while the VM runs (caffeinate -i); its display still sleeps
-AWAKE=${HUDKATA_VM_AWAKE:-0}
+# 1 (the default): keep the Mac from sleeping when idle while the VM runs (caffeinate -i), as a
+# sleeping Mac takes no job; its display still sleeps, and a closed laptop lid still sleeps the Mac.
+# 0: let it sleep
+AWAKE=${HUDKATA_VM_AWAKE:-1}
 VM=${HUDKATA_VM:-hudkata-mac}
 # The logins trusted with the runner (the guard, above): the owner and his agent's account, which
 # owns the fork his pull requests come from. The one list, for the VM's guard and for ci.yml (the
@@ -78,6 +88,8 @@ SWITCH=HUDKATA_MAC_RUNNER
 STATE=$HOME/.hudkata-mac-runner
 AGENT=com.mojokata.hudkata.mac-runner
 AGENT_PLIST=$HOME/Library/LaunchAgents/$AGENT.plist
+WATCHDOG=$AGENT.watchdog
+WATCHDOG_PLIST=$HOME/Library/LaunchAgents/$WATCHDOG.plist
 # ------------------------------------------------------------------------------------------------
 
 say() { echo "mac-runner.sh: $*" >&2; }
@@ -94,6 +106,7 @@ for arg in "$@"; do
         --status) ACTION=status ;;
         --stop) ACTION=stop ;;
         --remove) ACTION=remove ;;
+        --watchdog) ACTION=watchdog ;;
         --force) FORCE=1 ;;
         *) usage ;;
     esac
@@ -202,8 +215,9 @@ vm_stop() {
 }
 
 # The LaunchAgent that keeps the VM running: tart run, stopped gracefully (SIGINT, as `tart stop`
-# does) when launchd stops it (SIGTERM), and started again if it exits with a failure. `set -m`: a
-# shell without job control starts a command in the background with SIGINT ignored.
+# does) when launchd stops it (SIGTERM), and started again whenever it exits (KeepAlive), as by a
+# shutdown in the VM. `set -m`: a shell without job control starts a command in the background with
+# SIGINT ignored.
 write_agent() {
     awake=
     [ "$AWAKE" = 1 ] && awake='caffeinate -i -w $$ &amp; '
@@ -224,7 +238,7 @@ write_agent() {
         <string>$VM</string>
     </array>
     <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>KeepAlive</key><true/>
     <key>ExitTimeOut</key><integer>90</integer>
     <key>ProcessType</key><string>Interactive</string>
     <key>StandardOutPath</key><string>$STATE/vm.log</string>
@@ -248,6 +262,67 @@ vm_start() {
         launchctl kickstart "gui/$(id -u)/$AGENT"
     fi
     IP=$("$TART" ip "$VM" --wait 300) || die "the VM has no IP after 5 minutes ($STATE/vm.log)"
+}
+
+# The watchdog (step 7), its LaunchAgent running a copy of this script, so it doesn't hang on a
+# checkout that moves or changes branch; it reads gh's stored login, not a GH_TOKEN of the shell's
+watchdog_loaded() { launchctl print "gui/$(id -u)/$WATCHDOG" >/dev/null 2>&1; }
+watchdog_off() {
+    if watchdog_loaded; then launchctl bootout "gui/$(id -u)/$WATCHDOG" || true; fi
+}
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+watchdog_on() {
+    [ "$(env -i HOME="$HOME" PATH="$PATH" GH_CONFIG_DIR="${GH_CONFIG_DIR:-}" \
+        gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null)" = true ] ||
+        die "gh works here only by this shell's environment (GH_TOKEN?): the watchdog needs gh's own login (gh auth login)"
+    mkdir -p "$STATE" "$(dirname "$WATCHDOG_PLIST")"
+    cp "$0" "$STATE/mac-runner.sh.new" && mv "$STATE/mac-runner.sh.new" "$STATE/mac-runner.sh"
+    cat > "$WATCHDOG_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$WATCHDOG</string>
+    <key>ProgramArguments</key>
+    <array><string>/bin/sh</string><string>$STATE/mac-runner.sh</string><string>--watchdog</string></array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key><string>$(xml "$PATH")</string>
+        <key>HUDKATA_VM</key><string>$VM</string>
+        <key>HUDKATA_MAC_TRUSTED</key><string>$TRUSTED</string>
+        <key>GH_CONFIG_DIR</key><string>$(xml "${GH_CONFIG_DIR:-}")</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>StartInterval</key><integer>60</integer>
+    <key>ProcessType</key><string>Background</string>
+    <key>StandardOutPath</key><string>$STATE/watchdog.log</string>
+    <key>StandardErrorPath</key><string>$STATE/watchdog.log</string>
+</dict>
+</plist>
+EOF
+    watchdog_off
+    launchctl bootstrap "gui/$(id -u)" "$WATCHDOG_PLIST"
+}
+
+# The watchdog's check: the switch on while the VM runs and GitHub shows its runner online, else
+# off; when GitHub doesn't answer, nothing changes
+watchdog() {
+    log=$STATE/watchdog.log
+    if [ -f "$log" ] && [ "$(wc -c < "$log")" -gt 1000000 ]; then : > "$log"; fi
+    r=$(runner) || { say "$(date '+%F %T'): GitHub didn't answer (gh, above)"; return 0; }
+    up=no
+    if vm_running; then case "$r " in *" online "*) up=yes ;; esac; fi
+    v=$(switch)
+    if [ "$up" = yes ]; then
+        if [ "$v" != self-hosted ]; then
+            switch_on
+            say "$(date '+%F %T'): the VM runs and the runner is online: $SWITCH is self-hosted"
+        fi
+    elif [ -n "$v" ]; then
+        on=$(printf '%s' "$r" | cut -d' ' -f2)
+        say "$(date '+%F %T'): the runner ${on:-unregistered}, the VM $(vm_running && echo running || echo stopped)"
+        switch_off
+    fi
 }
 
 KEY=$STATE/id_ed25519
@@ -474,6 +549,7 @@ EOF
 
 setup() {
     on_this_mac
+    watchdog_off # it would set the switch again while this runs
     not_busy # its VM restarts below
     install_tart
     if ! vm_exists; then
@@ -494,8 +570,7 @@ setup() {
     vm_reach
     provision
     say "restarting the VM, so admin logs in and the runner starts in that session"
-    "$TART" stop "$VM"
-    wait_stopped
+    vm_stop
     vm_start
     deadline=$(($(date +%s) + 600))
     until runner | grep -q ' online '; do
@@ -504,7 +579,9 @@ setup() {
         sleep 20
     done
     switch_on
+    watchdog_on
     say "the runner $RUNNER_NAME is online, and $SWITCH is self-hosted: $REPO's Apple silicon Mac jobs run here"
+    say "the watchdog turns $SWITCH off whenever the runner is offline, and on again ($STATE/watchdog.log)"
 }
 
 status() {
@@ -515,6 +592,7 @@ status() {
         echo "no VM $VM"
     fi
     if agent_loaded; then echo "LaunchAgent $AGENT: loaded"; else echo "LaunchAgent $AGENT: not loaded"; fi
+    if watchdog_loaded; then echo "LaunchAgent $WATCHDOG: loaded"; else echo "LaunchAgent $WATCHDOG: not loaded"; fi
     r=$(runner)
     if [ -n "$r" ]; then
         # shellcheck disable=SC2086 # its three words
@@ -528,6 +606,7 @@ status() {
 }
 
 stop() {
+    watchdog_off
     not_busy
     switch_off
     vm_stop
@@ -535,6 +614,7 @@ stop() {
 }
 
 remove() {
+    watchdog_off
     not_busy
     switch_off
     if gh api "repos/$REPO/actions/variables/$TRUSTED_VAR" >/dev/null 2>&1; then
@@ -546,7 +626,7 @@ remove() {
         say "the runner $RUNNER_NAME is deregistered"
     fi
     vm_stop
-    rm -f "$AGENT_PLIST"
+    rm -f "$AGENT_PLIST" "$WATCHDOG_PLIST"
     if vm_exists; then "$TART" delete "$VM"; say "the VM $VM is deleted"; fi
     # the downloaded image, in Tart's cache
     if [ -x "$TART" ]; then "$TART" delete "$IMAGE" 2>/dev/null || true; fi
@@ -559,4 +639,5 @@ case $ACTION in
     status) status ;;
     stop) stop ;;
     remove) remove ;;
+    watchdog) watchdog ;;
 esac
