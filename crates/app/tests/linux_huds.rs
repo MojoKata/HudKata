@@ -359,9 +359,17 @@ mod linux {
         let report = dir.join("report.json");
         let _ = std::fs::remove_file(&report);
         // A run before this one's HUDs and settings gone: HudKata starts afresh.
-        for f in ["kept.json", "settings.json", "out-of-sight.json"] {
+        // The windows out of sight are listed for the display (R2.7): `out-of-sight_99.json` for `:99`.
+        let list = dir.join(format!(
+            "out-of-sight{}.json",
+            std::env::var("DISPLAY")
+                .unwrap_or_default()
+                .replace([':', '/'], "_")
+        ));
+        for f in ["kept.json", "settings.json"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
+        let _ = std::fs::remove_file(&list);
         for d in ["requests", "config"] {
             let _ = std::fs::remove_dir_all(dir.join(d));
         }
@@ -758,7 +766,6 @@ mod linux {
 
         // R2.7, R2.8: started again, HUD 1 takes KWrite's window out of sight, written down first;
         // killed with SIGKILL, it stays out of sight, and so does the list.
-        let list = dir.join("out-of-sight.json");
         let listed = |number: Window| {
             std::fs::read_to_string(&list)
                 .ok()

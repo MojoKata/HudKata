@@ -68,7 +68,8 @@ to bring it back, before it does so, and crosses it off once the window is back.
 starts and finds the list not empty (it crashed, or the computer lost power) brings each window
 still there back into view first.
 
-- **The list** is a file beside the HUDs' (R1.4), `out-of-sight.json`, written whole and to the
+- **The list** is a file beside the HUDs' (R1.4), `out-of-sight.json`, on Linux one for each X
+  display (`out-of-sight_0.json` for `:0`), as a HudKata runs on each, written whole and to the
   disk each time it changes, before the window it adds goes. Each window in it has its process (its
   id, and when it started), the system's id for the window (R2.3), its title, and how to bring it
   back: its app shown again, where HudKata hid the app; moved back to the frame it showed and listed
