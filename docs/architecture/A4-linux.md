@@ -43,8 +43,13 @@ slide.
   the usable part (`_NET_WORKAREA`, a panel's strut left out) of the display under it; if another
   client holds the mouse or keyboard, tried again for 200 ms, then not opened, as a menu that can't
   be closed would stay stuck; and the release of the press that opened it chooses nothing unless the
-  mouse moved, as a menu kept on the screen may open under it. The menu bar item's equivalent, a
-  tray icon (a StatusNotifierItem over D-Bus, KDE's own), is the next step (the owner, Dec 22).
+  mouse moved, as a menu kept on the screen may open under it. The menu bar item's equivalent is a
+  tray icon (`crates/linux/src/tray.rs`): a StatusNotifierItem over D-Bus, KDE's own, its menu a
+  `com.canonical.dbusmenu` object, registered with the tray's watcher as HudKata starts and again
+  whenever one starts (Plasma restarted); its D-Bus library is the `zbus` 5 egui's AccessKit already
+  brings, so the build has one. The HUD window, an override-redirect window KWin doesn't keep on
+  top, is raised again whenever a desktop's panel (`_NET_WM_WINDOW_TYPE_DOCK`) is mapped or stacked
+  over it; another app's window or a notification over the corner stays over it (the owner, Dec 22).
   Scroll Lock or Pause, as the prefix, is grabbed on the root (any modifiers), so no app gets it;
   its press and release come as the grab's own events, as its raw release doesn't while grabbed, and
   XKB's detectable auto-repeat keeps a held key from looking like taps. KWin moves and resizes a
