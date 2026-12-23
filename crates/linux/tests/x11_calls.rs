@@ -159,6 +159,156 @@ mod linux {
         last
     }
 
+    /// The color the screen shows at `(px, py)`, as the compositor drew it: red, green, blue.
+    fn on_screen(x: &X, px: i16, py: i16) -> Option<[u8; 3]> {
+        use x11rb::protocol::xproto::ImageFormat;
+        let r = x
+            .conn
+            .get_image(ImageFormat::Z_PIXMAP, x.root, px, py, 1, 1, !0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let b = r.data.get(..3)?;
+        Some([b[2], b[1], b[0]])
+    }
+
+    /// Where `w`'s top-level window is in the X server's stacking, bottom first.
+    fn stacked(x: &X, w: Window) -> Option<usize> {
+        let top = x.top_level(w).unwrap_or(w);
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.iter().position(|c| *c == top)
+    }
+
+    /// Where `w` is in the window manager's stacking (`_NET_CLIENT_LIST_STACKING`), bottom first.
+    fn managed(x: &X, w: Window) -> Option<usize> {
+        x.stacking().iter().position(|c| *c == w)
+    }
+
+    /// R6.4: a KWrite of its own in full screen, and what KWin does with it, as HudKata relies on
+    /// (A4.1): it fills the display; HudKata's own windows (override-redirect) show over it, the
+    /// window raised first or not, as KWin paints them over every window it manages; another window
+    /// given the focus goes over it, KWin taking it out of its layer for the active window in full
+    /// screen, and it stays in full screen; given the focus back, it's over that window again; out
+    /// of full screen, it's back at its frame. Its settings are its own (`XDG_CONFIG_HOME`): KWrite
+    /// writes down its size as it changes, and the KWrites after it would open filling the display.
+    fn full_screen(run: &mut Run, x: &X, dir: &std::path::Path, o: Option<Window>) {
+        let note = dir.join("full-screen.txt");
+        let _ = std::fs::write(&note, "A HudKata test window, in full screen.\n");
+        let config = dir.join("full-screen-config");
+        let _ = std::fs::remove_dir_all(&config);
+        let started = Command::new("kwrite")
+            .arg(&note)
+            .env("XDG_CONFIG_HOME", &config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut app) = started else {
+            return run.check("a KWrite to put in full screen", false, json!(null));
+        };
+        let w = window_of(x, app.id());
+        let shown = w.and_then(|w| until(|| x.frame(w).filter(|f| f.w > 100.0)));
+        run.check(
+            "a KWrite to put in full screen",
+            shown.is_some(),
+            json!(null),
+        );
+        if let Some(w) = w.filter(|_| shown.is_some()) {
+            in_full_screen(run, x, w, o);
+        }
+        let _ = app.kill();
+        let _ = app.wait();
+    }
+
+    fn in_full_screen(run: &mut Run, x: &X, w: Window, o: Option<Window>) {
+        use hudkata_linux::draw::{self, Canvas, Rgba};
+        let (sw, sh) = (x.size.0 as f64, x.size.1 as f64);
+        let display = Rect::new(0.0, 0.0, sw, sh);
+        let before = x.frame(w);
+        let _ = x.activate(w);
+        let _ = until(|| (x.active() == Some(w)).then_some(()));
+        let _ = x.set_full_screen(w, true);
+        let filled = until(|| (x.full_screen(w) && x.frame(w) == Some(display)).then_some(()));
+        run.check(
+            "in full screen, it fills the display",
+            filled.is_some(),
+            json!({ "frame": rect(x.frame(w)), "fullScreen": x.full_screen(w), "before": rect(before) }),
+        );
+        let _ = until(|| (x.active() == Some(w)).then_some(()));
+        std::thread::sleep(Duration::from_millis(300));
+        let under = on_screen(x, (sw / 2.0) as i16, (sh / 2.0) as i16);
+        run.measure("in full screen, the screen's middle", json!(under));
+        // HudKata's own window, in its middle, red.
+        let red = Rgba(230, 20, 20, 255);
+        let spot = Rect::new(sw / 2.0 - 100.0, sh / 2.0 - 60.0, 200.0, 120.0);
+        let panel = Panel::new(x, spot, false).ok();
+        let shown = panel.as_ref().is_some_and(|p| {
+            let mut canvas = Canvas::new(200, 120).expect("a canvas");
+            if let Some(path) = draw::rounded(0.0, 0.0, 200.0, 120.0, 0.0, [false; 4]) {
+                canvas.fill(&path, red);
+            }
+            p.show(x, &canvas).is_ok()
+        });
+        let is_red = |c: Option<[u8; 3]>| c.is_some_and(|c| c[0] > 200 && c[1] < 60 && c[2] < 60);
+        let over = |x: &X| {
+            let p = panel.as_ref().map(|p| p.window)?;
+            Some((stacked(x, p)?, stacked(x, w)?))
+        };
+        let drawn =
+            until(|| is_red(on_screen(x, (sw / 2.0) as i16, (sh / 2.0) as i16)).then_some(()));
+        run.check(
+            "HudKata's own window shows over a window in full screen",
+            shown && drawn.is_some() && over(x).is_some_and(|(p, k)| p > k),
+            json!({ "stacked": over(x), "screen": on_screen(x, (sw / 2.0) as i16, (sh / 2.0) as i16) }),
+        );
+        // KWin restacks as the focus moves: HudKata's window stays over it, unraised.
+        let mut moved_over = None;
+        if let Some(o) = o {
+            let _ = x.activate(o);
+            let went = until(|| (x.active() == Some(o)).then_some(()));
+            let above = until(|| {
+                managed(x, o)
+                    .zip(managed(x, w))
+                    .is_some_and(|(a, b)| a > b)
+                    .then_some(())
+            });
+            run.check(
+                "another window given the focus goes over it, which stays in full screen",
+                went.is_some() && above.is_some() && x.full_screen(w) && x.frame(w) == Some(display),
+                json!({ "active": x.active(), "other": managed(x, o), "it": managed(x, w), "fullScreen": x.full_screen(w), "frame": rect(x.frame(w)) }),
+            );
+            moved_over = Some(o);
+        }
+        let _ = x.activate(w);
+        let back = until(|| (x.active() == Some(w)).then_some(()));
+        let top = until(|| {
+            moved_over
+                .is_none_or(|o| managed(x, w).zip(managed(x, o)).is_some_and(|(a, b)| a > b))
+                .then_some(())
+        });
+        run.check(
+            "given the focus back, it's over the other again, in full screen",
+            back.is_some() && top.is_some() && x.full_screen(w) && x.frame(w) == Some(display),
+            json!({ "active": x.active(), "it": managed(x, w), "fullScreen": x.full_screen(w), "frame": rect(x.frame(w)) }),
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        run.check(
+            "HudKata's own window stays over it as KWin restacks",
+            over(x).is_some_and(|(p, k)| p > k)
+                && is_red(on_screen(x, (sw / 2.0) as i16, (sh / 2.0) as i16)),
+            json!({ "stacked": over(x), "screen": on_screen(x, (sw / 2.0) as i16, (sh / 2.0) as i16) }),
+        );
+        if let Some(p) = panel {
+            p.destroy(x);
+        }
+        let _ = x.set_full_screen(w, false);
+        let restored = until(|| (!x.full_screen(w) && x.frame(w) == before).then_some(()));
+        run.check(
+            "out of full screen, it's back at its frame",
+            restored.is_some(),
+            json!({ "frame": rect(x.frame(w)), "before": rect(before) }),
+        );
+    }
+
     pub fn run() -> i32 {
         let dir =
             std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "results".into()));
@@ -671,6 +821,8 @@ mod linux {
                 }
             }
         }
+
+        full_screen(&mut run, &x, &dir, o);
 
         let _ = kwrite.kill();
         let _ = other.kill();

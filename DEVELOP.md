@@ -46,7 +46,8 @@ found by trying it, not by reading. So the order is:
 5. **The rest of the requirements,** for later, each with its issue: windows brought back after a
    crash (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
    [#57](https://github.com/MojoKata/HudKata/issues/57)), and full-screen apps (R6.4,
-   [#58](https://github.com/MojoKata/HudKata/issues/58), once the final look answers A2.6).
+   [#58](https://github.com/MojoKata/HudKata/issues/58)): built on Linux, where a HUD slides in over
+   one; on macOS its notice, the slide over one waiting for the final look's answer to A2.6.
 6. **Windows,** with a small proof of concept first for A3's open questions (moving once a refresh, a
    DWM thumbnail beyond the display).
 7. **The first release:** packaging and signing, with the Intel Mac app beside the Apple silicon one.
@@ -90,9 +91,11 @@ HUDs kept across a restart, the windows out of sight written down and brought ba
 (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), the menus, quitting at logout and shutdown, and one at a time beside
 HudKata-POC; and since, HUD mode waiting when clicked open, hover and labels on its rings, and the
 rolodex (R10.7, [#38](https://github.com/MojoKata/HudKata/issues/38)): the prefix, then TAB, shows
-every HUD as a card in 3D, on macOS and on Linux; and reduced motion (R9.1,
+every HUD as a card in 3D, on macOS and on Linux; reduced motion (R9.1,
 [#57](https://github.com/MojoKata/HudKata/issues/57)): with the system's setting or HudKata's own on,
-a HUD fades where it is instead of sliding. The
+a HUD fades where it is instead of sliding; and full-screen apps (R6.4,
+[#58](https://github.com/MojoKata/HudKata/issues/58)): on Linux a HUD slides in over one, and on
+macOS, while A2.6 is open, its id there shows a short notice instead. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.

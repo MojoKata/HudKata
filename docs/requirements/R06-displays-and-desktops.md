@@ -21,7 +21,13 @@ no slide, as there's no seeing one. On macOS it is parked (R5.2) even when it's 
 window, as an app can't be hidden from another Space; a minimized window is left as it is.
 
 R6.4. **Full-screen apps.** A HUD slides in over an app in full screen, on the display that app fills,
-where the platform allows; where it doesn't, the HUD's hotkey shows a short notice instead.
+where the platform allows; where it doesn't, the HUD's hotkey shows a short notice instead. Over it,
+the HUD takes the focus as any HUD sliding in does, and sliding out gives the focus back to the app
+(R3.3), which is left in full screen as it was. A2.6 and A4.1 say what each platform allows.
+
+R6.4.1. The notice, by the HUD's edge of that display, says "HUD 1 can't slide in over a full-screen
+app", and the HUD stays out of sight. A HUD whose window had gone (R2.4) is bound to the window found
+again where it stands, with the same notice.
 
 R6.5. **A display that goes away.** When a display is unplugged, its shown HUDs move to the same edge
 of the main display, and its HUDs that are out of sight come in there next time. Plugged back in,

@@ -3924,3 +3924,207 @@ fn esc_on_a_hud_fading_in_sends_it_back_out() {
     );
     assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
 }
+
+const GAME: i32 = 30;
+
+/// A game in full screen on the display at `frame`, in front, with the focus (R6.4).
+fn full_screen_app(m: &mut Manager<Fake>, frame: Rect) -> WindowRef {
+    m.driver_mut().app(GAME, "Game");
+    let g = m.driver_mut().add_window(GAME, "game", frame);
+    m.driver_mut().win_mut(g).full_screen = true;
+    m.driver_mut().focus(GAME, Some(g));
+    g
+}
+
+/// R6.4: where the platform allows (X11), a HUD slides in over an app in full screen on its display,
+/// taking the focus, and says it is over it; sliding out gives the focus back to the app, still in
+/// full screen and filling its display.
+#[test]
+fn a_hud_slides_in_over_an_app_in_full_screen_where_the_platform_allows() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    let main = m.driver().displays[0].frame;
+    let game = full_screen_app(&mut m, main);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert!(h.shown && !m.driver().out_of_sight(note));
+    assert_eq!(h.over_full_screen(), Some(GAME));
+    assert!(m.driver().calls.iter().any(|c| c.starts_with("slide In")));
+    assert_eq!(m.driver().frontmost, Some(TEXT), "the focus");
+    assert!(m.driver().notices.is_empty());
+    assert!(m.report().contains("\"overFullScreen\":true"));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.starts_with("HUD 1: in from the top")
+                && e.ends_with("over a full-screen app")),
+        "{:?}",
+        m.events
+    );
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.over_full_screen().is_none());
+    assert_eq!(m.driver().frontmost, Some(GAME), "the focus back");
+    assert!(m.driver().calls.contains(&format!("raise {}", game.0)));
+    let g = m.driver().win(game);
+    assert!(g.full_screen && g.w.frame == main, "as it was");
+    assert!(m.report().contains("\"overFullScreen\":false"));
+}
+
+/// R6.4, R6.4.1: where the platform doesn't allow it (macOS, while A2.6 is open), a HUD's id with an
+/// app in full screen on its display shows a short notice instead: no slide, the HUD out of sight,
+/// the app keeping the focus. Out of full screen, the id slides it in.
+#[test]
+fn over_an_app_in_full_screen_a_huds_id_shows_a_notice_where_it_cant_slide() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let main = m.driver().displays[0].frame;
+    let game = full_screen_app(&mut m, main);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(
+        m.driver().notices,
+        vec!["HUD 1 can't slide in over a full-screen app".to_string()]
+    );
+    let calls = &m.driver().calls;
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("slide") || *c == format!("activate {TEXT}")),
+        "{calls:?}"
+    );
+    assert_eq!(m.driver().frontmost, Some(GAME));
+    m.driver_mut().win_mut(game).full_screen = false;
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert!(h.shown && h.over_full_screen().is_none());
+    assert_eq!(m.driver().notices.len(), 1);
+}
+
+/// R6.4: an app in full screen on another display, or minimized, leaves a HUD's slide as it is.
+#[test]
+fn an_app_in_full_screen_elsewhere_leaves_the_slide_alone() {
+    let (mut m, _, _) = setup();
+    let right = Rect::new(1440.0, 0.0, 1280.0, 800.0);
+    m.driver_mut().displays.push(Display {
+        key: "right".into(),
+        name: "Right".into(),
+        frame: right,
+        usable: Rect::new(1440.0, 25.0, 1280.0, 775.0),
+        scale: 1.0,
+    });
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let game = full_screen_app(&mut m, right);
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && hud(&m, '1').over_full_screen().is_none());
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().win_mut(game).w.frame = m.driver().displays[0].frame;
+    m.driver_mut().win_mut(game).w.minimized = true;
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert!(m.driver().notices.is_empty());
+}
+
+/// R2.4, R6.4.1: a closed window's HUD, its window found again while an app in full screen fills its
+/// display where no HUD can slide over one, is bound to it where it stands, with the notice, and
+/// doesn't slide.
+#[test]
+fn a_window_found_again_over_an_app_in_full_screen_is_bound_where_it_stands() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let at = Rect::new(300.0, 300.0, 600.0, 400.0);
+    let again = m.driver_mut().add_window(TEXT, "note", at);
+    let main = m.driver().displays[0].frame;
+    full_screen_app(&mut m, main);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').window, Some(again));
+    assert_eq!(frame(&m, again), at, "where it stands");
+    assert!(!m.driver().out_of_sight(again));
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("slide")));
+    assert_eq!(
+        m.driver().notices,
+        vec!["HUD 1 can't slide in over a full-screen app".to_string()]
+    );
+}
+
+/// R2.4, R6.4: where the platform allows (X11), the window found again slides in over it.
+#[test]
+fn a_window_found_again_slides_in_over_an_app_in_full_screen_where_allowed() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    let again = m
+        .driver_mut()
+        .add_window(TEXT, "note", Rect::new(300.0, 300.0, 600.0, 400.0));
+    let main = m.driver().displays[0].frame;
+    full_screen_app(&mut m, main);
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert_eq!(h.window, Some(again));
+    assert!(h.shown && h.over_full_screen() == Some(GAME));
+    assert!(m.driver().calls.iter().any(|c| c.starts_with("slide In")));
+    assert!(m.driver().notices.is_empty());
+}
+
+/// R6.4, R6.4.1, R9.1: under reduced motion, a fade in over an app in full screen follows a slide
+/// in's rule: where the platform allows (X11) the HUD fades in over it, with the focus; where it
+/// doesn't (macOS, while A2.6 is open), its id shows the notice, with no fade.
+#[test]
+fn a_fade_in_over_an_app_in_full_screen_follows_a_slide_ins_rule() {
+    for linux in [true, false] {
+        let (mut m, note, _) = setup();
+        m.driver_mut().plays_linux = linux;
+        own_reduce_motion(&mut m, true);
+        bind(&mut m);
+        press(&mut m, Key::Char('1'));
+        assert!(!hud(&m, '1').shown, "linux {linux}");
+        let main = m.driver().displays[0].frame;
+        full_screen_app(&mut m, main);
+        m.driver_mut().calls.clear();
+        press(&mut m, Key::Char('1'));
+        let faded = m.driver().calls.iter().any(|c| c == "fade In");
+        let h = hud(&m, '1');
+        if linux {
+            assert!(faded && h.shown && h.over_full_screen() == Some(GAME));
+            assert_eq!(m.driver().frontmost, Some(TEXT));
+            assert!(m.driver().notices.is_empty());
+        } else {
+            assert!(!faded && !h.shown && m.driver().out_of_sight(note));
+            assert_eq!(
+                m.driver().notices,
+                vec!["HUD 1 can't slide in over a full-screen app".to_string()]
+            );
+            assert_eq!(m.driver().frontmost, Some(GAME));
+        }
+    }
+}
+
+/// R4.6, R6.4: a slide out reversed back in isn't a new slide in: an app in full screen come on its
+/// display meanwhile doesn't stop it, even where no HUD slides over one (macOS), and no notice shows.
+#[test]
+fn a_slide_out_reversed_back_in_isnt_asked_about_full_screen_again() {
+    let (mut m, note, _) = shown_slowly();
+    let main = m.driver().displays[0].frame;
+    m.driver_mut().app(GAME, "Game");
+    let g = m.driver_mut().add_window(GAME, "game", main);
+    m.driver_mut().win_mut(g).full_screen = true;
+    press_into_slide(&mut m, 100, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(reversals(&m), 1, "{:?}", m.events);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert!(m.driver().notices.is_empty());
+}

@@ -292,6 +292,32 @@ impl X {
         Ok(())
     }
 
+    /// Whether `w` is in full screen (`_NET_WM_STATE_FULLSCREEN`, R6.4).
+    pub fn full_screen(&self, w: Window) -> bool {
+        self.states(w)
+            .contains(&self.atoms._NET_WM_STATE_FULLSCREEN)
+    }
+
+    /// Asks the window manager to put `w` in full screen, or take it out (`_NET_WM_STATE`), as the
+    /// app's own full-screen key does: HudKata never does, its tests do (R6.4).
+    pub fn set_full_screen(&self, w: Window, on: bool) -> Result<(), Error> {
+        let a = &self.atoms;
+        self.tell(
+            w,
+            a._NET_WM_STATE,
+            [u32::from(on), a._NET_WM_STATE_FULLSCREEN, 0, PAGER, 0],
+        )
+    }
+
+    /// Whether the top-level window holding `w` is mapped and shows: the window manager unmaps
+    /// a window on another virtual desktop.
+    pub fn viewable(&self, w: Window) -> bool {
+        use x11rb::protocol::xproto::MapState;
+        self.top_level(w)
+            .and_then(|t| self.conn.get_window_attributes(t).ok()?.reply().ok())
+            .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+    }
+
     /// Hides `w` as minimizing does (ICCCM's `WM_CHANGE_STATE` to iconic).
     pub fn minimize(&self, w: Window) -> Result<(), Error> {
         const ICONIC: u32 = 3;

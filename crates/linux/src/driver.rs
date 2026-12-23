@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Start, Timer, Window, WindowRef,
+    Driver, Event, FrameView, FullScreen, MenuEntry, PickerView, PictureRef, Pid, PressTarget,
+    RolodexView, SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -1441,6 +1441,31 @@ impl Driver for LinuxDriver {
     }
     fn number(&self, w: WindowRef) -> Option<u32> {
         self.client(w)
+    }
+    fn full_screen(&self, display: &Display) -> Option<FullScreen> {
+        // The front-most of the windows KWin has in full screen there, on this desktop (it unmaps
+        // the others' frames), not minimized; never one of HudKata's.
+        let ours = std::process::id();
+        self.stacking().into_iter().rev().find_map(|w| {
+            let pid = self.x.pid(w).filter(|p| *p != ours)?;
+            let fills = self.x.full_screen(w)
+                && !self.x.hidden(w)
+                && self.x.viewable(w)
+                && self
+                    .x
+                    .frame(w)
+                    .is_some_and(|f| hudkata_core::places::fills(display, f));
+            fills.then_some(FullScreen {
+                app: pid as Pid,
+                number: w,
+            })
+        })
+    }
+    fn slides_over_full_screen(&self) -> bool {
+        // HudKata's own windows are override-redirect, which KWin paints over every window it
+        // manages; the HUD's window, given the focus, takes the app in full screen out of KWin's
+        // layer for the active window in full screen, so it is stacked over it (A4.1).
+        true
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
         self.clients_of(app)

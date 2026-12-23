@@ -28,6 +28,7 @@ mod atoms {
             _NET_WM_WINDOW_TYPE_DIALOG,
             _NET_WM_WINDOW_TYPE_UTILITY,
             _NET_WM_STATE_HIDDEN,
+            _NET_WM_STATE_FULLSCREEN,
             _NET_WM_STATE_SKIP_TASKBAR,
             _NET_WM_STATE_SKIP_PAGER,
             _KDE_NET_WM_STATE_SKIP_SWITCHER,

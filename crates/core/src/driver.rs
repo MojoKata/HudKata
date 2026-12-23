@@ -44,6 +44,15 @@ pub struct Window {
     pub secondary: bool,
 }
 
+/// An app's window in full screen, filling a display (R6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FullScreen {
+    /// Its app.
+    pub app: Pid,
+    /// The window server's number for it, as [`Driver::number`] gives a window's.
+    pub number: u32,
+}
+
 /// A key pressed while one of HudKata's own windows has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -404,6 +413,16 @@ pub trait Driver {
     /// The boot that [`Driver::started`] counts from (Linux's `boot_id`); empty where it doesn't
     /// count from one (macOS).
     fn boot(&self) -> String;
+
+    /// The window in full screen on `display`, filling it, the front-most if there are several
+    /// (R6.4): on X11, a window the window manager has in full screen (`_NET_WM_STATE_FULLSCREEN`)
+    /// on the desktop the user is on, not minimized; on macOS, the window of a full-screen Space
+    /// the display shows (`AXFullScreen`). Not one of HudKata's own. None, no app fills it.
+    fn full_screen(&self, display: &Display) -> Option<FullScreen>;
+    /// Whether a HUD slides in over an app in full screen (R6.4): on X11 it does, the window
+    /// manager putting the HUD's window over it once it has the focus (A4.1); on macOS not while
+    /// A2.6 is open, so a HUD's id there shows a short notice instead.
+    fn slides_over_full_screen(&self) -> bool;
 
     /// `app`'s focused window, or else its main window.
     fn focused_window(&self, app: Pid) -> Option<WindowRef>;
