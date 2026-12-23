@@ -31,9 +31,10 @@ impl Panel {
     pub fn new(x: &X, frame: Rect, clicks: bool) -> Result<Self, Error> {
         let visual = x.argb_visual().ok_or("no 32-bit visual")?;
         let colormap = x.conn.generate_id()?;
+        let window = x.conn.generate_id()?;
+        let gc = x.conn.generate_id()?;
         x.conn
             .create_colormap(ColormapAlloc::NONE, colormap, x.root, visual)?;
-        let window = x.conn.generate_id()?;
         let events = if clicks {
             EventMask::BUTTON_PRESS
                 | EventMask::BUTTON_RELEASE
@@ -42,44 +43,54 @@ impl Panel {
         } else {
             EventMask::NO_EVENT
         };
-        x.conn.create_window(
-            32,
-            window,
-            x.root,
-            frame.x as i16,
-            frame.y as i16,
-            frame.w as u16,
-            frame.h as u16,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            visual,
-            &CreateWindowAux::new()
-                .override_redirect(1)
-                .background_pixel(0)
-                .border_pixel(0)
-                .colormap(colormap)
-                .event_mask(events),
-        )?;
-        if !clicks {
-            x.conn.shape_rectangles(
-                shape::SO::SET,
-                shape::SK::INPUT,
-                ClipOrdering::UNSORTED,
-                window,
-                0,
-                0,
-                &[],
-            )?;
-        }
-        let gc = x.conn.generate_id()?;
-        x.conn.create_gc(gc, window, &CreateGCAux::new())?;
-        x.conn.flush()?;
-        Ok(Self {
+        let panel = Self {
             window,
             colormap,
             gc,
             frame,
-        })
+        };
+        let made = (|| -> Result<(), Error> {
+            x.conn.create_window(
+                32,
+                window,
+                x.root,
+                frame.x as i16,
+                frame.y as i16,
+                frame.w as u16,
+                frame.h as u16,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                visual,
+                &CreateWindowAux::new()
+                    .override_redirect(1)
+                    .background_pixel(0)
+                    .border_pixel(0)
+                    .colormap(colormap)
+                    .event_mask(events),
+            )?;
+            if !clicks {
+                x.conn.shape_rectangles(
+                    shape::SO::SET,
+                    shape::SK::INPUT,
+                    ClipOrdering::UNSORTED,
+                    window,
+                    0,
+                    0,
+                    &[],
+                )?;
+            }
+            x.conn.create_gc(gc, window, &CreateGCAux::new())?;
+            x.conn.flush()?;
+            Ok(())
+        })();
+        match made {
+            Ok(()) => Ok(panel),
+            // Failing part way, nothing it made is left.
+            Err(e) => {
+                panel.destroy(x);
+                Err(e)
+            }
+        }
     }
 
     /// Takes the mouse's presses only within `rects` (pixels, from its own top left): a frame takes
