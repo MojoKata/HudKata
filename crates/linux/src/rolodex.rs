@@ -59,6 +59,10 @@ pub fn picture_look(pixels: &[u8], size: (u16, u16), opaque: bool, to: Rect) -> 
         }
     }
     let src = Pixmap::from_vec(data, IntSize::from_wh(size.0 as u32, size.1 as u32)?)?;
+    // Made its size on the X server already, it's kept as it is.
+    if (f64::from(size.0), f64::from(size.1)) == (to.w.round().max(1.0), to.h.round().max(1.0)) {
+        return Some(src);
+    }
     scaled(&src, to)
 }
 
@@ -615,6 +619,10 @@ mod tests {
         assert!(left.blue() > 200 && left.red() < 50 && left.alpha() == 255);
         assert!(right.red() > 200 && right.blue() < 50);
         assert!(picture_look(&pixels, (0, 1), true, Rect::new(0.0, 0.0, 2.0, 2.0)).is_none());
+        // Its size already, as the X server made it: its pixels as they are, not filtered again.
+        let same = picture_look(&pixels, (2, 1), true, Rect::new(0.0, 0.0, 2.0, 1.0)).unwrap();
+        assert_eq!(same.pixel(0, 0).unwrap().blue(), 255);
+        assert_eq!(same.pixel(1, 0).unwrap().red(), 255);
         // Not opaque: premultiplied, no channel above its alpha.
         let clear = picture_look(
             &[90, 90, 90, 40],

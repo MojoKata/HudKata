@@ -1417,6 +1417,10 @@ impl Driver for LinuxDriver {
     fn open_rolodex(&mut self, view: RolodexView) {
         self.close_rolodex();
         let stage = hudkata_core::rolodex::Stage::on(view.display.frame);
+        let scaler = crate::picture::Scaler::new(&self.x);
+        if let Err(e) = &scaler {
+            eprintln!("HudKata: the rolodex's pictures read whole: {e}");
+        }
         let mut cards = Vec::with_capacity(view.cards.len());
         for c in &view.cards {
             let held = c
@@ -1424,22 +1428,38 @@ impl Driver for LinuxDriver {
                 .and_then(|(p, _)| self.pictures.get(&p.0).copied());
             let look = held.and_then(|h| {
                 let rect = stage.fitted(Some((h.size.0 as f64, h.size.1 as f64)));
-                let image = self
-                    .x
-                    .conn
-                    .get_image(
-                        x11rb::protocol::xproto::ImageFormat::Z_PIXMAP,
-                        h.pixmap,
-                        0,
-                        0,
-                        h.size.0,
-                        h.size.1,
-                        !0,
-                    )
-                    .ok()?
-                    .reply()
-                    .ok()?;
-                rolodex::picture_look(&image.data, h.size, h.depth != 32, rect).map(|l| (l, rect))
+                let to = (
+                    rect.w.round().max(1.0) as u16,
+                    rect.h.round().max(1.0) as u16,
+                );
+                // Made the card's size on the X server, smoothed, so only that crosses; without
+                // XRender, read whole and made smaller here.
+                let small = scaler
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.scale(&self.x, h.pixmap, h.visual, h.size, to).ok());
+                let (pixels, size) = match small {
+                    Some(p) => (p.pixels, p.size),
+                    None => {
+                        let image = self
+                            .x
+                            .conn
+                            .get_image(
+                                x11rb::protocol::xproto::ImageFormat::Z_PIXMAP,
+                                h.pixmap,
+                                0,
+                                0,
+                                h.size.0,
+                                h.size.1,
+                                !0,
+                            )
+                            .ok()?
+                            .reply()
+                            .ok()?;
+                        (image.data, h.size)
+                    }
+                };
+                rolodex::picture_look(&pixels, size, h.depth != 32, rect).map(|l| (l, rect))
             });
             let (look, rect) = match look {
                 Some(l) => l,

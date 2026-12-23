@@ -58,13 +58,16 @@ slide.
   its upright lines upright, so a strip's map is exact across and within a fraction of a pixel down,
   and together they make the perspective; each reaches a little over the next, so no seam shows, and
   a card that fades is drawn whole in a scratch pixmap and laid on at its fade once, so the overlaps
-  don't show as stripes. Each card's look (its window's picture, read once from the pixmap HudKata
-  holds, or its app's icon on navy) is made as the rolodex opens, sized as it shows in front, and a
-  roll is drawn a frame at a time at the overlay's rate (`slide.rs`'s `FRAME`), in one canvas and
-  one buffer of the X server's pixels kept while it shows, one chain of frames however many rolls.
-  Two override-redirect panels show it: the backdrop, the display's size, black at 55%, which the X
-  server fills from its background, so it costs nothing to draw; and the cards' panel over it, only
-  as large as the stack can reach, which takes the keyboard with a grab, as the id picker does.
+  don't show as stripes. Each card's look is made as the rolodex opens, sized as it shows in front:
+  its window's picture, made that size on the X server through XRender from the pixmap HudKata
+  holds, smoothed by a tent filter as wide as making it smaller needs (`convolution`, `picture.rs`'s
+  `tent`), so only the small picture is read and a large window isn't aliased; or its app's icon on
+  navy; and a roll is drawn a frame at a time at the overlay's rate (`slide.rs`'s `FRAME`), in one
+  canvas and one buffer of the X server's pixels kept while it shows, one chain of frames however
+  many rolls. Two override-redirect panels show it: the backdrop, the display's size, black at 55%,
+  which the X server fills from its background, so it costs nothing to draw; and the cards' panel
+  over it, only as large as the stack can reach, which takes the keyboard with a grab, as the id
+  picker does.
 - **The first target** is Ubuntu 22.04 with its stock KDE Plasma 5.24, in its X11 session (KWin on
   X11; #54); then Linux Mint (#59). Its end-to-end tests run in a container, Ubuntu 22.04 with KWin on
   a virtual display, here and on CI's Ubuntu 22.04 runner, as the Mac's run on CI's Mac; what only a
