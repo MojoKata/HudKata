@@ -9,7 +9,8 @@
 #     mac-runner.sh            set it up, or start it again: each step below checks what's there first
 #     mac-runner.sh --status   the VM, its runner as GitHub sees it, and the switch
 #     mac-runner.sh --stop     the switch off (the jobs back on GitHub's Macs), then the VM stopped
-#     mac-runner.sh --remove   the same, then the runner deregistered and the VM, its key and the
+#     mac-runner.sh --remove   the same, then the runner deregistered, and the VM and the image (if
+#                              the script made the one and pulled the other), its key and the
 #                              script's Tart deleted
 #     mac-runner.sh --watchdog the watchdog's check, once (step 7: its LaunchAgent runs it)
 #
@@ -22,7 +23,10 @@
 #   2. The VM, $HUDKATA_VM, cloned from Cirrus Labs' macOS 26 (Tahoe) base image, pinned by its digest
 #      (about 27 GB to download, once): auto-login as admin, passwordless sudo, Homebrew and its tools,
 #      and SIP off, as their image templates make it (github.com/cirruslabs/macos-image-templates).
-#      While it's stopped, its size is set from the variables below; its disk only ever grows.
+#      While it's stopped, its size is set from the variables below; its disk only ever grows. The
+#      script records the VM it clones (~/.hudkata-mac-runner/vm) and configures, resizes, stops
+#      or deletes no other: a VM of that name it didn't make stops it. --remove deletes the image
+#      from Tart's cache only if the clone pulled it.
 #   3. A LaunchAgent of yours, com.mojokata.hudkata.mac-runner, runs it headless (`tart run
 #      --no-graphics`) from now on, at your login and again whenever it stops, with the Mac kept
 #      from sleeping while it runs (caffeinate -i; HUDKATA_VM_AWAKE=0 not; a closed laptop lid
@@ -160,6 +164,27 @@ install_tart() {
 
 vm_exists() { [ -x "$TART" ] && "$TART" get "$VM" >/dev/null 2>&1; }
 vm_running() { vm_exists && [ "$("$TART" get "$VM" --format json | jq -r .Running)" = true ]; }
+
+# The VM this script made, recorded in its state folder as it clones it: it configures, resizes,
+# stops and deletes no other, as a VM of the same name may be someone else's
+OWNED=$STATE/vm
+ours() { [ -f "$OWNED" ] && [ "$(cat "$OWNED")" = "$VM" ]; }
+same_vm() {
+    if [ -f "$OWNED" ] && ! ours; then
+        die "this script's VM is $(cat "$OWNED"), not $VM: run it with HUDKATA_VM=$(cat "$OWNED")"
+    fi
+}
+claim() {
+    same_vm
+    vm_exists && ! ours || return 0
+    # made by this script before it kept the record: its LaunchAgent runs it, and its key reached it
+    if [ -f "$KEY" ] && [ -f "$STATE/known_hosts" ] && [ -f "$AGENT_PLIST" ] &&
+        grep -qF "<string>$VM</string>" "$AGENT_PLIST"; then
+        echo "$VM" > "$OWNED"
+        return
+    fi
+    die "a VM $VM is there that this script didn't make, which it won't configure: set HUDKATA_VM to another name"
+}
 agent_loaded() { launchctl print "gui/$(id -u)/$AGENT" >/dev/null 2>&1; }
 
 # The runner as GitHub sees it: "ID STATUS BUSY", or nothing
@@ -215,7 +240,7 @@ agent_idle() { ! launchctl print "gui/$(id -u)/$AGENT" 2>/dev/null | grep -q '^[
 # until the VM, and the agent's shell around it, have stopped
 wait_stopped() {
     deadline=$(($(date +%s) + 150))
-    while vm_running || ! agent_idle; do
+    while { ours && vm_running; } || ! agent_idle; do
         [ "$(date +%s)" -lt "$deadline" ] || die "the VM hasn't stopped after 150 seconds"
         sleep 3
     done
@@ -226,7 +251,7 @@ vm_stop() {
         # the agent's shell stops tart gracefully when launchd stops it (below)
         launchctl bootout "gui/$(id -u)/$AGENT" || true
     fi
-    if vm_running; then "$TART" stop "$VM" || true; fi
+    if ours && vm_running; then "$TART" stop "$VM" || true; fi
     wait_stopped
 }
 
@@ -327,7 +352,7 @@ watchdog() {
     if [ -f "$log" ] && [ "$(wc -c < "$log")" -gt 1000000 ]; then : > "$log"; fi
     r=$(runner) || { say "$(date '+%F %T'): GitHub didn't answer (gh, above)"; return 0; }
     up=no
-    if vm_running; then case "$r " in *" online "*) up=yes ;; esac; fi
+    if ours && vm_running; then case "$r " in *" online "*) up=yes ;; esac; fi
     v=$(switch)
     if [ "$up" = yes ]; then
         if [ "$v" != self-hosted ]; then
@@ -607,12 +632,22 @@ setup() {
     on_this_mac
     hold # the VM may restart below
     install_tart
+    claim
     if ! vm_exists; then
         say "the VM $VM, from $IMAGE (about 27 GB to download, once)"
+        mkdir -p "$STATE"
         rm -f "$STATE/known_hosts"
+        # the image is the script's to delete (--remove) only if it pulls it now
+        pulled=
+        if list=$("$TART" list --source oci --format json 2>/dev/null) &&
+            [ "$(printf '%s' "$list" | jq -r --arg i "$IMAGE" 'any(.[]; .Name == $i)')" = false ]; then
+            pulled=yes
+        fi
         # set, even empty, it keeps tart from pruning other images from its cache for room
         TART_NO_AUTO_PRUNE='' "$TART" clone "$IMAGE" "$VM" ||
             die "tart clone failed (above): the image comes from ghcr.io"
+        echo "$VM" > "$OWNED"
+        if [ -n "$pulled" ]; then echo "$IMAGE" > "$STATE/image"; fi
     fi
     if ! vm_running; then
         if agent_loaded; then launchctl bootout "gui/$(id -u)/$AGENT"; wait_stopped; fi
@@ -646,6 +681,7 @@ setup() {
 
 status() {
     if vm_exists; then
+        echo "VM $VM: $(ours && echo "this script's" || echo "not this script's: it leaves it alone")"
         "$TART" get "$VM"
         if vm_running; then echo "IP: $("$TART" ip "$VM" 2>/dev/null || echo none yet)"; fi
     else
@@ -666,12 +702,14 @@ status() {
 }
 
 stop() {
+    same_vm
     hold
     vm_stop
     say "the VM is stopped; mac-runner.sh starts it again"
 }
 
 remove() {
+    same_vm
     hold
     if gh api "repos/$REPO/actions/variables/$TRUSTED_VAR" >/dev/null 2>&1; then
         gh api -X DELETE "repos/$REPO/actions/variables/$TRUSTED_VAR"
@@ -683,9 +721,17 @@ remove() {
     fi
     vm_stop
     rm -f "$AGENT_PLIST" "$WATCHDOG_PLIST"
-    if vm_exists; then "$TART" delete "$VM"; say "the VM $VM is deleted"; fi
-    # the downloaded image, in Tart's cache
-    if [ -x "$TART" ]; then "$TART" delete "$IMAGE" 2>/dev/null || true; fi
+    if vm_exists && ours; then
+        "$TART" delete "$VM"
+        say "the VM $VM is deleted"
+    elif vm_exists; then
+        say "the VM $VM isn't this script's: left as it is"
+    fi
+    # the image in Tart's cache, if this script pulled it
+    if [ -x "$TART" ] && [ "$(cat "$STATE/image" 2>/dev/null)" = "$IMAGE" ]; then
+        "$TART" delete "$IMAGE" 2>/dev/null || true
+        say "the image $IMAGE is deleted from Tart's cache"
+    fi
     rm -rf "$STATE"
     say "removed; a Tart of your own, if any, stays"
 }

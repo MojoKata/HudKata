@@ -196,7 +196,10 @@ keyboard-interactive login turned off once that key is in, so the image's docume
 gets no one in over the network.
 
 **Turning it off:** `scripts/mac-runner.sh --stop` (back on with `scripts/mac-runner.sh`), or
-`--remove` to take it all away; Tart itself stays if it was yours.
+`--remove` to take it all away; Tart itself stays if it was yours. The script records the VM it
+clones (`~/.hudkata-mac-runner/vm`) and configures, resizes, stops or deletes no other, stopping at a
+VM of that name it didn't make (`HUDKATA_VM` names another); `--remove` deletes the image from Tart's
+cache only if that clone pulled it, not one that was there already.
 
 ## The macOS proof of concept
 
