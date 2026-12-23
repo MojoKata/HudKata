@@ -1539,8 +1539,9 @@ impl Driver for LinuxDriver {
             .as_ref()
             .is_some_and(|o| o.area() == display.frame)
         {
-            if let Some(mut o) = self.overlay.take() {
-                let _ = o.hide(&self.x);
+            // An overlay for another display: the one there was goes, with its colormap.
+            if let Some(o) = self.overlay.take() {
+                o.destroy(&self.x);
             }
             self.overlay = Overlay::new(&self.x, display.frame).ok();
         }
