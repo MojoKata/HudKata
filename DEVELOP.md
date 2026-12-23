@@ -47,7 +47,8 @@ found by trying it, not by reading. So the order is:
    crash (R2.7, [#56](https://github.com/MojoKata/HudKata/issues/56)), reduced motion (R9.1,
    [#57](https://github.com/MojoKata/HudKata/issues/57)), and full-screen apps (R6.4,
    [#58](https://github.com/MojoKata/HudKata/issues/58)): built on Linux, where a HUD slides in over
-   one; on macOS its notice, the slide over one waiting for the final look's answer to A2.6.
+   one; on macOS a HUD goes to its own Space, built and waiting on the owner's Mac to confirm it
+   (A2.6).
 6. **Windows,** with a small proof of concept first for A3's open questions (moving once a refresh, a
    DWM thumbnail beyond the display).
 7. **The first release:** packaging and signing, with the Intel Mac app beside the Apple silicon one.
@@ -95,7 +96,9 @@ every HUD as a card in 3D, on macOS and on Linux; reduced motion (R9.1,
 [#57](https://github.com/MojoKata/HudKata/issues/57)): with the system's setting or HudKata's own on,
 a HUD fades where it is instead of sliding; and full-screen apps (R6.4,
 [#58](https://github.com/MojoKata/HudKata/issues/58)): on Linux a HUD slides in over one, and on
-macOS, while A2.6 is open, its id there shows a short notice instead. The
+macOS it goes to its own Space, which waits on the owner's Mac to confirm it; and several HUDs
+moving at once (R4.10), each HUD in one of four states moved by impulses, nothing waiting on a
+slide. The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.

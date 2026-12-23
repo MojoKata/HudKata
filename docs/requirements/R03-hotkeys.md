@@ -12,13 +12,21 @@ R3.2. **The toggle.** A HUD's id in HUD mode does what the HUD's state calls for
 | Out of sight | Slides it in, and gives it the keyboard focus |
 | Shown, with the focus | Slides it out, and gives the focus back to the window that had it before |
 | Shown, without the focus | Gives it the focus, without moving it |
-| Sliding | Reverses the slide from where it is (R4.6) |
+| On its way in or out | Turns it back, from where it is (R4.6) |
 
 R3.3. **Focus.** A HUD that slides in becomes the front window of its app, and its app the active
-one; HudKata notes the window that had the focus just before (whatever held the keyboard, a panel
-that takes it without its app becoming the active one included, as iTerm2's hotkey window does). A
-HUD that slides out, however it was told to (its id, Esc, a click on its sector, its menu), gives
-the focus back to exactly that window, if it still exists, and else to the window under it.
+one. HudKata keeps two windows to give the focus back to, each taking a move of the focus only once
+it has settled (a quarter second), whatever held the keyboard (a panel that takes it without its app
+becoming the active one included, as iTerm2's hotkey window does): the **window before HUDs**, the
+last focused window that isn't a self-hiding HUD's (one that slides out when the focus leaves it,
+R4.7, and isn't pinned); and the **last window of no HUD**, the last focused window that isn't any
+HUD's. A HUD told to go by command (its id, Esc, a click on its sector, its card, its line in the
+menu, its tab) while it has the focus gives it, as it arrives out of sight, to the window before
+HUDs if it hides itself, or to the last window of no HUD if it stays (pinned, or set to stay), if
+that window still exists. A HUD going as the focus left it (R4.7), or told to go without the focus,
+gives none back, and nor does one going once another HUD has been asked for since (R4.10). Neither
+window is ever a HUD's out of sight: when the HUD whose window is the window before HUDs goes, the
+window before HUDs becomes the last window of no HUD.
 
 R3.4. **HudKata's keys,** all after the prefix (R10.4):
 

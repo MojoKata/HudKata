@@ -58,7 +58,7 @@ These hold everywhere, and a section that seems to break one is wrong.
 | **R1** | [Platform and architecture](R01-platform-and-architecture.md) | Platforms, one app and no service, one HudKata at a time, local data, distribution |
 | **R2** | [HUDs](R02-huds.md) | What a HUD is and its id, binding a window, knowing it again, a window that has gone, unbinding, staying docked, after a restart |
 | **R3** | [Hotkeys](R03-hotkeys.md) | One prefix, as tmux has; the toggle, focus, HudKata's keys, the prefix (a double tap of Cmd, Ctrl or Option) |
-| **R4** | [The slide](R04-the-slide.md) | Edges, the path and its clip, duration and easing, docking, reversing, sliding out when the focus leaves, the frame |
+| **R4** | [The slide](R04-the-slide.md) | Edges, the path and its clip, duration and easing, docking, turning back, sliding out when the focus leaves, the frame, several at once |
 | **R5** | [Moving the window or a picture of it](R05-window-or-picture.md) | The three ways to slide, out of sight, the handover, a picture's freshness, under the HUD window |
 | **R6** | [Displays and desktops](R06-displays-and-desktops.md) | Which display, shared edges, Spaces and virtual desktops, full-screen apps, displays that go away |
 | **R7** | [Menu, settings and quitting](R07-menu-settings-quitting.md) | The menu bar or tray item, the Settings window, quitting |

@@ -20,14 +20,26 @@ R6.3.2. A HUD in view when the user goes to another Space is put away there: out
 no slide, as there's no seeing one. On macOS it is parked (R5.2) even when it's its app's only
 window, as an app can't be hidden from another Space; a minimized window is left as it is.
 
-R6.4. **Full-screen apps.** A HUD slides in over an app in full screen, on the display that app fills,
-where the platform allows; where it doesn't, the HUD's hotkey shows a short notice instead. Over it,
-the HUD takes the focus as any HUD sliding in does, and sliding out gives the focus back to the app
-(R3.3), which is left in full screen as it was. A2.6 and A4.1 say what each platform allows.
+R6.4. **Full-screen apps.** A HUD comes in with an app in full screen on its display as the platform
+allows, takes the focus as any HUD sliding in does, and, told to go, gives the focus back to the app
+(R3.3), which is left in full screen as it was. What covers its display is looked at only as a HUD
+starts in from out of sight (R4.6). A2.6 and A4.1 say what each platform allows.
 
-R6.4.1. The notice, by the HUD's edge of that display, says "HUD 1 can't slide in over a full-screen
-app", and the HUD stays out of sight. A HUD whose window had gone (R2.4) is bound to the window found
-again where it stands, with the same notice.
+- **On Linux** (X11), it slides in over the app, docked against the work area, on the display the
+  app fills.
+- **On macOS,** an app in full screen (one Accessibility says is, `AXFullScreen`) has a Space of its
+  own, where no other app's window goes: the HUD's id takes the user to the HUD's own Space and
+  slides it in there; told to go, it gives the focus back to the app, which takes the user back to
+  the app's Space. Where the HUD's Space can't be reached, its id shows the notice (R6.4.1) instead.
+- **On macOS,** a window above HudKata's own covering the display, or a display an app has captured
+  (a game, a presentation), shows nothing of HudKata's over it: the HUD's id there shows a notice
+  (R6.4.1) instead.
+
+R6.4.1. **The notices.** Where a HUD can't come in, a notice by the HUD's edge of that display says
+why, with its id, and the HUD stays out of sight: "HUD 1 can't slide in over a full-screen app:
+Mission Control keeps it on another Space", or, under a window over the display, "HUD 1 can't show
+over this app". A HUD whose window had gone (R2.4), its window found again under a window over the
+display, is bound to it where it stands, with the notice.
 
 R6.5. **A display that goes away.** When a display is unplugged, its shown HUDs move to the same edge
 of the main display, and its HUDs that are out of sight come in there next time. Plugged back in,

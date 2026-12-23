@@ -15,6 +15,12 @@ A piece that can only be shown working on a real Mac is shaped wrongly.
   slide is asked where it is *at* a time, `slide.rs`), so a test moves the clock by passing another.
 - **One way to a platform.** All the core needs of a platform goes through one `Driver` trait
   (A1.2), and a fake driver, whose windows are records, runs the core's tests.
+- **A HUD's states are a table.** What each impulse does in each of a HUD's states (R4.10) is
+  plain functions of their own (`toggle.rs`), whose tests go through every state and impulse; the
+  manager's tests give every impulse to a HUD in every state through the fake driver and check
+  where it is once given and once arrived, so the manager follows the table. Nothing waits on a
+  slide: the fake's clock moves only when a test moves it, so a test turns a HUD back part way, or
+  moves two at once, by giving the impulse at the time it names.
 - **Thin drivers.** A driver (`crates/macos`, later Linux's and Windows') holds the system calls and
   the glue between them. Logic in it moves to the core: choosing the window whose frame is nearest
   and the display it is on is `geometry.rs`'s, which the macOS still only feeds. What is truly one
@@ -176,7 +182,9 @@ its `ci` job is the one check the master branch requires.
   and shows the window at once; with Reduce motion on, and then with KDE's animations at Instant
   (`kdeglobals`, as its System Settings writes it), HUD 1's id fades it out and in where it is, its
   picture in the overlay, watched from a connection of the test's own, only ever over its frame and
-  seen part way faded (R9.1); Start at login stays on
+  seen part way faded (R9.1), and, pressed again while it fades out (HudKata started with fades a
+  second long, `HUDKATA_TEST_FADE_MS`), turns it back in from the alpha it has, where it was (R4.6);
+  Start at login stays on
   as the autostart entry made elsewhere says; a title pattern saved is taken, set by hand; a tray
   started after HudKata (the test plays KDE's StatusNotifierWatcher on D-Bus) hears it register, with
   HudKata's icon and title, and its menu lists HUD 1, Settings… and Quit HudKata, HUD 1's row sliding

@@ -103,7 +103,7 @@ which R8.1 tells the user. `CGWindowListCreateImage` is gone in macOS 15.
 - **No live picture.** A hidden or minimized window can't be captured at all, so there's nothing live
   to show while it is out; the still taken as it goes is the picture (R5.1, 3; R5.4).
 
-A2.5. **The overlay.** An `NSPanel` per display: borderless, non-activating, ignoring the mouse, on
+A2.5. **The overlay.** An `NSPanel` for each HUD's picture, over its display: borderless, non-activating, ignoring the mouse, on
 every Space and over full-screen apps (`canJoinAllSpaces`, `fullScreenAuxiliary`), covering the
 display below the menu bar, at the level just below the Dock's: above other windows, below the menu
 bar and the Dock, as a real window is. (Above the Dock, a picture covered the Dock's edge where the
@@ -112,11 +112,10 @@ from under the menu bar (R4.2.2) and under the Dock. Sliding out (R4.2.3), the p
 level instead, ordered just above the HUD's window by its number (`order(.above, relativeTo:)`, which
 takes another app's window), so it lies under whatever covers that window. The picture is a `CALayer`, and the slide a Core
 Animation animation of its position, run by the window server: about 60 frames a second on the
-runners' 60 Hz display. Reversed (R4.6), the running animation is taken off with the layer left where
-its presentation shows it, and the new one starts from there. While it runs the core's wait hands
-on the app's own events (`nextEventMatchingMask:` and `sendEvent:`, as the event loop would), so the
-keys in HUD mode, clicks on HudKata's windows and the event monitors (the prefix) post what the
-slide looks at.
+runners' 60 Hz display. Each HUD's panel slides on its own, so several move at once (R4.10), and
+nothing waits on one: the app's event loop runs on, and a timer tells the core it has arrived.
+Turned back (R4.6), the running animation is taken off with the layer left where its presentation
+shows it, and the new one starts from there.
 
 - **The handover can't be seen.** The picture without its shadow over the window changed 0–8
   pixels (frames compared at 256 wide, below the menu bar) for TextEdit, Safari and Electron; over
@@ -137,9 +136,9 @@ slide looks at.
   picture over the window, the window out of sight under it, then the picture's layer's opacity
   animated to clear where the window was; coming in, the picture clear where the window comes,
   its opacity animated to whole, then the window back under it and the picture gone. Core Animation
-  runs it, 100 ms, easing as the slide would, and the core waits on it as on a slide, so the HUD's
-  id reverses it (R4.6): the running animation taken off with the opacity its presentation shows, a
-  new one started from there in the share of 100 ms the alpha back is. The system's setting is
+  runs it, 100 ms, easing as the slide would, and it turns back as a slide does (R4.6): the running
+  animation taken off with the opacity its presentation shows, a new one started from there in the
+  share of 100 ms the alpha left is. The system's setting is
   `NSWorkspace.accessibilityDisplayShouldReduceMotion`, read as HudKata starts and again at each
   `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`, and told to the core
   (`crates/macos/src/monitors.rs`). The rolodex under reduced motion lays its cards out in their new
@@ -147,10 +146,10 @@ slide looks at.
 
 A2.6. **Spaces and full screen.** There is no public way to move another app's window to the Space
 the user is on, and the private one no longer works for apps other than the Dock. So a HUD's window
-stays on its own Space (R6.3.1). What a HUD does when the user is in a full-screen app (R6.4) is for
-the final look on a Mac to find: the overlay can show there, but the real window might not. Until it
-answers ([#39](https://github.com/MojoKata/HudKata/issues/39), #48's 24.3), HudKata takes it as not
-allowed, and a HUD's id there shows R6.4.1's notice.
+stays on its own Space (R6.3.1). Nor can it go to a full-screen app's Space, which is that app's
+alone, so with one on its display a HUD shows on its own Space instead, the user taken there (R6.4).
+That is built, and waits on the owner's Mac to show it works
+([#39](https://github.com/MojoKata/HudKata/issues/39), #48's 24.3).
 
 - **Whether a window is on the user's Space:** it is in the window server's on-screen list
   (`CGWindowListCopyWindowInfo`), by its number, or else by its app and frame. A press slides a shown
@@ -164,14 +163,24 @@ allowed, and a HUD's id there shows R6.4.1's notice.
   would hide them. The picture for its next slide in is of the window alone, without its shadow.
 - **Closing HUD mode** gives the focus back only to a window on the user's Space, as activating its app
   would go to another.
-- **An app in full screen** (R6.4, `full_screen` in `crates/macos/src/driver.rs`): a display shows
-  one when the window server's front-most app window on it (level 0, not HudKata's) fills it, menu
-  bar and all, and Accessibility says that window is in full screen (`AXFullScreen`), on a Space of
-  its own. A window an app makes fill the display some other way (a full screen of its own, on the
-  desktop's Space) isn't one: a HUD slides over it as over any window. With one on its display, a
-  HUD's id shows the notice rather than taking the user to the HUD's Space, and the HUD stays out of
-  sight; sliding in over it waits for the final look's answer, and whether, once it allows, the
-  HUD's window is moved to that Space or shown there as the overlay is.
+- **An app in full screen** (R6.4, `cover` in `crates/macos/src/driver.rs`): a display shows one
+  when the window server's front-most app window on it (level 0, not HudKata's, its middle on the
+  display) is of an app Accessibility says has a window there in full screen (`AXFullScreen`), on a
+  Space of its own: the app's own word, never the window's size, so a window an app makes fill the
+  display some other way (a full screen of its own, on the desktop's Space) isn't one, and a HUD
+  slides over it as over any window. With one on its display, a HUD's id, sending it in from out of
+  sight, takes the user to the HUD's own Space: an only window, out of sight with its app hidden, is
+  parked first (A2.3), so its app can be shown there with the window still out of sight; then the
+  window is raised and its app activated, and macOS goes to its Space, the user there once the
+  window is on the screen (1.5 s at most). The picture slides in there, the overlay being on every
+  Space. Told to go by command, the HUD gives the focus back to the app in full screen (R3.3), and
+  macOS takes the user back to its Space. Not there in time, the notice says Mission Control keeps
+  the HUD on another Space (R6.4.1), and the HUD stays out of sight.
+- **Over the display** (R6.4, `cover`): a display an app has captured (`CGDisplayIsCaptured`, which
+  Apple marks deprecated with nothing in its place), or a window above HudKata's own level (just
+  below the Dock's, A2.5) covering it that isn't the system's own (the Dock draws itself in one
+  display-sized window at its level, A2.10; nor the Window Server's, Control Center's, Notification
+  Center's): nothing of HudKata's shows over it, so a HUD's id there shows R6.4.1's other notice.
 
 A2.7. **Signing.** macOS ties a grant of Accessibility or Screen Recording to the app's signature.
 An ad-hoc signature changes with each build, so each update would lose the grants; HudKata is signed

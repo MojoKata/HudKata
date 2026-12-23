@@ -35,18 +35,27 @@ R4.5. **Smooth.** A slide draws a frame at each of the display's refreshes, and 
 in each frame follows the easing curve from the slide's start time, so a late frame never slows the
 slide down. A way of sliding (R5.1) that can't keep up for a window is not used for it.
 
-R4.6. **Reversing.** The hotkey pressed during a slide reverses it from where the window is, taking
-the time that is left in proportion to the distance.
+R4.6. **Turning back.** A HUD on its way in or out turns back when it is sent the other way (R4.10):
+by its id, its sector, its card or its line in the menu (R3.2); by Esc, or the suggestion to go
+(R4.7), on its way in; by a window found again (R2.4) on its way out. It turns back from where its
+picture is, never jumping, taking the HUD's duration (R4.3) times the distance left; a fade (R9.1)
+the same, from the alpha it has, in that share of 100 ms. What comes of a move (its window in view
+again, or out of sight in its corner and out of the taskbar; the focus; its frame; an edge chosen
+meanwhile, R4.1) is done only as it arrives, shown or out of sight, so a HUD turned back before
+then has done none of it: one turned back on its way in never showed its window nor took the
+focus. What covers its display (R6.4) is looked at only as a HUD starts in from out of sight, never
+as it turns back.
 
 R4.7. **Sliding out when the focus leaves.** A shown HUD slides out when the focus leaves its window,
-for another of its app's windows or another app, once the focus has settled (a quarter second). That
-includes another app's panel taking the keyboard without that app becoming the active one, as
-iTerm2's hotkey window does. The HUD window pressed, HUD mode or the id picker (R10.6) taking the
-keyboard doesn't count: the HUD stays in view until they close, and the focus is judged then; nor
-does the focus moving in the 600 ms after the HUD slid in or the user changed Space, while the
-system settles it. A HUD that slides out this way gives no focus back (R3.3): the focus has gone
-where the user put it, another HUD brought in over it included (the owner, Dec 22). **Slide out
-when the focus leaves** turns it off for a HUD.
+for another of its app's windows or another app, once the focus has settled (a quarter second): the
+focus leaving suggests it go (R4.10). That includes another app's panel taking the keyboard without
+that app becoming the active one, as iTerm2's hotkey window does. The HUD window pressed, HUD mode
+or the id picker (R10.6) taking the keyboard doesn't count: the HUD stays in view until they close,
+and the focus is judged then; nor does the focus moving in the 600 ms after the HUD slid in or the
+user changed Space, while the system settles it, unless HudKata moved it (HUD mode giving the focus
+back to the window it was opened from, say), which counts at once. A HUD that slides out this way,
+or as another HUD is brought in (R4.10), gives no focus back (R3.3): the focus has gone where the
+user put it (the owner, Dec 22). **Slide out when the focus leaves** turns it off for a HUD.
 Pinning a HUD (R4.9, R10.3) turns it off until the pin is taken away, through every slide in and out
 by other means; taking the pin away judges the focus at once.
 
@@ -71,3 +80,21 @@ leaves, before any slide out (R4.7), and comes back with the focus. A pinned HUD
 the focus, just above its own window among the others, so a window in front of the HUD covers its
 frame too, and the tab is there to click. The frame goes as the HUD slides out
 (`docs/mockups/hud-mode`, 4).
+
+R4.10. **Several at once.** Each HUD is out of sight, on its way in, shown, or on its way out, and
+moves on its own: several HUDs move at once, each at its own pace, and while they do, HUD mode, the
+rolodex and their timers work as ever, a moving HUD's card showing its latest picture (R10.7). What
+is asked of a HUD is one of four things:
+
+| Asked | Out of sight | On its way in | Shown | On its way out |
+|---|---|---|---|---|
+| **Show** | Slides in | Comes on | Takes the focus | Turns back in (R4.6) |
+| **Hide** | Stays out | Turns back out (R4.6) | Slides out | Goes on |
+| **Toggle** | Slides in | Turns back out | Slides out with the focus, else takes it (R3.2) | Turns back in |
+| **The suggestion to go** | Stays out | Turns back out | Slides out | Goes on |
+
+A HUD's id, its sector, its card and its line in the menu toggle it; Esc hides it (R10.4); a window
+found again (R2.4) shows it; the focus leaving it suggests it go (R4.7), which a HUD that stays
+(pinned, or set to stay when the focus leaves) ignores. One HUD is active at a time: a HUD told to
+show suggests to every other one shown or on its way in that it go. HUDs that stay come in
+together, and of those, the one asked for last has the focus, whichever arrives first.
