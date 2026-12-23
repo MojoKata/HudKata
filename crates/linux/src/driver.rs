@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, SectorView,
-    Timer, Window, WindowRef,
+    Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    SectorView, Timer, Window, WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -31,6 +31,7 @@ use crate::hudwindow::{self, DROPS, HudWindow};
 use crate::keys::{Keys, Raw};
 use crate::overlay::{self, Held, Overlay};
 use crate::panel::Panel;
+use crate::rolodex::{self, Card, RolodexUi};
 use crate::slide::FRAME;
 use crate::views;
 use crate::x::X;
@@ -44,6 +45,8 @@ enum Due {
     Label(HudId, u64),
     /// The next frame of the picker's pulse (R10.6).
     Pulse,
+    /// The next frame of the rolodex's roll (R10.7).
+    Roll,
 }
 
 /// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
@@ -217,6 +220,9 @@ pub struct LinuxDriver {
     picker_hovered: Option<HudId>,
     picker_since: Instant,
     frames: HashMap<HudId, Panel>,
+    rolodex: Option<RolodexUi>,
+    /// Apps' icons as last seen, by their class: for a HUD whose window has gone (R10.7).
+    icons: HashMap<String, hudwindow::Icon>,
     notice: Option<Panel>,
     menu: Option<Menu>,
     grab: Option<Grab>,
@@ -287,6 +293,8 @@ impl LinuxDriver {
             picker_hovered: None,
             picker_since: Instant::now(),
             frames: HashMap::new(),
+            rolodex: None,
+            icons: HashMap::new(),
             notice: None,
             menu: None,
             grab: None,
@@ -328,6 +336,14 @@ impl LinuxDriver {
                     if self.picker.is_some() {
                         self.draw_picker();
                         after(PULSE_FRAME, Due::Pulse);
+                    }
+                }
+                Due::Roll => {
+                    if let Some(r) = self.rolodex.as_mut() {
+                        let _ = r.show(&self.x, &mut self.fonts);
+                        if r.rolling() {
+                            after(FRAME, Due::Roll);
+                        }
                     }
                 }
             }
@@ -526,11 +542,15 @@ impl LinuxDriver {
         }
         let hud = self.hud_window.as_ref().map(|h| h.window());
         let picker = self.picker.as_ref().map(|(p, _)| p.window);
+        let rolo = self.rolodex.as_ref().map(|r| r.windows());
+        let on_rolo = |w: XWindow| rolo.is_some_and(|(a, b)| w == a || w == b);
         match e {
             XEvent::KeyPress(k) if self.keys.is_prefix_key(k.detail) => vec![],
             XEvent::KeyPress(k) => {
                 let press = self.keys.press(k.detail, u16::from(k.state));
-                if picker.is_some() {
+                if rolo.is_some() {
+                    vec![Event::RolodexKey(press)]
+                } else if picker.is_some() {
                     vec![Event::PickerKey(press)]
                 } else if self.mode_open {
                     vec![Event::ModeKey(press)]
@@ -538,6 +558,18 @@ impl LinuxDriver {
                     vec![]
                 }
             }
+            // The wheel rolls: away from the viewer back, toward forward (R10.7).
+            XEvent::ButtonPress(b) if on_rolo(b.event) => match b.detail {
+                4 => vec![Event::RolodexScroll(-1)],
+                5 => vec![Event::RolodexScroll(1)],
+                _ => vec![],
+            },
+            XEvent::ButtonRelease(b) if on_rolo(b.event) && b.detail == 1 => {
+                let at = (b.root_x as f64, b.root_y as f64);
+                let card = self.rolodex.as_ref().and_then(|r| r.hit(at));
+                vec![Event::RolodexClick(card)]
+            }
+            XEvent::ButtonRelease(b) if on_rolo(b.event) => vec![],
             XEvent::ButtonPress(b) if Some(b.event) == hud => {
                 if b.detail == 3 {
                     let at = (b.event_x as f64, b.event_y as f64);
@@ -667,6 +699,9 @@ impl LinuxDriver {
                         // A click elsewhere gave another window the focus: as the Mac's HUD window
                         // resigning the keyboard (R10.5).
                         out.push(Event::HudWindowResigned);
+                    }
+                    if rolo.is_some() && now != before {
+                        out.push(Event::RolodexResigned);
                     }
                     return out;
                 }
@@ -858,6 +893,23 @@ impl LinuxDriver {
             views::picker(&mut self.fonts, view.current, &view.used, hovered, pulse)
         {
             let _ = panel.show(&self.x, &canvas);
+        }
+    }
+
+    /// An app's icon: from its window while it has one, kept by its class; its window gone, the one
+    /// kept for its class (R10.7).
+    fn icon_for(&mut self, app: Option<Pid>, class: Option<&str>) -> Option<hudwindow::Icon> {
+        let live = app
+            .and_then(|a| self.clients_of(a).first().copied())
+            .and_then(|w| Some((self.x.icon(w)?, self.class(w))));
+        match live {
+            Some((icon, class)) => {
+                if let Some(c) = class {
+                    self.icons.insert(c, icon.clone());
+                }
+                Some(icon)
+            }
+            None => class.and_then(|c| self.icons.get(c).cloned()),
         }
     }
 
@@ -1107,6 +1159,15 @@ impl Driver for LinuxDriver {
     fn unwatch(&mut self, w: WindowRef) {
         self.watched.retain(|_, r| *r != w);
     }
+    fn mouse_at(&self) -> (f64, f64) {
+        self.x
+            .conn
+            .query_pointer(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|p| (p.root_x as f64, p.root_y as f64))
+            .unwrap_or((0.0, 0.0))
+    }
     fn mouse_down(&self) -> bool {
         self.x
             .conn
@@ -1265,17 +1326,16 @@ impl Driver for LinuxDriver {
     }
     fn open_mode(&mut self, sectors: Vec<SectorView>) {
         self.hints = sectors.iter().map(|s| (s.id, s.hint.clone())).collect();
-        let views: Vec<hudwindow::SectorView> = sectors
-            .iter()
-            .map(|s| hudwindow::SectorView {
+        let mut views = Vec::with_capacity(sectors.len());
+        for s in &sectors {
+            // Kept by its app's class too, for the rolodex once its window has gone (R10.7).
+            let icon = s.app.and_then(|a| self.icon_for(Some(a), None));
+            views.push(hudwindow::SectorView {
                 id: s.id,
                 sector: s.sector,
-                icon: s
-                    .app
-                    .and_then(|a| self.clients_of(a).first().copied())
-                    .and_then(|w| self.x.icon(w)),
-            })
-            .collect();
+                icon,
+            });
+        }
         self.mode = views;
         self.mode_open = true;
         self.hovered = None;
@@ -1336,6 +1396,79 @@ impl Driver for LinuxDriver {
             let _ = p.hide(&self.x);
             let _ = self.x.conn.destroy_window(p.window);
             if !self.mode_open {
+                self.ungrab_keyboard();
+            }
+        }
+    }
+    fn open_rolodex(&mut self, view: RolodexView) {
+        self.close_rolodex();
+        let stage = hudkata_core::rolodex::Stage::on(view.display.frame);
+        let mut cards = Vec::with_capacity(view.cards.len());
+        for c in &view.cards {
+            let held = c
+                .picture
+                .and_then(|(p, _)| self.pictures.get(&p.0).copied());
+            let look = held.and_then(|h| {
+                let rect = stage.fitted(Some((h.size.0 as f64, h.size.1 as f64)));
+                let image = self
+                    .x
+                    .conn
+                    .get_image(
+                        x11rb::protocol::xproto::ImageFormat::Z_PIXMAP,
+                        h.pixmap,
+                        0,
+                        0,
+                        h.size.0,
+                        h.size.1,
+                        !0,
+                    )
+                    .ok()?
+                    .reply()
+                    .ok()?;
+                rolodex::picture_look(&image.data, h.size, h.depth != 32, rect).map(|l| (l, rect))
+            });
+            let (look, rect) = match look {
+                Some(l) => l,
+                None => {
+                    let rect = stage.fitted(None);
+                    let icon = self.icon_for(c.app, c.bundle.as_deref());
+                    let Some(look) = rolodex::icon_look(c.id, icon.as_ref(), rect) else {
+                        continue;
+                    };
+                    (look, rect)
+                }
+            };
+            cards.push(Card {
+                id: c.id,
+                look,
+                rect,
+            });
+        }
+        match RolodexUi::open(
+            &self.x,
+            &mut self.fonts,
+            view.display.frame,
+            cards,
+            view.selected,
+        ) {
+            Ok(r) => {
+                self.grab_keyboard(r.windows().0);
+                self.rolodex = Some(r);
+            }
+            Err(e) => eprintln!("HudKata: no rolodex: {e}"),
+        }
+    }
+    fn roll_rolodex(&mut self, by: i32) {
+        if let Some(r) = self.rolodex.as_mut() {
+            r.roll(by);
+            let _ = r.show(&self.x, &mut self.fonts);
+            after(FRAME, Due::Roll);
+        }
+    }
+    fn close_rolodex(&mut self) {
+        if let Some(r) = self.rolodex.take() {
+            r.close(&self.x);
+            if !self.mode_open && self.picker.is_none() {
                 self.ungrab_keyboard();
             }
         }

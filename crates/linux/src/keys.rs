@@ -151,6 +151,8 @@ impl Keys {
             0xff54 => Key::Down,
             0xff51 => Key::Left,
             0xff53 => Key::Right,
+            // Tab, and Shift+Tab's own keysym (ISO_Left_Tab).
+            0xff09 | 0xfe20 => Key::Tab,
             0x20..=0x7e => Key::Char(char::from(s as u8)),
             _ => Key::Other,
         };

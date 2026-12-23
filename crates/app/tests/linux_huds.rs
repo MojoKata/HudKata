@@ -33,6 +33,12 @@ mod linux {
     const ONE: u32 = 0x31;
     const ALT_L: u32 = 0xffe9;
     const SCROLL_LOCK: u32 = 0xff14;
+    const DOWN: u32 = 0xff54;
+    const TAB: u32 = 0xff09;
+    const SHIFT_L: u32 = 0xffe1;
+    const ESCAPE: u32 = 0xff1b;
+    const BACKSPACE: u32 = 0xff08;
+    const TWO: u32 = 0x32;
     const SETTINGS: &str = "HudKata Settings";
 
     struct Run {
@@ -514,6 +520,8 @@ mod linux {
             );
         }
 
+        rolodex(&mut run, &x, &dir, w);
+
         // R7.2: Settings… in the HUD window's menu opens the Settings window, drawn; chosen again, the
         // same window comes to the front. Start at login was turned on elsewhere: its box says so.
         let entry = dir.join("config/autostart/hudkata.desktop");
@@ -770,6 +778,219 @@ mod linux {
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-huds.json"), out);
         if run.passed { 0 } else { 1 }
+    }
+
+    /// Shift+TAB, as a keyboard would: Shift held while TAB is tapped.
+    fn shift_tab(x: &X) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xtest::ConnectionExt as _;
+        let Some(shift) = keys::code_of(x, SHIFT_L) else {
+            return;
+        };
+        let _ = x.conn.xtest_fake_input(2, shift, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
+        sleep(60);
+        tap(x, TAB);
+        let _ = x.conn.xtest_fake_input(3, shift, 0, x.root, 0, 0, 0);
+        let _ = x.conn.flush();
+        sleep(60);
+    }
+
+    /// The window of HudKata's named `name`, mapped, if one is.
+    fn named(x: &X, name: &str) -> Option<Window> {
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, MapState};
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.into_iter().find(|c| {
+            let mapped = x
+                .conn
+                .get_window_attributes(*c)
+                .ok()
+                .and_then(|a| a.reply().ok())
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE);
+            let title = x
+                .conn
+                .get_property(false, *c, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 64)
+                .ok()
+                .and_then(|p| p.reply().ok())
+                .map(|p| p.value);
+            mapped && title.as_deref() == Some(name.as_bytes())
+        })
+    }
+
+    fn rolodex_state(run: &Run) -> Value {
+        run.state()["rolodex"].clone()
+    }
+
+    /// R10.7: the rolodex, with a second HUD (another KWrite, at the bottom, slid out): the prefix and
+    /// TAB show every HUD a card, HUD 1 selected, drawn (kept as `rolodex.png`); ↓, Shift+TAB and TAB
+    /// roll it; Enter slides in the HUD selected; Esc, and a click outside the cards, close it; a click
+    /// on a card chooses it. Then HUD 2 is given back, and HUD 1 is in view again, as before.
+    fn rolodex(run: &mut Run, x: &X, dir: &Path, w: Window) {
+        use hudkata_core::rolodex::Stage;
+        let note = dir.join("second.txt");
+        std::fs::write(&note, "A second HudKata test window.\n").expect("the second note");
+        let before = x.clients();
+        let mut second = Command::new("kwrite")
+            .arg(&note)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a second KWrite starts");
+        let w2 = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while Instant::now() < end && found.is_none() {
+                found = x.clients().into_iter().find(|c| !before.contains(c));
+                sleep(50);
+            }
+            found
+        };
+        run.check("a second KWrite's window", w2.is_some(), json!(null));
+        let Some(w2) = w2 else {
+            let _ = second.kill();
+            return;
+        };
+        let _ = x.move_to(w2, 500, 400);
+        sleep(300);
+        let _ = x.activate(w2);
+        sleep(400);
+        prefix(x);
+        tap(x, DOWN);
+        let bound = run.until(|r| r.hud("2")["bound"] == true && r.hud("2")["edge"] == "bottom");
+        let _ = run.until(|r| r.state()["picking"] == "2");
+        tap(x, RETURN);
+        let _ = run.until(|r| r.state()["picking"].is_null());
+        sleep(600);
+        let _ = x.activate(w2);
+        sleep(300);
+        prefix(x);
+        tap(x, TWO);
+        let out = run.until(|r| r.hud("2")["shown"] == false);
+        run.check(
+            "↓ binds a second KWrite as HUD 2, and its id slides it out",
+            bound && out,
+            run.hud("2"),
+        );
+
+        sleep(600);
+        prefix(x);
+        tap(x, TAB);
+        let open = run.until(|r| {
+            let s = rolodex_state(r);
+            s["cards"] == json!(["1", "2"]) && s["selected"] == "1"
+        });
+        let panel = {
+            let end = Instant::now() + CEILING;
+            let mut p = named(x, hudkata_linux::rolodex::NAME);
+            while p.is_none() && Instant::now() < end {
+                sleep(100);
+                p = named(x, hudkata_linux::rolodex::NAME);
+            }
+            p
+        };
+        sleep(300);
+        let picture = panel.and_then(|p| hudkata_linux::picture::shown(x, p).ok());
+        if let Some(p) = &picture {
+            let _ = p.save_png(&dir.join("rolodex.png"));
+        }
+        run.check(
+            "the prefix and TAB show the rolodex: every HUD a card, HUD 1 selected, drawn",
+            open && !run.state()["modeOpen"].as_bool().unwrap_or(true)
+                && picture.as_ref().is_some_and(|p| p.colors(64) > 16),
+            json!({ "rolodex": rolodex_state(run), "panel": panel, "size": picture.as_ref().map(|p| [p.size.0, p.size.1]), "colors": picture.as_ref().map(|p| p.colors(64)) }),
+        );
+        tap(x, DOWN);
+        let down = run.until(|r| rolodex_state(r)["selected"] == "2");
+        shift_tab(x);
+        let back = run.until(|r| rolodex_state(r)["selected"] == "1");
+        tap(x, TAB);
+        let on = run.until(|r| rolodex_state(r)["selected"] == "2");
+        run.check(
+            "↓ rolls on, Shift+TAB back, TAB on, round the deck",
+            down && back && on,
+            rolodex_state(run),
+        );
+        sleep(400);
+        tap(x, RETURN);
+        let closed = run.until(|r| r.state()["rolodex"].is_null());
+        let shown = run.until(|r| r.hud("2")["shown"] == true)
+            && run.until(|_| frame(x, w2).is_some_and(|f| f.x < x.size.0 as f64));
+        run.check(
+            "Enter closes it and slides in the HUD selected",
+            closed && shown && named(x, hudkata_linux::rolodex::NAME).is_none(),
+            json!({ "hud": run.hud("2"), "frame": format!("{:?}", frame(x, w2)) }),
+        );
+
+        sleep(600);
+        prefix(x);
+        tap(x, TAB);
+        let open = run.until(|r| !r.state()["rolodex"].is_null());
+        tap(x, ESCAPE);
+        let esc = run.until(|r| r.state()["rolodex"].is_null());
+        sleep(400);
+        prefix(x);
+        tap(x, TAB);
+        let again = run.until(|r| !r.state()["rolodex"].is_null());
+        click(x, (20.0, x.size.1 as f64 / 2.0));
+        let outside = run.until(|r| r.state()["rolodex"].is_null());
+        run.check(
+            "Esc closes it, and so does a click outside the cards, nothing slid",
+            open && esc && again && outside && run.hud("2")["shown"] == true,
+            json!({ "hud": run.hud("2"), "rolodex": rolodex_state(run) }),
+        );
+
+        // A click on HUD 2's card, behind HUD 1's: its top left shows past it.
+        sleep(400);
+        let _ = x.activate(w2);
+        sleep(300);
+        prefix(x);
+        tap(x, TAB);
+        let _ = run.until(|r| rolodex_state(r)["selected"] == "1");
+        sleep(300);
+        let stage = Stage::on(hudkata_core::geometry::Rect::new(
+            0.0,
+            0.0,
+            x.size.0 as f64,
+            x.size.1 as f64,
+        ));
+        // Its picture is its window's, frame and all, as large as fits its box, on the box's bottom.
+        let size = frame(x, w2).map(|f| (f.w, f.h));
+        let r = stage.fitted(size);
+        let q = stage.quad(&stage.pose(1.0), r);
+        let on_two = stage.project(&stage.pose(1.0), r.x + 20.0, r.y + r.h - 20.0);
+        click(x, on_two);
+        let chose = run.until(|r| r.state()["rolodex"].is_null());
+        let toggled = run.until(|r| r.hud("2")["shown"] == false);
+        run.check(
+            "a click on a card chooses it: HUD 2, with the focus, slides out",
+            chose && toggled,
+            json!({ "at": on_two, "quad": q, "hud": run.hud("2") }),
+        );
+
+        // HUD 2 back in, given back; HUD 1 in view, as before.
+        sleep(600);
+        prefix(x);
+        tap(x, TWO);
+        let _ = run.until(|r| r.hud("2")["shown"] == true);
+        sleep(600);
+        prefix(x);
+        tap(x, BACKSPACE);
+        let gone = run.until(|r| r.hud("2").is_null());
+        let _ = second.kill();
+        let _ = second.wait();
+        sleep(400);
+        if run.hud("1")["shown"] == false {
+            prefix(x);
+            tap(x, ONE);
+            let _ = run.until(|r| r.hud("1")["shown"] == true);
+        }
+        let _ = x.activate(w);
+        sleep(600);
+        run.check(
+            "HUD 2 given back, HUD 1 in view again",
+            gone && run.hud("1")["shown"] == true,
+            json!({ "huds": run.state()["huds"] }),
+        );
     }
 
     /// Asks `pid` to quit, as logging out does (SIGTERM).
