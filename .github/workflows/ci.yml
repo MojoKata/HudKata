@@ -8,7 +8,7 @@
 # owner's VMs: as scripts/mac-runner.sh writes them, below), so each is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
 # run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`,
-# on a push to master that changes the Rust app: that .dmg as the draft pre-release `dev`
+# on a push to master with the Rust app changed since the draft's own commit: that .dmg as the draft pre-release `dev`
 # (packaging/release-dev.sh). `linux`: the X11 calls of A4.1 on Ubuntu 22.04, with KWin on a virtual
 # display (scripts/linux-session.sh). `linux-mint`: the same on Linux Mint 27 with KDE Plasma 6.6's
 # KWin on X11, in a container (scripts/linux.sh, HUDKATA_DISTRO=mint27). `ci` is the one check the
@@ -314,17 +314,22 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Whether the Rust app changed
+      # against the commit the dev draft was built from, not the push before this one: a push whose
+      # run failed (a Mac with no runner) leaves the draft behind, and the next push must still catch up
+      - name: Whether the Rust app changed since the dev draft
         id: changed
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           paths="crates Cargo.toml Cargo.lock rust-toolchain.toml packaging LICENSE"
-          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
-              [ -n "$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- $paths)" ]; then
+          built=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '[.[] | select(.tag_name == "dev" and .draft)][0].target_commitish // empty' || true)
+          echo "the dev draft is of ${built:-nothing}"
+          if [ -z "$built" ] || ! git cat-file -e "$built^{commit}" 2>/dev/null ||
+              [ -n "$(git diff --name-only "$built" "$GITHUB_SHA" -- $paths)" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
-            echo "app=false" >> "$GITHUB_OUTPUT"; echo "the Rust app didn't change: the dev draft stays"
+            echo "app=false" >> "$GITHUB_OUTPUT"; echo "the Rust app didn't change since: the dev draft stays"
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.changed.outputs.app == 'true'
