@@ -1037,6 +1037,8 @@ impl LinuxDriver {
         let area = self.area();
         let x = (self.pointer.0 - w - 6.0).clamp(area.x + 4.0, area.x + area.w - w - 4.0);
         let y = (self.pointer.1 - h - 14.0).clamp(area.y + 4.0, area.y + area.h - h - 4.0);
+        // One label at a time: one showing goes with its panel, never left behind by the new one.
+        self.hide_label();
         if let Ok(p) = Panel::new(&self.x, Rect::new(x, y, w, h), false) {
             let _ = p.show(&self.x, &canvas);
             self.label = Some(p);
@@ -1539,8 +1541,9 @@ impl Driver for LinuxDriver {
             .as_ref()
             .is_some_and(|o| o.area() == display.frame)
         {
-            if let Some(mut o) = self.overlay.take() {
-                let _ = o.hide(&self.x);
+            // An overlay for another display: the one there was goes, with its colormap.
+            if let Some(o) = self.overlay.take() {
+                o.destroy(&self.x);
             }
             self.overlay = Overlay::new(&self.x, display.frame).ok();
         }

@@ -18,7 +18,12 @@ slide.
   the frames and tabs, the notices) are X11 windows with a 32-bit visual, so they can be clear where
   nothing is drawn, the compositor blending them. HudKata draws them in Rust: `tiny-skia` for shapes,
   `cosmic-text` for text, with the system's fonts, put on the window through `x11rb`. No C library to
-  carry in the AppImage (A1.1).
+  carry in the AppImage (A1.1). Each window has a colormap of its own, for its visual (the overlay's
+  picture too, for its window's), and a panel a graphics context; the X server keeps them, and the
+  pixmaps and XRender pictures HudKata makes, for as long as HudKata is connected unless they're
+  freed. So each is freed once, as its window is destroyed (`Panel::destroy`, `Overlay::destroy`, a
+  picture as it's taken away) or as soon as it's no longer needed, and also when making it fails part
+  way; HudKata quitting closes its connection, and the X server frees the rest with it.
 - **What KWin does** (Plasma 5.24 on X11, `crates/linux/tests/x11_calls.rs`, Dec 21): it moves a
   window wherever it's asked, past every edge of the display, so X11 has no walls (A2.2's macOS
   has); minimizing hides a window and activating it as a pager shows it again, where it was, with the
