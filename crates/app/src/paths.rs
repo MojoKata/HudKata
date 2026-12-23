@@ -1,9 +1,10 @@
 //! Where HudKata keeps its things (R1.4), on each platform, each file with one writer: its HUDs
 //! (`huds.json`, the running HudKata's); its settings (`settings.json`, the Settings window's, which
 //! HudKata only reads); the changes to HUDs asked for in the Settings window (`requests/`, a file for
-//! each save, which HudKata takes); and, while it runs, its process id (`hudkata.pid`), by which the
-//! Settings window tells it to read them. `HUDKATA_STORE` puts the HUDs' file elsewhere (the
-//! end-to-end tests), the rest beside it.
+//! each save, which HudKata takes); the windows it has out of sight (`out-of-sight.json`, R2.7; on
+//! Linux one for each X display, `out-of-sight_0.json` for `:0`, as one HudKata runs on each); and,
+//! while it runs, its process id (`hudkata.pid`), by which the Settings window tells it to read them.
+//! `HUDKATA_STORE` puts the HUDs' file elsewhere (the end-to-end tests), the rest beside it.
 
 use std::path::PathBuf;
 
@@ -44,6 +45,28 @@ fn beside(name: &str) -> PathBuf {
 /// The settings' file.
 pub fn settings() -> PathBuf {
     beside("settings.json")
+}
+
+/// The windows HudKata has out of sight, each with how to bring it back (R2.7): on Linux, those of the
+/// X display it runs on, as a HudKata runs on each (R1.3); on macOS, the user's.
+pub fn out_of_sight() -> PathBuf {
+    beside(&out_of_sight_name(&display_part(
+        std::env::var("DISPLAY").ok().as_deref(),
+    )))
+}
+
+fn out_of_sight_name(display: &str) -> String {
+    format!("out-of-sight{display}.json")
+}
+
+/// `display`, the X display HudKata runs on, as part of a file's name (`_0` for `:0`), which keys
+/// its lock (R1.3) and its list of windows out of sight on Linux; nothing on macOS, which has one
+/// display server for the user.
+pub fn display_part(display: Option<&str>) -> String {
+    if cfg!(target_os = "macos") {
+        return String::new();
+    }
+    display.unwrap_or_default().replace([':', '/'], "_")
 }
 
 /// The running HudKata's process id's file.
@@ -162,5 +185,19 @@ mod tests {
         assert_eq!(super::take_requests(), vec![edge("left"), edge("right")]);
         assert_eq!(super::take_requests(), vec![]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R2.7, R1.3: two HudKatas on one user's two X displays each have a list of their own, as each
+    /// its own lock; on macOS, one.
+    #[test]
+    fn each_x_display_has_its_own_list() {
+        let name = |d: Option<&str>| super::out_of_sight_name(&super::display_part(d));
+        if cfg!(target_os = "macos") {
+            assert_eq!(name(Some(":0")), "out-of-sight.json");
+        } else {
+            assert_eq!(name(Some(":0")), "out-of-sight_0.json");
+            assert_eq!(name(Some(":1")), "out-of-sight_1.json");
+            assert_eq!(name(None), "out-of-sight.json");
+        }
     }
 }

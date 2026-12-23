@@ -1,6 +1,7 @@
 //! HudKata on Linux, X11 (#54): the core's manager on the Linux driver, in an event loop of its own.
 //! One HudKata at a time (R1.3), by a lock on a file in the session's runtime folder; its HUDs kept in
-//! `$XDG_DATA_HOME/HudKata/huds.json` (`~/.local/share`, by default); the prefix Ctrl, Ctrl (R3.6) until
+//! `$XDG_DATA_HOME/HudKata/huds.json` (`~/.local/share`, by default), the windows it has out of sight
+//! beside them, in a list for its display (`out-of-sight_0.json` for `:0`, R2.7); the prefix Ctrl, Ctrl (R3.6) until
 //! the Settings window's settings (R7.2) say otherwise, read as it starts and again on SIGHUP, with the
 //! changes to HUDs it asked for. With
 //! `HUDKATA_REPORT` set, it writes its state there after each event (the end-to-end tests), and
@@ -62,9 +63,7 @@ fn only_one() -> Option<std::fs::File> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let display = std::env::var("DISPLAY")
-        .unwrap_or_default()
-        .replace([':', '/'], "_");
+    let display = paths::display_part(std::env::var("DISPLAY").ok().as_deref());
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -81,7 +80,7 @@ pub fn main() -> i32 {
         eprintln!("HudKata is running already");
         return 0;
     };
-    let driver = match LinuxDriver::new(paths::store()) {
+    let driver = match LinuxDriver::new(paths::store(), paths::out_of_sight()) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("HudKata needs an X11 session ($DISPLAY): {e}");

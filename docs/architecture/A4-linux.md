@@ -99,7 +99,11 @@ hotkeys of its own. So:
   none of it is there, HudKata says so when a HUD is bound.
 
 A4.3. **Knowing a window again** (R2.3). While it lives: on X11 its XID, with `_NET_WM_PID` and the
-process's start time; under KWin the script's `window.internalId`, a UUID, and under GNOME
+process's start, as clock ticks since the boot (`/proc/PID/stat`) with the boot's id
+(`/proc/sys/kernel/random/boot_id`), never as a time of day: the boot's time of day (`btime`) is
+worked out from the clock as it is now, so NTP stepping the clock would move it, and a live process
+would look gone. A window left out of sight (R2.7) whose process still owns its XID, with its title,
+is that process's though the start should not match. Under KWin the script's `window.internalId`, a UUID, and under GNOME
 `Meta.Window.get_id()`, both kept by the compositor, which outlives HudKata. Once it has gone: the app
 id or `WM_CLASS`, then `WM_WINDOW_ROLE`, which ICCCM's session management defines for knowing a
 window again, then the title, then the last shown frame.
