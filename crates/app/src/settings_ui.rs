@@ -178,6 +178,8 @@ struct Row {
     duration_ms: u32,
     slide_out: bool,
     pattern: String,
+    /// Whether the pattern's field was edited: only then is the pattern asked for.
+    pattern_edited: bool,
 }
 
 impl Row {
@@ -192,12 +194,14 @@ impl Row {
             duration_ms: h.duration_ms.min(1000),
             slide_out: h.slide_out_when_focus_leaves,
             pattern: h.pattern_or_title().to_string(),
+            pattern_edited: false,
             kept: h,
         })
     }
 
-    /// What it is to be, where it differs from what's kept, as requests. The title pattern: one typed
-    /// is set by hand; emptied, one set by hand goes back to being learned (R2.3).
+    /// What it is to be, where it differs from what's kept, as requests. The title pattern, only when
+    /// its field was edited: what it then holds is set by hand, the learned one it showed too, so it
+    /// can be taken as the user's; emptied, one set by hand goes back to being learned (R2.3).
     fn requests(&self, main: &str) -> Vec<Request> {
         let id = self.kept.id.clone();
         let mut out = Vec::new();
@@ -231,15 +235,17 @@ impl Row {
                 on: self.slide_out,
             });
         }
-        let typed = self.pattern.trim();
-        if typed != self.kept.pattern_or_title() {
-            if !typed.is_empty() {
+        if self.pattern_edited {
+            let typed = self.pattern.trim();
+            if typed.is_empty() {
+                if self.kept.pattern_set {
+                    out.push(Request::Pattern { id, pattern: None });
+                }
+            } else if !self.kept.pattern_set || typed != self.kept.pattern_or_title().trim() {
                 out.push(Request::Pattern {
                     id,
                     pattern: Some(typed.to_string()),
                 });
-            } else if self.kept.pattern_set {
-                out.push(Request::Pattern { id, pattern: None });
             }
         }
         out
@@ -732,6 +738,7 @@ impl Window {
                             .hint_text(RichText::new("learned from its titles").weak()),
                     );
                     places.push(("pattern", e.rect));
+                    r.pattern_edited |= e.changed();
                     let how = if r.kept.pattern_set {
                         "Set by hand; empty it to have it learned again."
                     } else {
@@ -946,6 +953,7 @@ mod tests {
         r.duration_ms = 0;
         r.slide_out = false;
         r.pattern = " * — KWrite ".into();
+        r.pattern_edited = true;
         r.pinned = true;
         r.edge = "left".into();
         r.display = "side".into();
@@ -971,6 +979,7 @@ mod tests {
     fn an_emptied_pattern_is_learned_again() {
         let mut r = Row::new(kept("1"), "main").unwrap();
         r.pattern.clear();
+        r.pattern_edited = true;
         assert!(r.requests("main").is_empty());
         let mut set = kept("1");
         set.pattern = Some("note*".into());
@@ -978,6 +987,7 @@ mod tests {
         let mut r = Row::new(set, "main").unwrap();
         assert_eq!(r.pattern, "note*");
         r.pattern = "  ".into();
+        r.pattern_edited = true;
         assert_eq!(
             r.requests("main"),
             vec![Request::Pattern {
@@ -985,6 +995,38 @@ mod tests {
                 pattern: None
             }]
         );
+    }
+
+    /// R2.3: the pattern is asked for only when its field was edited: a title with spaces round it,
+    /// shown as the pattern, asks for nothing unedited; the learned one shown, edited back to itself,
+    /// is set by hand; one set by hand, edited to the same, asks for nothing.
+    #[test]
+    fn the_pattern_is_asked_for_only_when_edited() {
+        let mut spaced = kept("1");
+        spaced.title = " note.txt ".into();
+        let mut r = Row::new(spaced, "main").unwrap();
+        assert!(r.requests("main").is_empty(), "unedited");
+        r.pattern = "note.txt".into();
+        assert!(r.requests("main").is_empty(), "not edited in its field");
+        let mut r = Row::new(kept("1"), "main").unwrap();
+        r.pattern_edited = true;
+        assert_eq!(
+            r.requests("main"),
+            vec![Request::Pattern {
+                id: "1".into(),
+                pattern: Some("note.txt — KWrite".into())
+            }],
+            "the learned one taken as the user's"
+        );
+        let mut set = kept("1");
+        set.pattern = Some(" note* ".into());
+        set.pattern_set = true;
+        let mut r = Row::new(set, "main").unwrap();
+        r.pattern = "note*".into();
+        r.pattern_edited = true;
+        assert!(r.requests("main").is_empty(), "trimmed, the same");
+        r.pattern = "notes*".into();
+        assert_eq!(r.requests("main").len(), 1);
     }
 
     /// R3.6, A2.1: the secure-input note shows for a modifier's double tap alone, with secure input on.
