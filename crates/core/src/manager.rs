@@ -2159,7 +2159,7 @@ impl<D: Driver> Manager<D> {
         });
         items.push(MenuEntry::Separator);
         items.push(MenuEntry::Item {
-            title: "Quit".into(),
+            title: "Quit HudKata".into(),
             checked: false,
             choice: Choice::Quit,
         });

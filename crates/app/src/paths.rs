@@ -144,6 +144,12 @@ pub fn take_requests() -> Vec<hudkata_core::settings::Request> {
     out
 }
 
+/// Writes HudKata's state for the end-to-end tests (`HUDKATA_REPORT`) whole, as they may read it at
+/// any moment: one read while it was half written saw no state at all.
+pub fn write_report(path: &std::path::Path, text: &str) {
+    let _ = write_whole(path, text);
+}
+
 /// Notes this process as the running HudKata, until it quits.
 pub fn note_pid() {
     let path = pid();

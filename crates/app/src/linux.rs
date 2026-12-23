@@ -103,7 +103,7 @@ pub fn main() -> i32 {
     configure();
     let write = |m: &Manager<LinuxDriver>| {
         if let Some(path) = &report {
-            let _ = std::fs::write(path, m.report());
+            paths::write_report(path, &m.report());
         }
     };
     write(&m);
@@ -117,6 +117,9 @@ pub fn main() -> i32 {
             for ev in m.driver_mut().translate(&e) {
                 driver::post(ev);
             }
+        }
+        for ev in m.driver_mut().tray_events() {
+            driver::post(ev);
         }
         m.driver_mut().fire_due();
         if RELOAD.swap(false, Ordering::SeqCst) {

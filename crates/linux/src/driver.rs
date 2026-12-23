@@ -23,7 +23,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event as XEvent;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
+    ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, Window as XWindow,
 };
 
 use crate::draw::Fonts;
@@ -244,6 +244,8 @@ pub struct LinuxDriver {
     active: Option<XWindow>,
     /// The Settings window's process, while it runs (R7.2): one at a time.
     settings: Option<std::process::Child>,
+    /// The tray icon (R7.1), when there is a session bus.
+    tray: Option<crate::tray::Tray>,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
     quit: bool,
@@ -279,7 +281,9 @@ impl LinuxDriver {
         // The root's changes: the focus, the desktop, the client list; and the displays.
         x.conn.change_window_attributes(
             x.root,
-            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            // and the windows mapped and stacked on it, to keep the HUD window over them
+            &ChangeWindowAttributesAux::new()
+                .event_mask(EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY),
         )?;
         let _ = x
             .conn
@@ -315,6 +319,10 @@ impl LinuxDriver {
             fonts: Fonts::new(),
             active,
             settings: None,
+            tray: crate::tray::Tray::start(
+                [22, 44].into_iter().filter_map(views::tray_icon).collect(),
+            )
+            .ok(),
             solo: None,
             quit: false,
         })
@@ -378,20 +386,7 @@ impl LinuxDriver {
     }
 
     fn class(&self, w: XWindow) -> Option<String> {
-        let r = self
-            .x
-            .conn
-            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-            .ok()?
-            .reply()
-            .ok()?;
-        // WM_CLASS is the instance, then the class, each ended by a zero.
-        let mut parts = r.value.split(|b| *b == 0).filter(|p| !p.is_empty());
-        let instance = parts.next();
-        parts
-            .next()
-            .or(instance)
-            .map(|p| String::from_utf8_lossy(p).into_owned())
+        self.x.wm_class(w).map(|(_, class)| class)
     }
 
     fn area(&self) -> Rect {
@@ -508,6 +503,71 @@ impl LinuxDriver {
         let _ = self.x.conn.flush();
     }
 
+    /// Whether `e` is one the root tells of its children (the root's own selection), not one of a
+    /// window's own.
+    fn root_event(&self, e: &XEvent) -> bool {
+        match e {
+            XEvent::UnmapNotify(u) => u.event == self.x.root,
+            XEvent::DestroyNotify(d) => d.event == self.x.root,
+            XEvent::CreateNotify(c) => c.parent == self.x.root,
+            XEvent::ReparentNotify(r) => r.event == self.x.root,
+            _ => false,
+        }
+    }
+
+    /// HudKata's own windows over everything, the HUD window lowest of them: the order they are
+    /// raised in to stay on top. Frames aren't here: each stays just above its own window.
+    fn ours_on_top(&self) -> Vec<XWindow> {
+        let mut out = Vec::new();
+        out.extend(self.hud_window.as_ref().map(|h| h.window()));
+        out.extend(self.label.as_ref().map(|p| p.window));
+        out.extend(self.picker.as_ref().map(|(p, _)| p.window));
+        out.extend(self.notice.as_ref().map(|p| p.window));
+        out.extend(self.menu.as_ref().map(|m| m.panel.window));
+        out.extend(self.overlay.as_ref().map(|o| o.window()));
+        out
+    }
+
+    /// `w` mapped or stacked anew: if it is a desktop's panel and now lies over the HUD window, as one
+    /// started after HudKata does (R10.1), HudKata's windows are raised over it again, in their order.
+    /// Only a panel: a notification or another app's window over the corner stays over it.
+    fn keep_on_top(&self, w: XWindow) {
+        use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
+        let ours = self.ours_on_top();
+        let Some(&hud) = ours.first() else { return };
+        if ours.contains(&w) || self.frames.values().any(|p| p.window == w) {
+            return;
+        }
+        let Some(tree) = self
+            .x
+            .conn
+            .query_tree(self.x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return;
+        };
+        let at = |x: XWindow| tree.children.iter().position(|c| *c == x);
+        if !at(w).zip(at(hud)).is_some_and(|(w, hud)| w > hud) || !self.x.is_dock(w) {
+            return;
+        }
+        for o in ours {
+            let _ = self
+                .x
+                .conn
+                .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+        }
+        let _ = self.x.conn.flush();
+    }
+
+    /// The rows chosen in the tray icon's menu since last asked, as the core takes them.
+    pub fn tray_events(&mut self) -> Vec<Event> {
+        self.tray
+            .as_ref()
+            .map(|t| t.chosen().into_iter().map(Event::Chose).collect())
+            .unwrap_or_default()
+    }
+
     /// What `e` means to the core, if anything: the events to post.
     pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
         // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
@@ -542,6 +602,26 @@ impl LinuxDriver {
                         .unwrap_or_default()
                 }
             };
+        }
+        // A window mapped or stacked anew, as the root tells: the HUD window kept over it.
+        match e {
+            XEvent::MapNotify(m) if m.event == self.x.root => {
+                self.keep_on_top(m.window);
+                return vec![];
+            }
+            XEvent::ConfigureNotify(c) if c.event == self.x.root => {
+                self.keep_on_top(c.window);
+                return vec![];
+            }
+            XEvent::UnmapNotify(_)
+            | XEvent::DestroyNotify(_)
+            | XEvent::CreateNotify(_)
+            | XEvent::ReparentNotify(_)
+                if self.root_event(e) =>
+            {
+                return vec![];
+            }
+            _ => {}
         }
         if self.menu.is_some() {
             return self.in_menu(e);
@@ -1465,7 +1545,9 @@ impl Driver for LinuxDriver {
         });
     }
     fn status_menu(&mut self, entries: Vec<MenuEntry>) {
-        let _ = entries;
+        if let Some(t) = &self.tray {
+            t.set_menu(entries);
+        }
     }
 
     fn save(&mut self, text: &str) {

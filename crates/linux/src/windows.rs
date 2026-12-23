@@ -88,21 +88,64 @@ impl X {
 
     /// `w`'s title.
     pub fn title(&self, w: Window) -> String {
-        let get = |prop: u32, kind: u32| {
-            self.conn
-                .get_property(false, w, prop, kind, 0, 4096)
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .map(|r| String::from_utf8_lossy(&r.value).into_owned())
-                .filter(|s| !s.is_empty())
-        };
-        get(self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING)
-            .or_else(|| get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
+        self.text(w, self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING)
+            .or_else(|| self.text(w, AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
             .unwrap_or_default()
     }
 
-    /// `w`'s app icon, the largest it offers up to 256 pixels (`_NET_WM_ICON`).
+    /// `w`'s app icon: the largest it offers up to 256 pixels (`_NET_WM_ICON`), or, as KDE Plasma
+    /// 6's own apps offer none, the one its desktop file names (`crate::icons`).
     pub fn icon(&self, w: Window) -> Option<crate::hudwindow::Icon> {
+        self.net_wm_icon(w).or_else(|| {
+            let text = |prop: u32| self.text(w, prop, self.atoms.UTF8_STRING);
+            let class = self.wm_class(w);
+            let names = crate::icons::names(
+                text(self.atoms._KDE_NET_WM_DESKTOP_FILE).as_deref(),
+                text(self.atoms._GTK_APPLICATION_ID).as_deref(),
+                class.as_ref().map(|(i, c)| (i.as_str(), c.as_str())),
+            );
+            if names.is_empty() {
+                return None;
+            }
+            let mut known = self.icons.lock().ok()?;
+            known
+                .entry(names)
+                .or_insert_with_key(|n| crate::icons::find(&crate::icons::Places::of_session(), n))
+                .clone()
+        })
+    }
+
+    /// `w`'s text property `prop`, of type `kind`, if it has one.
+    fn text(&self, w: Window, prop: u32, kind: u32) -> Option<String> {
+        self.conn
+            .get_property(false, w, prop, kind, 0, 4096)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| String::from_utf8_lossy(&r.value).into_owned())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// `w`'s `WM_CLASS`: its instance, then its class.
+    pub fn wm_class(&self, w: Window) -> Option<(String, String)> {
+        let r = self
+            .conn
+            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+            .ok()?
+            .reply()
+            .ok()?;
+        // Each ended by a zero.
+        let mut parts = r
+            .value
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| String::from_utf8_lossy(p).into_owned());
+        let instance = parts.next()?;
+        let class = parts.next().unwrap_or_else(|| instance.clone());
+        Some((instance, class))
+    }
+
+    /// `w`'s own icon, the largest it offers up to 256 pixels (`_NET_WM_ICON`).
+    fn net_wm_icon(&self, w: Window) -> Option<crate::hudwindow::Icon> {
         let all = self
             .conn
             .get_property(
@@ -195,6 +238,20 @@ impl X {
             self.atoms._NET_MOVERESIZE_WINDOW,
             [flags, x as u32, y as u32, 0, 0],
         )
+    }
+
+    /// Whether the top-level window `top` holds a desktop's panel (`_NET_WM_WINDOW_TYPE_DOCK`): on
+    /// the window itself, or on the client in it.
+    pub fn is_dock(&self, top: Window) -> bool {
+        let dock = |w: Window| {
+            self.cardinals(w, self.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM)
+                .contains(&self.atoms._NET_WM_WINDOW_TYPE_DOCK)
+        };
+        dock(top)
+            || self
+                .clients()
+                .into_iter()
+                .any(|c| self.top_level(c) == Some(top) && dock(c))
     }
 
     /// The window manager's states of `w` (`_NET_WM_STATE`).
