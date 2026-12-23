@@ -228,6 +228,12 @@ pub struct LinuxDriver {
     tray: Option<crate::tray::Tray>,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
+    /// The user's apps, by their desktop entries (R2.4).
+    apps: crate::apps::Apps,
+    /// The desktop entries looked up, by id.
+    entries: std::cell::RefCell<HashMap<String, Option<crate::apps::Entry>>>,
+    /// The apps HudKata started (R2.4): the app each was started as, and its process.
+    launched: Vec<(String, u32)>,
     quit: bool,
 }
 
@@ -302,6 +308,9 @@ impl LinuxDriver {
             )
             .ok(),
             solo: None,
+            apps: crate::apps::Apps::of_session(),
+            entries: Default::default(),
+            launched: Vec::new(),
             quit: false,
         })
     }
@@ -378,6 +387,37 @@ impl LinuxDriver {
             .next()
             .or(instance)
             .map(|p| String::from_utf8_lossy(p).into_owned())
+    }
+
+    /// The desktop entry `key` names, if it is one's id (`….desktop`), looked up once.
+    fn entry(&self, key: &str) -> Option<crate::apps::Entry> {
+        if !key.ends_with(".desktop") {
+            return None;
+        }
+        self.entries
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_insert_with(|| self.apps.by_id(key))
+            .clone()
+    }
+
+    /// Starts the app `key` names, as its desktop entry's `Exec` (R2.4), and notes its process.
+    fn start_entry(&mut self, key: &str) -> bool {
+        let Some(e) = self.entry(key).or_else(|| self.apps.find(key)) else {
+            println!("HudKata: no desktop entry for {key}");
+            return false;
+        };
+        match crate::apps::start(&e) {
+            Ok(pid) => {
+                println!("HudKata: started {} ({}), process {pid}", e.id, e.exec);
+                self.launched.push((key.to_owned(), pid));
+                true
+            }
+            Err(err) => {
+                println!("HudKata: {} couldn't be started: {err}", e.id);
+                false
+            }
+        }
     }
 
     fn area(&self) -> Rect {
@@ -1006,6 +1046,17 @@ impl LinuxDriver {
     }
 }
 
+/// Whether process `pid` runs: there, and not ended waiting to be reaped.
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+        })
+        .is_some_and(|zombie| !zombie)
+}
+
 fn read_proc_start(pid: Pid) -> Option<f64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let after = stat.rsplit_once(')')?.1;
@@ -1091,16 +1142,45 @@ impl Driver for LinuxDriver {
         self.clients_of(app).first().and_then(|w| self.class(*w))
     }
     fn apps_with(&self, bundle: &str) -> Vec<Pid> {
+        // A `WM_CLASS`, or a desktop entry's id, whose windows' `WM_CLASS` it names (R2.3, R2.4).
+        let entry = self.entry(bundle);
+        let is = |class: &str| {
+            class == bundle
+                || entry
+                    .as_ref()
+                    .is_some_and(|e| crate::apps::matches(e, class))
+        };
         let mut out: Vec<Pid> = self
             .x
             .clients()
             .into_iter()
-            .filter(|w| self.class(*w).as_deref() == Some(bundle))
+            .filter(|w| self.class(*w).is_some_and(|c| is(&c)))
             .filter_map(|w| self.x.pid(w).map(|p| p as Pid))
             .collect();
+        // With the copies HudKata started that show no window yet, while they run.
+        out.extend(
+            self.launched
+                .iter()
+                .filter(|(key, pid)| key == bundle && running(*pid))
+                .map(|(_, pid)| *pid as Pid),
+        );
         out.sort();
         out.dedup();
         out
+    }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        self.launched.retain(|(_, pid)| running(*pid));
+        self.start_entry(bundle)
+    }
+    fn reopen(&mut self, app: Pid, bundle: &str) {
+        // Its minimized window shown, as a click on its taskbar entry would; else its entry run
+        // again, which opens a window.
+        if let Some(w) = self.clients_of(app).into_iter().find(|w| self.x.hidden(*w)) {
+            let _ = self.x.activate(w);
+            let _ = self.x.conn.flush();
+            return;
+        }
+        self.start_entry(bundle);
     }
     fn started(&self, app: Pid) -> Option<f64> {
         read_proc_start(app)

@@ -15,6 +15,7 @@ use hudkata_core::slide::{Direction, Edge};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
+    NSWorkspaceOpenConfiguration,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
 use objc2_foundation::NSString;
@@ -161,6 +162,14 @@ impl Driver for MacDriver {
             .filter(|a| !a.isTerminated())
             .map(|a| a.processIdentifier())
             .collect()
+    }
+    fn start_app(&mut self, bundle: &str) -> bool {
+        open_app(bundle)
+    }
+    fn reopen(&mut self, _app: Pid, bundle: &str) {
+        // Opened again by Launch Services, a running app is sent the reopen event, as a click on
+        // its Dock icon sends it: it shows a window, making one if it has none.
+        open_app(bundle);
     }
     fn started(&self, app: Pid) -> Option<f64> {
         // SAFETY: an all-zero proc_bsdinfo is valid, and the call fills it.
@@ -474,4 +483,17 @@ impl Driver for MacDriver {
     fn quit(&mut self) {
         NSApplication::sharedApplication(self.mtm).terminate(None);
     }
+}
+
+/// Opens the app with bundle id `bundle` through Launch Services (R2.4): started if it isn't
+/// running, sent the reopen event if it is, and made the active app. Whether it was found.
+fn open_app(bundle: &str) -> bool {
+    let ws = NSWorkspace::sharedWorkspace();
+    let Some(url) = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle)) else {
+        return false;
+    };
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setActivates(true);
+    ws.openApplicationAtURL_configuration_completionHandler(&url, &config, None);
+    true
 }
