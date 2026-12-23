@@ -21,15 +21,16 @@ effect at once, and closes it; **Discard** beside it, or the window's close butt
 nothing written. **Start at login** is the system's own (an autostart entry on Linux, a login item
 on macOS), read when the window opens, so the box can't say other than what will happen.
 
-Built so far (Dec 22; `docs/mockups/settings`, and the mockups on #54 and #53): two tabs, **Settings**
+Built so far (Dec 22, Reduce motion Dec 23; `docs/mockups/settings`, and the mockups on #54 and #53): two tabs, **Settings**
 and **HUDs**, chosen at the top, with **Discard** and **Save** covering both, so the changes on both
 are kept or dropped together.
 
 - **Settings:** the prefix, its modifier's double tap, Scroll Lock, Pause or None, with R3.6's two
   notes on macOS beside it (Ctrl's double tap is also Dictation's; while secure input is on, read as
   the window opens, the taps can't be seen and a click on the HUD window still opens HUD mode);
-  **Start at login**; and on macOS the permissions (R8.1), Accessibility and Screen Recording, each
-  with whether HudKata has it and a button to its place in System Settings.
+  **Start at login**; **Reduce motion** (R9.1), on to reduce motion whatever the system says, off
+  to follow the system's own setting; and on macOS the permissions (R8.1), Accessibility and Screen
+  Recording, each with whether HudKata has it and a button to its place in System Settings.
 - **HUDs:** the id picker, drawn as R10.6's, to choose a HUD: ids no HUD has are dim, the chosen
   HUD's id has the picker's own-id border and pulse, a HUD with changes not yet saved is lit, as on
   hover, and hover lights a piece. It opens on the HUD whose window had the focus when Settings was
@@ -43,8 +44,8 @@ are kept or dropped together.
   folders, but those run in a terminal (`Terminal=true`), with a field to find one by name. Once its app is chosen its id is no longer dim, and
   Save makes it. A HUD with no window can be given another app the same way.
 
-The rest come with their features: the way it slides (R5.5), the prefix's side, and **Reduce
-motion** (R9.1). A HUD's id is changed in the id picker (R10.6).
+The rest come with their features: the way it slides (R5.5) and the prefix's side. A HUD's id is
+changed in the id picker (R10.6).
 
 R7.3. **Quitting** brings every HUD that is out of sight back into view, at its shown frame, before
 HudKata ends. So does logging out, or shutting down, when the system lets HudKata see it coming.

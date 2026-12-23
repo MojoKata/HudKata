@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
     Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    SectorView, Start, Timer, Window, WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -217,13 +217,21 @@ struct Grab {
 }
 
 /// The picture's slide while it runs (R4.5): a frame at a time, as the core waits on it, from where
-/// the picture was as it started, so a slide started over one running reverses it (R4.6).
+/// the picture was as it started, so a slide started over one running reverses it (R4.6); or its
+/// fade, under reduced motion (R9.1), from the alpha it had.
 struct Sliding {
     slide: Slide,
     start: Instant,
-    beyond: Rect,
-    shown: Rect,
+    motion: Motion,
     next: Instant,
+}
+
+/// What a slide moves: the picture's place, between past its edge and shown; or its alpha, from the
+/// one it had as the fade started, toward whole (in) or clear (out).
+#[derive(Clone, Copy)]
+enum Motion {
+    Move { beyond: Rect, shown: Rect },
+    Fade(f64),
 }
 
 /// The driver.
@@ -268,6 +276,8 @@ pub struct LinuxDriver {
     settings: Option<std::process::Child>,
     /// The tray icon (R7.1), when there is a session bus.
     tray: Option<crate::tray::Tray>,
+    /// The system's reduce-motion setting, watched (R9.1).
+    motion: crate::motion::Watch,
     /// The single-tap prefix's key, taken from the apps, and its keycode.
     solo: Option<(hudkata_core::prefix::Solo, u8)>,
     /// The user's apps, by their desktop entries (R2.4).
@@ -355,6 +365,7 @@ impl LinuxDriver {
                 [22, 44].into_iter().filter_map(views::tray_icon).collect(),
             )
             .ok(),
+            motion: crate::motion::Watch::of_session(),
             solo: None,
             apps: crate::apps::Apps::of_session(),
             entries: Default::default(),
@@ -665,6 +676,11 @@ impl LinuxDriver {
                 .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         }
         let _ = self.x.conn.flush();
+    }
+
+    /// The system's reduce-motion setting (R9.1): as it is first, then each time it changes.
+    pub fn motion_event(&mut self) -> Option<Event> {
+        self.motion.changed().map(Event::ReduceMotion)
     }
 
     /// The rows chosen in the tray icon's menu since last asked, as the core takes them.
@@ -1153,15 +1169,14 @@ impl LinuxDriver {
         self.sliding = Some(Sliding {
             slide: Slide::new(direction, Duration::ZERO, d),
             start,
-            beyond,
-            shown,
+            motion: Motion::Move { beyond, shown },
             next: start,
         });
         self.step_slide();
     }
 
-    /// The picture moved to where its slide is now, once a frame; the slide over once it has
-    /// arrived.
+    /// The picture moved to where its slide is now, or faded to the alpha its fade has now (R9.1),
+    /// once a frame; the slide over once it has arrived.
     fn step_slide(&mut self) {
         let Some(s) = self.sliding.as_mut() else {
             return;
@@ -1171,7 +1186,9 @@ impl LinuxDriver {
             return;
         }
         let t = now - s.start;
-        let at = s.slide.frame(t, s.beyond, s.shown);
+        let motion = s.motion;
+        let progress = s.slide.progress(t);
+        let direction = s.slide.direction();
         let done = s.slide.finished(t);
         while s.next <= now {
             s.next += FRAME;
@@ -1179,9 +1196,22 @@ impl LinuxDriver {
         if done {
             self.sliding = None;
         }
-        if let Some(o) = self.overlay.as_ref() {
-            let _ = o.move_to(&self.x, at);
-        }
+        let Some(o) = self.overlay.as_ref() else {
+            return;
+        };
+        let _ = match motion {
+            Motion::Move { beyond, shown } => o.move_to(&self.x, beyond.toward(shown, progress)),
+            Motion::Fade(from) => o.set_alpha(&self.x, faded(from, direction, progress)),
+        };
+    }
+}
+
+/// A fade's alpha (R9.1) from `from`, at `progress` of a slide `direction` (0 to 1 in, 1 to 0 out):
+/// toward whole in, toward clear out, eased as the slide is.
+fn faded(from: f64, direction: Direction, progress: f64) -> f64 {
+    match direction {
+        Direction::In => from + (1.0 - from) * progress,
+        Direction::Out => from * progress,
     }
 }
 
@@ -1571,7 +1601,7 @@ impl Driver for LinuxDriver {
         p: PictureRef,
         _window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         _shadow: bool,
         _above: Option<WindowRef>,
     ) {
@@ -1590,13 +1620,17 @@ impl Driver for LinuxDriver {
             }
             self.overlay = Overlay::new(&self.x, display.frame).ok();
         }
-        let start = match beyond {
-            Some(edge) => edge.beyond(at, display.usable),
-            None => at,
+        let Some(o) = self.overlay.as_mut() else {
+            return;
         };
-        if let Some(o) = self.overlay.as_mut() {
-            let _ = o.show_held(&self.x, &held, start);
-        }
+        // Over the window or clear there, painted, so it can fade (R9.1); a slide in's, as it was.
+        let _ = match start {
+            Start::Beyond(edge) => o.show_held(&self.x, &held, edge.beyond(at, display.usable)),
+            Start::Over => o
+                .show_painted(&self.x, &held, at, 1.0)
+                .or_else(|_| o.show_held(&self.x, &held, at)),
+            Start::Clear => o.show_painted(&self.x, &held, at, 0.0),
+        };
     }
     fn overlay_shadow(&mut self, _on: bool) {}
     fn overlay_slide(
@@ -1620,6 +1654,26 @@ impl Driver for LinuxDriver {
             _ => to,
         };
         self.slide_overlay(from, end, direction, duration);
+    }
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+        let Some(overlay) = self.overlay.as_ref() else {
+            return;
+        };
+        // From the alpha it has: a fade started over one running reverses it (R4.6).
+        let from = overlay.alpha().unwrap_or(direction.reversed().target());
+        let Some(d) = SlideDuration::new(duration) else {
+            let _ = overlay.set_alpha(&self.x, direction.target());
+            self.sliding = None;
+            return;
+        };
+        let start = Instant::now();
+        self.sliding = Some(Sliding {
+            slide: Slide::new(direction, Duration::ZERO, d),
+            start,
+            motion: Motion::Fade(from),
+            next: start,
+        });
+        self.step_slide();
     }
     fn overlay_wait(&mut self, max: Duration) -> bool {
         let end = Instant::now() + max;
@@ -1815,11 +1869,11 @@ impl Driver for LinuxDriver {
             }
         }
     }
-    fn roll_rolodex(&mut self, by: i32) {
+    fn roll_rolodex(&mut self, by: i32, animated: bool) {
         if let Some(r) = self.rolodex.as_mut() {
-            r.roll(by);
+            r.roll(by, animated);
             let _ = r.show(&self.x, &mut self.fonts);
-            if self.roll_frames.start() {
+            if animated && self.roll_frames.start() {
                 after(FRAME, Due::Roll);
             }
         }
@@ -2011,6 +2065,22 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R9.1, R4.6: a fade's alpha runs from the one it had toward whole in and clear out, so a fade
+    /// reversed part way goes on from where it was, never jumping.
+    #[test]
+    fn a_fade_goes_on_from_the_alpha_it_had() {
+        assert_eq!(faded(0.0, Direction::In, 0.0), 0.0);
+        assert_eq!(faded(0.0, Direction::In, 1.0), 1.0);
+        assert_eq!(faded(1.0, Direction::Out, 1.0), 1.0);
+        assert_eq!(faded(1.0, Direction::Out, 0.0), 0.0);
+        // Reversed at 0.4 on its way in: out from 0.4, to clear.
+        assert_eq!(faded(0.4, Direction::Out, 1.0), 0.4);
+        assert_eq!(faded(0.4, Direction::Out, 0.0), 0.0);
+        // Reversed at 0.4 on its way out: in from 0.4, to whole.
+        assert_eq!(faded(0.4, Direction::In, 0.0), 0.4);
+        assert_eq!(faded(0.4, Direction::In, 1.0), 1.0);
+    }
 
     /// R2.4: asked for a window, an app shows its minimized one; a copy HudKata started that shows
     /// none yet isn't started again; else its entry runs again.

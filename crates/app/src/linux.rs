@@ -121,6 +121,10 @@ pub fn main() -> i32 {
         for ev in m.driver_mut().tray_events() {
             driver::post(ev);
         }
+        // The system's reduce-motion setting: as it is first, then as it changes (R9.1).
+        if let Some(ev) = m.driver_mut().motion_event() {
+            driver::post(ev);
+        }
         m.driver_mut().fire_due();
         if RELOAD.swap(false, Ordering::SeqCst) {
             configure();

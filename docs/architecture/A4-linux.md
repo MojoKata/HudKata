@@ -41,6 +41,24 @@ slide.
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
+- **Reduced motion** (R9.1, `crates/linux/src/overlay.rs`, `motion.rs`): the picture fades in
+  HudKata's overlay where the window is, with the slide's handover, rather than through
+  `_NET_WM_WINDOW_OPACITY` on the window itself, which only some compositors honor and which would
+  show the window as it goes out of sight rather than its picture. A picture that may fade (over the
+  window as it goes out, or clear where it comes in) is a child window of the overlay's own 32-bit
+  visual whose background is a pixmap of HudKata's: XRender composites the window's pixmap into it
+  through a mask of one alpha (`Src`), and the child is cleared to draw it again, once a frame, the
+  alpha following the core's easing over 100 ms, so the alpha is in the pixels, blended by any
+  compositor, and the X server redraws it wherever the child shows, moving with a slide out too.
+  The fade steps a frame at a time as the core waits on it, as a slide does, so the HUD's id
+  reverses it (R4.6): a fade started over one goes on from the alpha last painted.
+  The system's setting is KDE Plasma's animation speed: `AnimationDurationFactor` in `kdeglobals`'
+  `[KDE]` group, 0 for **Instant**, the user's file (`$XDG_CONFIG_HOME`) over the system's
+  (`$XDG_CONFIG_DIRS`); on GNOME (`$XDG_CURRENT_DESKTOP`), `org.gnome.desktop.interface
+  enable-animations`, from `gsettings`. inotify on the user's config folder (and on GNOME its
+  `dconf` folder) sees each change as it is written, KDE's System Settings renaming a new
+  `kdeglobals` over the old; a folder not there yet is watched once it is. The rolodex under
+  reduced motion draws its cards in their new places once, with no frames between.
 - **The driver** (`crates/linux/src/driver.rs`): the core's `Driver` on these calls. HUD mode, the id
   picker and the rolodex take the keyboard with a grab, so HudKata asks for XInput 2.2, whose raw
   events reach it during its own grab too (2.0's didn't), the X server's times on them, and leaves a modifier's own key presses to the prefix, as

@@ -169,6 +169,10 @@ impl Default for SlideDuration {
     }
 }
 
+/// How long a HUD's fade takes under reduced motion (R9.1), in or out, where its window is, whatever
+/// its slide's duration (R4.3); a slide set to take no time still shows and hides it at once.
+pub const FADE: Duration = Duration::from_millis(100);
+
 /// One slide, timed from its start (R4.5): where it is follows the easing from the start time
 /// alone, so a late frame never slows it down.
 #[derive(Clone, Copy, Debug, PartialEq)]

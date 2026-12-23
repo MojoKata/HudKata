@@ -340,14 +340,15 @@ impl Rolodex {
         self.panel.makeFirstResponder(Some(&self.view));
     }
 
-    /// Rolls on `by` cards from where it is, a frame at a time.
-    pub fn roll(&mut self, by: i32) {
+    /// Rolls on `by` cards from where it is: `animated`, a frame at a time; else, under reduced
+    /// motion, the cards in their new places at once (R9.1).
+    pub fn roll(&mut self, by: i32, animated: bool) {
         let Some(s) = &self.shown else { return };
         let arm = {
             let mut s = s.borrow_mut();
             let now = s.start.elapsed();
-            s.roll.toward(now, f64::from(by));
-            s.frames.start()
+            s.roll.on(now, f64::from(by), animated);
+            animated && s.frames.start()
         };
         s.borrow().lay();
         if arm {

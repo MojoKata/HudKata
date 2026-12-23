@@ -235,6 +235,10 @@ pub enum Event {
     SpaceChanged,
     /// The displays changed (R6.5, R10.1).
     DisplaysChanged,
+    /// The system's reduce-motion setting, as it is now (R9.1): on macOS, Accessibility's Reduce
+    /// motion; on Linux, KDE's animation speed at its fastest ("instant"), or GNOME's animations
+    /// turned off. Told as HudKata starts and whenever it changes.
+    ReduceMotion(bool),
     /// A mouse button went down outside HudKata, at a point (R4.9).
     MouseDown(f64, f64),
     /// A time HudKata asked for.
@@ -246,6 +250,17 @@ pub enum Event {
     Configure(crate::settings::Settings, crate::prefix::Modifier),
     /// The changes to HUDs the Settings window asked for (R7.2), taken from its files, oldest first.
     Requested(Vec<crate::settings::Request>),
+}
+
+/// Where the overlay's picture starts, for the window at a frame (R4.2, R9.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Over the window, whole: to slide or fade out from.
+    Over,
+    /// Wholly past this edge of its display: to slide in from.
+    Beyond(Edge),
+    /// Over the window, clear: to fade in from, under reduced motion.
+    Clear,
 }
 
 /// What a press outside HudKata lands on, for a shown HUD's frame (R4.9).
@@ -437,8 +452,9 @@ pub trait Driver {
     fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef>;
     /// Lets a picture go (R8.4).
     fn drop_picture(&mut self, p: PictureRef);
-    /// Shows `p` in the overlay of `display`, the window in it (`window_in`) at `at`, or past `beyond`;
-    /// with its shadow or not; just above window `above`, or above every window.
+    /// Shows `p` in the overlay of `display`, the window in it (`window_in`) at `at`: over it, past
+    /// one of its edges, or over it but clear (`start`); with its shadow or not; just above window
+    /// `above`, or above every window.
     #[allow(clippy::too_many_arguments)]
     fn overlay_show(
         &mut self,
@@ -446,7 +462,7 @@ pub trait Driver {
         p: PictureRef,
         window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         shadow: bool,
         above: Option<WindowRef>,
     );
@@ -463,7 +479,12 @@ pub trait Driver {
         direction: Direction,
         duration: Duration,
     );
-    /// Lets the platform run while the picture slides, until it has arrived or for `max`, whichever
+    /// Starts the picture fading where it is, in toward whole or out toward clear, over `duration`,
+    /// easing as `direction` does (R9.1), and returns at once: [`Driver::overlay_wait`] lets it run, as
+    /// a slide's. Started while one runs, it takes over from the alpha the picture has: a fade
+    /// reversed (R4.6).
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration);
+    /// Lets the platform run while the picture slides or fades, until it has arrived or for `max`, whichever
     /// is sooner: whether it still slides.
     fn overlay_wait(&mut self, max: Duration) -> bool;
     /// The events posted that wait their turn, taken, oldest first: what a slide looks at while it
@@ -489,9 +510,10 @@ pub trait Driver {
     fn close_picker(&mut self);
     /// Opens the rolodex (R10.7): the backdrop, the cards, the keyboard.
     fn open_rolodex(&mut self, view: RolodexView);
-    /// Rolls it `by` cards, forward positive, animated: the card selected is that many on, round the
-    /// deck.
-    fn roll_rolodex(&mut self, by: i32);
+    /// Rolls it `by` cards, forward positive: the card selected is that many on, round the deck;
+    /// `animated`, turning over [`crate::rolodex::ROLL`], else, under reduced motion, the cards in
+    /// their new places at once (R9.1).
+    fn roll_rolodex(&mut self, by: i32, animated: bool);
     /// Closes it.
     fn close_rolodex(&mut self);
     /// Shows a HUD's frame (R4.9), or moves it.

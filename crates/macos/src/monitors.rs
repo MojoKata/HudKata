@@ -1,7 +1,8 @@
 //! What the system tells HudKata, posted as events: the modifiers and keys anywhere, for the prefix
 //! (A2.1: event monitors, which need Accessibility and drop nothing); mouse presses elsewhere, for a
 //! HUD's frame (R4.9); another Space (R6.3), the displays changing (R6.5, R10.1), an app quitting
-//! (R2.3), logging out or shutting down (R7.3); and Ctrl+C in a terminal.
+//! (R2.3), logging out or shutting down (R7.3), Accessibility's Reduce motion turned on or off
+//! (R9.1); and Ctrl+C in a terminal.
 
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +58,13 @@ fn flags(e: &NSEvent) {
     // the keys moved, not by when the core, busy, gets to them (R3.6).
     let at = Duration::try_from_secs_f64(e.timestamp()).unwrap_or_default();
     post(Event::Flags(draw::modifiers(e.modifierFlags()), at));
+}
+
+/// The system's Reduce motion (R9.1), in System Settings › Accessibility › Display, as it is now.
+fn reduce_motion() {
+    post(Event::ReduceMotion(
+        NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion(),
+    ));
 }
 
 /// Starts listening.
@@ -137,8 +145,16 @@ pub fn start(mtm: MainThreadMarker) -> Monitors {
                 objc2_app_kit::NSApplicationDidChangeScreenParametersNotification,
                 |_| post(Event::DisplaysChanged),
             ),
+            // Accessibility's display options changed: Reduce motion among them (R9.1).
+            observe(
+                &ws,
+                objc2_app_kit::NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+                |_| reduce_motion(),
+            ),
         ]
     };
+    // As it is as HudKata starts; then each change.
+    reduce_motion();
     // Ctrl+C in a terminal: every window back, then quit.
     // SAFETY: the handler only sets an atomic flag.
     unsafe { libc::signal(libc::SIGINT, interrupted as *const () as libc::sighandler_t) };

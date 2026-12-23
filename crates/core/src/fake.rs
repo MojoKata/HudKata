@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::driver::{
     Driver, Event, FrameView, MenuEntry, PickerView, PictureRef, Pid, PressTarget, RolodexView,
-    SectorView, Timer, Window, WindowRef,
+    SectorView, Start, Timer, Window, WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
@@ -80,7 +80,9 @@ pub struct Fake {
     pub calls: Vec<String>,
     /// Each slide's duration, in order: a reversal's too (R4.6).
     pub durations: Vec<Duration>,
-    /// When the picture's slide ends, while it slides.
+    /// Each fade, which way and its duration, in order (R9.1).
+    pub fades: Vec<(Direction, Duration)>,
+    /// When the picture's slide or fade ends, while it runs.
     pub slide_end: Option<Duration>,
     /// Events the platform posts, each at a time: what comes while a slide runs (R4.6).
     pub posted: Vec<(Duration, Event)>,
@@ -108,8 +110,10 @@ pub struct Fake {
     pub picker: Option<PickerView>,
     /// The rolodex, if open.
     pub rolodex: Option<RolodexView>,
-    /// The rolls asked of the rolodex, each by how many cards.
+    /// The rolls asked of the rolodex, each by how many cards, animated.
     pub rolls: Vec<i32>,
+    /// The rolls asked of the rolodex at once, under reduced motion (R9.1).
+    pub jumps: Vec<i32>,
     /// Where the mouse is.
     pub pointer: (f64, f64),
     /// What holds the keyboard: the last of HudKata's windows to take it, and, as one closes, what
@@ -316,6 +320,23 @@ impl Fake {
 
     fn call(&mut self, s: String) {
         self.calls.push(s);
+    }
+
+    /// The picture's slide or fade started, or taken over, to end `duration` from now; the first of
+    /// a run posts what [`Fake::into_slide`] holds, timed from its start.
+    fn start_motion(&mut self, duration: Duration) {
+        if self.slide_end.is_none() {
+            let now = self.now;
+            self.posted.extend(self.into_slide.drain(..).map(|(d, e)| {
+                let e = match e {
+                    Event::Flags(held, at) => Event::Flags(held, now + at),
+                    Event::Solo(key, down, at) => Event::Solo(key, down, now + at),
+                    e => e,
+                };
+                (now + d, e)
+            }));
+        }
+        self.slide_end = Some(self.now + duration);
     }
 
     /// The next event a slide put back, as the platform hands it on once the one before is handled.
@@ -582,12 +603,12 @@ impl Driver for Fake {
         p: PictureRef,
         _window_in: Rect,
         at: Rect,
-        beyond: Option<Edge>,
+        start: Start,
         shadow: bool,
         _above: Option<WindowRef>,
     ) {
         self.call(format!(
-            "overlay {} at {at:?} beyond {beyond:?} shadow {shadow}",
+            "overlay {} at {at:?} {start:?} shadow {shadow}",
             p.0
         ));
         self.overlay = Some(p);
@@ -604,18 +625,7 @@ impl Driver for Fake {
     ) {
         self.call(format!("slide {direction:?} to {to:?} beyond {beyond:?}"));
         self.durations.push(duration);
-        if self.slide_end.is_none() {
-            let now = self.now;
-            self.posted.extend(self.into_slide.drain(..).map(|(d, e)| {
-                let e = match e {
-                    Event::Flags(held, at) => Event::Flags(held, now + at),
-                    Event::Solo(key, down, at) => Event::Solo(key, down, now + at),
-                    e => e,
-                };
-                (now + d, e)
-            }));
-        }
-        self.slide_end = Some(self.now + duration);
+        self.start_motion(duration);
     }
     fn overlay_wait(&mut self, max: Duration) -> bool {
         let Some(end) = self.slide_end else {
@@ -653,6 +663,11 @@ impl Driver for Fake {
             self.queued.push_front(e);
         }
     }
+    fn overlay_fade(&mut self, direction: Direction, duration: Duration) {
+        self.call(format!("fade {direction:?}"));
+        self.fades.push((direction, duration));
+        self.start_motion(duration);
+    }
     fn overlay_hide(&mut self) {
         self.overlay = None;
         self.slide_end = None;
@@ -682,11 +697,16 @@ impl Driver for Fake {
     }
     fn open_rolodex(&mut self, view: RolodexView) {
         self.rolls.clear();
+        self.jumps.clear();
         self.rolodex = Some(view);
         self.grab = Some(Holder::Rolodex);
     }
-    fn roll_rolodex(&mut self, by: i32) {
-        self.rolls.push(by);
+    fn roll_rolodex(&mut self, by: i32, animated: bool) {
+        if animated {
+            self.rolls.push(by);
+        } else {
+            self.jumps.push(by);
+        }
     }
     fn close_rolodex(&mut self) {
         self.rolodex = None;

@@ -2,7 +2,8 @@
 //! sliding it out and in (R3.2, R4, R5), keeping it docked (R2.6), the focus (R3.3, R4.7), HUD mode
 //! (R10), the id picker (R10.6), the menus (R7.1, R10.3), displays (R4.1, R6), the HUDs kept across a
 //! restart (R1.4, R2.3, R2.8), a window that has gone and launchers, which start their app (R2.4),
-//! the windows out of sight written down, and brought back after a crash (R2.7), and quitting (R7.3).
+//! the windows out of sight written down, and brought back after a crash (R2.7), quitting (R7.3),
+//! and reduced motion (R9.1).
 //!
 //! The manager is handed one [`Event`] at a time. A call to the driver that waits (a window going) lets
 //! the platform run meanwhile; what happens then reaches the manager after, as events of their own. A
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use crate::driver::{
     CardView, Choice, Driver, Event, FrameView, Key, KeyPress, MenuEntry, PickerView, PictureRef,
-    Pid, PressTarget, RolodexView, SectorView, Timer, WindowRef,
+    Pid, PressTarget, RolodexView, SectorView, Start, Timer, WindowRef,
 };
 use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
@@ -23,7 +24,7 @@ use crate::places::{self, Display, HUD_WINDOW};
 use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
 use crate::rings;
 use crate::rolodex::Deck;
-use crate::slide::{Direction, Edge, Slide, SlideDuration};
+use crate::slide::{Direction, Edge, FADE, Slide, SlideDuration};
 use crate::store::{self, OutOfSight, SavedHud};
 use crate::toggle::{State, Toggle, toggle};
 
@@ -188,7 +189,7 @@ impl Hud {
 }
 
 /// A slide under way (R4.6): the HUD's, its clock, which a press of its id reverses, and the frame
-/// it slides to, or from, past its edge.
+/// it slides to, or from, past its edge; or, under reduced motion, a fade where it is (R9.1).
 #[derive(Clone, Copy, Debug)]
 struct Sliding {
     id: HudId,
@@ -196,6 +197,8 @@ struct Sliding {
     shown: Rect,
     edge: Edge,
     duration: SlideDuration,
+    /// A fade where it is, under reduced motion (R9.1), rather than a slide.
+    fade: bool,
 }
 
 /// The rolodex, while it's open (R10.7): its deck, and the pictures taken for it of HUDs in view,
@@ -230,6 +233,10 @@ pub struct Manager<D: Driver> {
     spot: Option<(Rect, bool)>,
     keyboard_watch: bool,
     launch_generation: u64,
+    /// The system's reduce-motion setting, as the driver last told it (R9.1).
+    system_reduces_motion: bool,
+    /// HudKata's own Reduce motion, from the settings (R7.2, R9.1).
+    own_reduce_motion: bool,
     /// What happened, in words, for the end-to-end tests and a developer.
     pub events: Vec<String>,
 }
@@ -261,6 +268,8 @@ impl<D: Driver> Manager<D> {
             spot: None,
             keyboard_watch: false,
             launch_generation: 0,
+            system_reduces_motion: false,
+            own_reduce_motion: false,
             events: Vec::new(),
         }
     }
@@ -322,6 +331,12 @@ impl<D: Driver> Manager<D> {
         self.picking
     }
 
+    /// Whether motion is reduced (R9.1): HudKata's own Reduce motion on, or the system's setting;
+    /// a HUD then fades in and out where it is instead of sliding, and the rolodex doesn't turn.
+    pub fn motion_reduced(&self) -> bool {
+        self.own_reduce_motion || self.system_reduces_motion
+    }
+
     /// The rolodex's cards and the one selected, while it's open (R10.7).
     pub fn rolodex(&self) -> Option<(&[HudId], HudId)> {
         self.rolodex
@@ -370,6 +385,11 @@ impl<D: Driver> Manager<D> {
                 "selected": r.deck.selected_id().to_string(),
             })),
             "huds": huds,
+            "reduceMotion": {
+                "system": self.system_reduces_motion,
+                "own": self.own_reduce_motion,
+                "reduced": self.motion_reduced(),
+            },
             "events": self.events[from..],
         })
         .to_string()
@@ -602,6 +622,15 @@ impl<D: Driver> Manager<D> {
                 }
             }
             Event::DisplaysChanged => self.displays_changed(),
+            Event::ReduceMotion(on) => {
+                if on != self.system_reduces_motion {
+                    self.system_reduces_motion = on;
+                    self.note(format!(
+                        "the system's reduce motion: {}",
+                        if on { "on" } else { "off" }
+                    ));
+                }
+            }
             Event::MouseDown(x, y) => self.pressed((x, y)),
             Event::Timer(t) => self.timer(t),
             Event::Quit => self.quit(),
@@ -903,7 +932,8 @@ impl<D: Driver> Manager<D> {
         };
         if r.deck.roll(by) {
             let id = r.deck.selected_id();
-            self.driver.roll_rolodex(by);
+            let animated = !self.motion_reduced();
+            self.driver.roll_rolodex(by, animated);
             self.note(format!("rolodex: HUD {id}"));
         }
     }
@@ -1296,7 +1326,7 @@ impl<D: Driver> Manager<D> {
         if let (Some((p, window_in)), Some(d)) = (picture, display.as_ref()) {
             // Where the window is among the others: what covers it covers its slide (R4.2.3).
             self.driver
-                .overlay_show(d, p, window_in, win.frame, None, false, Some(w));
+                .overlay_show(d, p, window_in, win.frame, Start::Over, false, Some(w));
             self.driver.pump(0.03);
         }
         let gone = self.put_out_of_sight(i, park);
@@ -1306,10 +1336,12 @@ impl<D: Driver> Manager<D> {
             self.huds[i].hide_when_free = holder;
         }
         let edge = self.huds[i].edge;
+        // Under reduced motion, the picture fades where the window was, instead of sliding (R9.1).
+        let fade = picture.is_some() && self.motion_reduced();
         let ended = if picture.is_some() {
             self.driver.overlay_shadow(true);
             self.driver.pump(0.02);
-            self.run_slide(i, Direction::Out, win.frame)
+            self.run_slide(i, Direction::Out, win.frame, fade)
         } else {
             Direction::Out
         };
@@ -1335,7 +1367,9 @@ impl<D: Driver> Manager<D> {
         if had_focus {
             self.give_focus_back(i);
         }
-        let how = if picture.is_some() {
+        let how = if fade {
+            ", faded where it is: reduced motion"
+        } else if picture.is_some() {
             ""
         } else if at_once {
             ", at once: 0 ms"
@@ -1416,11 +1450,19 @@ impl<D: Driver> Manager<D> {
         } else {
             self.huds[i].picture
         };
+        // Under reduced motion, the picture fades in where the window comes, instead of sliding
+        // (R9.1).
+        let fade = picture.is_some() && display.is_some() && self.motion_reduced();
         if let (Some((p, window_in)), Some(d)) = (picture, display.as_ref()) {
+            let start = if fade {
+                Start::Clear
+            } else {
+                Start::Beyond(edge)
+            };
             self.driver
-                .overlay_show(d, p, window_in, target, Some(edge), true, None);
+                .overlay_show(d, p, window_in, target, start, true, None);
             self.driver.pump(0.02);
-            if self.run_slide(i, Direction::In, target) == Direction::Out {
+            if self.run_slide(i, Direction::In, target, fade) == Direction::Out {
                 // Reversed (R4.6): the picture back past the edge, the window never brought back,
                 // so still out of sight as it was, and still written down (R2.7); the focus back to
                 // the window that had it, as a slide out gives it (R3.3).
@@ -1434,7 +1476,9 @@ impl<D: Driver> Manager<D> {
             }
         }
         let (here, there) = self.arrive(i, w, target, picture.is_some());
-        let how = if picture.is_some() {
+        let how = if fade {
+            ", faded where it is: reduced motion"
+        } else if picture.is_some() {
             ""
         } else if at_once {
             ", at once: 0 ms"
@@ -1517,21 +1561,28 @@ impl<D: Driver> Manager<D> {
     /// which reverses the slide from where it is ([`Self::reverse_slide`]). Everything else is put
     /// back, in order, for after the slide (a window's moves, the focus, the timers, another HUD's
     /// id): once one of the user's waits, so does every one of the user's after it, so HudKata does
-    /// what was asked in the order it was asked. Which way the slide ended.
-    fn run_slide(&mut self, i: usize, direction: Direction, shown: Rect) -> Direction {
+    /// what was asked in the order it was asked. With `fade`, under reduced motion (R9.1), the
+    /// picture fades where it is, in [`FADE`], rather than sliding, and all of this holds of the
+    /// fade: its progress is its alpha. Which way the slide ended.
+    fn run_slide(&mut self, i: usize, direction: Direction, shown: Rect, fade: bool) -> Direction {
         debug_assert!(self.sliding.is_none(), "one slide at a time");
-        let (id, edge, duration) = (self.huds[i].id, self.huds[i].edge, self.huds[i].duration);
+        let (id, edge) = (self.huds[i].id, self.huds[i].edge);
+        let duration = if fade {
+            SlideDuration::new(FADE).unwrap_or_default()
+        } else {
+            self.huds[i].duration
+        };
         let slide = Slide::new(direction, self.driver.now(), duration);
-        let beyond = (direction == Direction::Out).then_some(edge);
-        self.driver
-            .overlay_slide(shown, beyond, direction, duration.get());
-        self.sliding = Some(Sliding {
+        let sliding = Sliding {
             id,
             slide,
             shown,
             edge,
             duration,
-        });
+            fade,
+        };
+        self.start_motion(sliding);
+        self.sliding = Some(sliding);
         let mut later = Vec::new();
         let mut held = false;
         let mut over_since = None;
@@ -1642,26 +1693,39 @@ impl<D: Driver> Manager<D> {
         }
     }
 
+    /// The picture set going as `s` says, from where it is: slid to its shown frame or past its
+    /// edge, or, under reduced motion, faded where it is (R9.1); over what is left of `s`.
+    fn start_motion(&mut self, s: Sliding) {
+        let direction = s.slide.direction();
+        let length = s.slide.length();
+        if s.fade {
+            self.driver.overlay_fade(direction, length);
+        } else {
+            let beyond = (direction == Direction::Out).then_some(s.edge);
+            self.driver
+                .overlay_slide(s.shown, beyond, direction, length);
+        }
+    }
+
     /// The slide under way reversed (R4.6): back the other way from where the picture is now, in
-    /// the share of the HUD's duration the distance back is of the whole way.
+    /// the share of the HUD's duration the distance back is of the whole way. A fade (R9.1) the
+    /// same, from the alpha it has, in that share of [`FADE`].
     fn reverse_slide(&mut self) -> String {
         let s = self.sliding.as_mut().expect("a slide to reverse");
         let now = self.driver.now();
         let at = s.slide.progress(now);
         s.slide = s.slide.reverse(now, s.duration);
         let s = *s;
-        let direction = s.slide.direction();
-        let beyond = (direction == Direction::Out).then_some(s.edge);
-        self.driver
-            .overlay_slide(s.shown, beyond, direction, s.slide.length());
+        self.start_motion(s);
         format!(
-            "reversed {:.0}% in: {} again over {} ms",
+            "reversed {:.0}% in: {} again over {} ms{}",
             at * 100.0,
-            match direction {
+            match s.slide.direction() {
                 Direction::In => "in",
                 Direction::Out => "out",
             },
-            s.slide.length().as_millis()
+            s.slide.length().as_millis(),
+            if s.fade { ", fading" } else { "" }
         )
     }
 
@@ -2869,8 +2933,16 @@ impl<D: Driver> Manager<D> {
         self.driver.status_menu(items);
     }
 
-    /// The settings the Settings window saved (R7.2): the prefix, or none.
+    /// The settings the Settings window saved (R7.2): the prefix, or none; and HudKata's own Reduce
+    /// motion (R9.1).
     fn configure(&mut self, settings: &crate::settings::Settings, default: Modifier) {
+        if settings.reduce_motion != self.own_reduce_motion {
+            self.own_reduce_motion = settings.reduce_motion;
+            self.note(format!(
+                "HudKata's own reduce motion: {}",
+                if settings.reduce_motion { "on" } else { "off" }
+            ));
+        }
         let key = settings.prefix_key(default);
         self.take_prefix(key);
         self.note(format!("settings: prefix {key:?}"));

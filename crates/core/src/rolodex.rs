@@ -411,6 +411,22 @@ impl Roll {
             start: now,
         };
     }
+
+    /// On `by` cards more at once, under reduced motion (R9.1): no turning, the cards in their new
+    /// places from now, any roll under way ended where it was going.
+    pub fn jump(&mut self, by: f64) {
+        *self = Self::still(self.to + by);
+    }
+
+    /// On `by` cards more from where it is at `now`: rolling, or, under reduced motion, at once
+    /// (R9.1).
+    pub fn on(&mut self, now: Duration, by: f64, animated: bool) {
+        if animated {
+            self.toward(now, by);
+        } else {
+            self.jump(by);
+        }
+    }
 }
 
 /// The scroll wheel in the rolodex (R10.7): its travel as cards to roll, the wheel toward the user
@@ -744,6 +760,22 @@ mod tests {
         assert_eq!(r.target(), 4.0);
         assert_eq!(r.at(t0 + ROLL * 3), 4.0);
         assert!(r.done(t0 + ROLL * 3));
+    }
+
+    /// R9.1: under reduced motion a roll doesn't turn: the cards are in their new places at once,
+    /// and one under way ends where it was going, then on.
+    #[test]
+    fn under_reduced_motion_a_roll_is_at_once() {
+        let mut r = Roll::still(2.0);
+        let t0 = Duration::from_secs(10);
+        r.on(t0, 1.0, false);
+        assert_eq!((r.at(t0), r.target()), (3.0, 3.0));
+        assert!(r.done(t0), "nothing to draw a frame at a time");
+        r.on(t0, 1.0, true);
+        assert!(!r.done(t0) && r.at(t0) == 3.0, "rolling");
+        r.on(t0 + ROLL / 2, -1.0, false);
+        assert_eq!((r.at(t0 + ROLL / 2), r.target()), (3.0, 3.0));
+        assert!(r.done(t0 + ROLL / 2));
     }
 
     /// R10.7: the wheel toward the user rolls forward whichever way the system scrolls; a scroll
