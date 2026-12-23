@@ -200,7 +200,8 @@ within minutes rather than leaving them to wait a day. Set by hand, the watchdog
 it off with `--stop`. A job that went to the clones before the watchdog saw the loop stuck waits for
 a runner (GitHub fails it after a day), and so does one started while the Mac sleeps, as the
 watchdog doesn't run then: cancel it, and on a pull request the gate lets the other Mac's pass
-stand.
+stand, unless the pull request changes Mac code while the switch is still on, when it waits for
+Apple silicon's pass: run it again once the Mac is back (`scripts/ci_gate.py`; testing.md, "CI").
 
 **What it costs the Mac:** each job's cold start, a minute or two before its first step: the clone
 (seconds, as APFS copies on write), macOS booting and logging in, the runner registering, and the

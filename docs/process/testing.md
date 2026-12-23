@@ -200,7 +200,18 @@ its `ci` job is the one check the master branch requires.
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
-  Dec 22). If master's Mac job gets no runner, its run is started again by hand
+  Dec 22). But while the owner's Mac takes the Apple silicon jobs, a pull request that changes Mac
+  code waits for them: when `HUDKATA_MAC_RUNNER` is `self-hosted` as `ci` runs and this run's Apple
+  silicon jobs went to the owner's Mac (`tested`'s `mac`), `unit (macos-26)` and
+  `macos (macos-26)` must pass, Intel's passing or given no runner. Mac code is `ci_gate.py`'s
+  `MAC_CODE`: `crates/macos/`, the app's macOS-only sources (`crates/app/src/mac*.rs`, the files
+  gated `#[cfg(target_os = "macos")]` whole) and its Mac tests (`crates/app/tests/huds.rs`,
+  `one_at_a_time.rs`), the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
+  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`) and `scripts/mac-runner.sh`. `tested`
+  finds the files a pull request changes (`git diff --name-only` of the merge against its base, its
+  first parent, in its checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
+  which `ci` passes to the gate; when git can't say, it counts as Mac code. A run `tested` passed
+  (`true`) still passes before the gate. If master's Mac job gets no runner, its run is started again by hand
   (`workflow_dispatch`), or the owner's Mac takes the Apple silicon jobs (above). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.

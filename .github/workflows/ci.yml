@@ -18,7 +18,13 @@
 # packages and checks the login item but runs no end-to-end test, as GitHub's Intel image doesn't
 # grant Accessibility (the owner, Dec 22). On master both must pass; on
 # a pull request, as GitHub's Mac runners are often short, a Mac job passes on either, a failure on
-# either failing it (the owner, Dec 22). `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
+# either failing it (the owner, Dec 22), unless it changes Mac code while the owner's Mac takes the
+# Apple silicon jobs (below): then it waits for `unit (macos-26)` and `macos (macos-26)` to pass.
+# Mac code is scripts/ci_gate.py's MAC_CODE (the macOS driver, the app's macOS-only sources and Mac
+# tests, the .dmg's packaging, scripts/mac-runner.sh); `tested` checks the files the pull request
+# changes (the merge against its base) and answers in its `mac_code` output, which `ci` passes to
+# the gate with the switch, HUDKATA_MAC_RUNNER, as `ci` reads it, and where this run's Apple
+# silicon jobs went (`mac`). `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
 # pull request whose tree (the pull request merged into its base) a passing run of its head or of the
 # head's parents already tested, as when master is merged into a stacked pull request after the squash
 # below it, the other jobs are skipped and `ci` passes; each passing pull request run keeps its tree as
@@ -77,6 +83,8 @@ jobs:
     outputs:
       tree: ${{ steps.tested.outputs.tree }}
       tested: ${{ steps.tested.outputs.tested }}
+      # on a pull request, whether it changes Mac code: true, false, or empty when not known
+      mac_code: ${{ steps.mac-code.outputs.mac_code }}
       # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26
       mac: >-
         ${{ vars.HUDKATA_MAC_RUNNER == 'self-hosted' && github.repository == 'MojoKata/HudKata'
@@ -93,6 +101,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 3 # the merge, its parents, and the head's
+      - name: Whether it changes Mac code
+        id: mac-code
+        if: github.event_name == 'pull_request'
+        # The merge against its first parent, the base: what the pull request changes. If git can't
+        # say, mac_code stays empty, which the gate counts as Mac code (scripts/ci_gate.py).
+        run: |
+          if changed=$(git diff --name-only HEAD^1 HEAD); then
+            printf '%s\n' "$changed"
+            echo "mac_code=$(printf '%s\n' "$changed" | python3 scripts/ci_gate.py mac-code)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Whether this tree passed already
         id: tested
         env:
@@ -441,6 +459,11 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           TESTED: ${{ needs.tested.result == 'success' && needs.tested.outputs.tested == 'true' }}
           GH_TOKEN: ${{ github.token }}
+          # on a pull request changing Mac code, while the owner's Mac takes the Apple silicon jobs,
+          # Apple silicon's must pass (scripts/ci_gate.py)
+          HUDKATA_MAC_RUNNER: ${{ vars.HUDKATA_MAC_RUNNER }}
+          MAC_RUNNER: ${{ needs.tested.outputs.mac }}
+          MAC_CODE: ${{ needs.tested.outputs.mac_code }}
         run: |
           echo "$RESULTS"
           if [ "$TESTED" = true ]; then echo "this tree passed already: the jobs were skipped"; exit 0; fi
