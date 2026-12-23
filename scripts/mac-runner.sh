@@ -418,7 +418,11 @@ provision() {
         printf "RUNNER_VERSION='%s' RUNNER_SHA256='%s' RUSTUP_VERSION='%s' RUSTUP_SHA256='%s'\n" \
             "$RUNNER_VERSION" "$RUNNER_SHA256" "$RUSTUP_VERSION" "$RUSTUP_SHA256"
         guest_script
-    } | vm_ssh /bin/sh -s || rc=$?
+    } | vm_ssh 'umask 077; cat > ~/.hudkata-provision.sh'
+    # run from a file, not from its stdin, which a command in it could read; the file holds the
+    # registration token (an hour's), so it goes once run
+    # shellcheck disable=SC2016 # expanded in the VM
+    vm_ssh 'sh ~/.hudkata-provision.sh; rc=$?; rm -f ~/.hudkata-provision.sh; exit $rc' < /dev/null || rc=$?
     case $rc in
         0) ;;
         3) cat >&2 <<EOF
