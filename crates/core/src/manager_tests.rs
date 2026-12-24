@@ -1927,6 +1927,186 @@ fn each_hud_slides_for_its_own_duration() {
     assert_eq!(hud(&m, '1').duration.get(), Duration::ZERO);
 }
 
+/// The way HUD `c`'s picture was taken, as it last slid (R5.5).
+fn picture_way(m: &Manager<Fake>, c: char) -> Option<crate::slide::Way> {
+    let (p, _) = hud(m, c).picture_now()?;
+    m.driver().picture_ways.get(&p).copied()
+}
+
+/// HUD 1's id, and its move run to its end.
+fn toggle(m: &mut Manager<Fake>) {
+    press(m, Key::Char('1'));
+    finish(m);
+}
+
+/// HUD 1's way to slide, asked for as the Settings window asks (R5.5).
+fn set_way(m: &mut Manager<Fake>, way: Option<&str>) {
+    m.handle(Event::Requested(vec![crate::settings::Request::Way {
+        id: "1".into(),
+        way: way.map(Into::into),
+    }]));
+}
+
+/// R5.1, R5.4, R5.5: a HUD slides the best way the platform has, a live picture, until a still is chosen
+/// for it; then by a still, taken as it slides out, and none chosen, the best again; kept across a
+/// restart.
+#[test]
+fn each_hud_slides_the_way_chosen_for_it() {
+    use crate::slide::Way;
+    let (mut m, _, _) = setup();
+    // As on Linux, the one platform with two ways: a parked window can be pictured.
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    toggle(&mut m);
+    assert_eq!(
+        picture_way(&m, '1'),
+        Some(Way::Live),
+        "the best, until chosen"
+    );
+    assert!(m.report().contains(r#""way":"live""#));
+    toggle(&mut m);
+    set_way(&mut m, Some("still"));
+    assert_eq!(hud(&m, '1').way, Some(Way::Still));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: slides by a still picture")
+    );
+    toggle(&mut m);
+    assert_eq!(
+        picture_way(&m, '1'),
+        Some(Way::Still),
+        "a still, taken going out"
+    );
+    assert_eq!(m.driver().durations.len(), 3, "it slid");
+    toggle(&mut m);
+    m.handle(Event::Quit);
+    let mut f = std::mem::take(m.driver_mut());
+    assert!(f.saved.as_deref().unwrap().contains(r#""way": "still""#));
+    f.quit = false;
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(hud(&m, '1').way, Some(Way::Still), "kept");
+    // None chosen, or one it doesn't know: the best again, and not kept.
+    set_way(&mut m, Some("sideways"));
+    assert_eq!(hud(&m, '1').way, None);
+    set_way(&mut m, None);
+    toggle(&mut m);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Live));
+    m.handle(Event::Quit);
+    assert!(!m.driver().saved.as_deref().unwrap().contains(r#""way""#));
+}
+
+/// R5.1, R5.5: where the platform has only a still (macOS), a HUD slides by it, whatever was
+/// chosen; where it has nothing as far down as the way chosen, it shows and hides at once.
+#[test]
+fn a_hud_slides_by_the_best_way_its_platform_has_no_better_than_the_one_chosen() {
+    use crate::slide::Way;
+    let (mut m, note, _) = setup();
+    m.driver_mut().ways = &[Way::Still];
+    bind(&mut m);
+    set_way(&mut m, Some("live"));
+    toggle(&mut m);
+    assert_eq!(
+        picture_way(&m, '1'),
+        Some(Way::Still),
+        "the one way there is"
+    );
+    toggle(&mut m);
+    assert!(m.report().contains(r#""way":"still""#));
+    // A platform with only a live picture, a still chosen: none so far down, at once.
+    m.driver_mut().ways = &[Way::Live];
+    set_way(&mut m, Some("still"));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: slides by none: at once")
+    );
+    let slides = m.driver().durations.len();
+    toggle(&mut m);
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(m.driver().durations.len(), slides, "no slide");
+    assert!(m.events.iter().any(|e| e.contains("at once: no picture")));
+    assert!(m.report().contains(r#""way":null"#));
+    toggle(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+}
+
+/// R5.5, R7.2: the way changed while the HUD is out of sight takes effect at once: its picture is
+/// taken again the new way, for its slide in; with no way left, it goes, and the HUD comes in at
+/// once.
+#[test]
+fn a_way_changed_out_of_sight_takes_the_picture_again() {
+    use crate::slide::Way;
+    let (mut m, _, _) = setup();
+    // As on Linux, the one platform with two ways: a parked window can be pictured.
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    toggle(&mut m);
+    let (live, _) = hud(&m, '1').picture_now().unwrap();
+    set_way(&mut m, Some("still"));
+    assert_eq!(picture_way(&m, '1'), Some(Way::Still));
+    assert!(!m.driver().pictures.contains(&live), "the live one let go");
+    // The same way again: the picture stays.
+    let (still, _) = hud(&m, '1').picture_now().unwrap();
+    set_way(&mut m, Some("still"));
+    assert_eq!(hud(&m, '1').picture_now().map(|p| p.0), Some(still));
+    // A platform with only a live picture, a still chosen out of sight: no way left, no picture.
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    m.driver_mut().ways = &[Way::Live];
+    bind(&mut m);
+    toggle(&mut m);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Live));
+    set_way(&mut m, Some("still"));
+    assert_eq!(hud(&m, '1').picture_now(), None, "no way left: no picture");
+    let slides = m.driver().durations.len();
+    toggle(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().durations.len(), slides, "in at once");
+}
+
+/// R3.6, R7.2: the prefix's side set, the taps of that side's key are the prefix and the other
+/// side's aren't; back to either, both are.
+#[test]
+fn the_prefixs_side_is_set_in_the_settings() {
+    use crate::prefix::Side;
+    use crate::settings::Settings;
+    let (mut m, _, _) = setup();
+    let taps = |m: &mut Manager<Fake>, held: Modifiers| {
+        for _ in 0..2 {
+            flags(m, held);
+            m.driver_mut().now += ms(50);
+            flags(m, Modifiers::NONE);
+            m.driver_mut().now += ms(100);
+        }
+    };
+    let right = Settings {
+        prefix: Some("ctrl".into()),
+        prefix_side: Some("right".into()),
+        ..Default::default()
+    };
+    m.handle(Event::Configure(right, crate::prefix::Modifier::Cmd));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "settings: prefix Some(Twice(Ctrl, Right))")
+    );
+    taps(&mut m, Modifiers::CTRL.on(Side::Left));
+    assert!(!m.mode_open(), "the left Ctrl isn't it");
+    taps(&mut m, Modifiers::CTRL.on(Side::Right));
+    assert!(m.mode_open(), "the right one is");
+    taps(&mut m, Modifiers::CTRL.on(Side::Right));
+    assert!(!m.mode_open());
+    let either = Settings {
+        prefix: Some("ctrl".into()),
+        ..Default::default()
+    };
+    m.handle(Event::Configure(either, crate::prefix::Modifier::Cmd));
+    taps(&mut m, Modifiers::CTRL.on(Side::Left));
+    assert!(m.mode_open(), "either, the left one too");
+}
+
 /// R4.7: with Slide out when the focus leaves turned off, a HUD stays as the focus leaves it; turned
 /// on again, the focus is judged at once, and it slides out.
 #[test]

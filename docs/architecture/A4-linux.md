@@ -42,6 +42,13 @@ slide.
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
+- **The ways to slide** (R5.1, R5.5, `crates/linux/src/driver.rs`'s `WAYS`, Dec 23): a live picture,
+  the best and the default, the window's own pixmap named through Composite, which follows what it
+  draws while it is parked, mapped, past every display, so each slide starts from the window as it
+  is then; or a still, chosen for a HUD in Settings, that pixmap copied into one of HudKata's as the
+  HUD slides out (`overlay::hold_still`), the window as it was then (R5.4), for an app that draws
+  nothing while it can't be seen. The picture isn't drawn again from the window's pixmap during a
+  slide: what the app draws in that time shows once the window takes over.
 - **Reduced motion** (R9.1, `crates/linux/src/overlay.rs`, `motion.rs`): the picture fades in
   HudKata's overlay where the window is, with the slide's handover, rather than through
   `_NET_WM_WINDOW_OPACITY` on the window itself, which only some compositors honor and which would

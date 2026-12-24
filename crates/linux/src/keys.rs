@@ -1,7 +1,8 @@
 //! The keys anywhere, for the prefix (R3.6, A4.1): XInput 2's raw key events, which the X server
 //! sends to any client that asks, whichever window has the focus, and which take nothing from the
-//! app in front. The modifiers held are followed from the keys' presses and releases, as the core's
-//! prefix wants them: Super as Cmd, Alt as Option; Scroll Lock and Pause, the single-tap prefix's
+//! app in front. The modifiers held are followed from the keys' presses and releases, each key on its
+//! own, as the core's prefix wants them: Super as Cmd, Alt as Option, and which side's keys hold
+//! them (R3.6); Scroll Lock and Pause, the single-tap prefix's
 //! keys, are reported as themselves. Each change is stamped with the time the X server gave the key
 //! ([`ServerClock`]), so the prefix's taps are timed by when the keys moved, not by when HudKata, busy
 //! drawing, got to them.
@@ -82,8 +83,36 @@ pub struct Keys {
     all: Vec<u32>,
     per: usize,
     min: u8,
-    held: Modifiers,
+    /// The modifiers' keys held, by their keysyms.
+    down: Vec<u32>,
     clock: ServerClock,
+}
+
+/// The modifiers `down` (the keysyms of the modifiers' keys held) hold, as the core takes them: a
+/// modifier is held while either of its keys is, and each side is said (R3.6).
+pub fn modifiers_of(down: &[u32]) -> Modifiers {
+    let any = |syms: &[u32]| syms.iter().any(|k| down.contains(k));
+    Modifiers {
+        ctrl: any(&[sym::CONTROL_L, sym::CONTROL_R]),
+        cmd: any(&[sym::SUPER_L, sym::SUPER_R]),
+        option: any(&[sym::ALT_L, sym::ALT_R, sym::META_L, sym::META_R]),
+        shift: any(&[sym::SHIFT_L, sym::SHIFT_R]),
+        function: false,
+        left: any(&[
+            sym::CONTROL_L,
+            sym::SUPER_L,
+            sym::ALT_L,
+            sym::META_L,
+            sym::SHIFT_L,
+        ]),
+        right: any(&[
+            sym::CONTROL_R,
+            sym::SUPER_R,
+            sym::ALT_R,
+            sym::META_R,
+            sym::SHIFT_R,
+        ]),
+    }
 }
 
 impl Keys {
@@ -111,7 +140,7 @@ impl Keys {
             all: map.keysyms.clone(),
             per,
             min,
-            held: Modifiers::NONE,
+            down: Vec::new(),
             clock: ServerClock::default(),
         })
     }
@@ -138,18 +167,26 @@ impl Keys {
         };
         let sym = self.sym(code);
         let at = self.clock.at(time);
-        let h = &mut self.held;
-        let which = match sym {
-            sym::CONTROL_L | sym::CONTROL_R => &mut h.ctrl,
-            sym::SUPER_L | sym::SUPER_R => &mut h.cmd,
-            sym::ALT_L | sym::ALT_R | sym::META_L | sym::META_R => &mut h.option,
-            sym::SHIFT_L | sym::SHIFT_R => &mut h.shift,
+        match sym {
+            sym::CONTROL_L
+            | sym::CONTROL_R
+            | sym::SUPER_L
+            | sym::SUPER_R
+            | sym::ALT_L
+            | sym::ALT_R
+            | sym::META_L
+            | sym::META_R
+            | sym::SHIFT_L
+            | sym::SHIFT_R => {}
             sym::SCROLL_LOCK => return Some(Raw::Solo(Solo::ScrollLock, down, at)),
             sym::PAUSE => return Some(Raw::Solo(Solo::Pause, down, at)),
             _ => return down.then_some(Raw::KeyDown),
-        };
-        *which = down;
-        Some(Raw::Flags(self.held, at))
+        }
+        self.down.retain(|&k| k != sym);
+        if down {
+            self.down.push(sym);
+        }
+        Some(Raw::Flags(modifiers_of(&self.down), at))
     }
 }
 
@@ -254,6 +291,34 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    /// R3.6: each side's keys said; a modifier held while either of its keys is, so letting one go
+    /// with the other held keeps it.
+    #[test]
+    fn the_modifiers_held_say_their_sides() {
+        use hudkata_core::prefix::Side;
+        assert_eq!(modifiers_of(&[]), Modifiers::NONE);
+        assert_eq!(
+            modifiers_of(&[sym::CONTROL_L]),
+            Modifiers::CTRL.on(Side::Left)
+        );
+        assert_eq!(
+            modifiers_of(&[sym::CONTROL_R]),
+            Modifiers::CTRL.on(Side::Right)
+        );
+        assert_eq!(
+            modifiers_of(&[sym::SUPER_R]),
+            Modifiers::CMD.on(Side::Right)
+        );
+        assert_eq!(
+            modifiers_of(&[sym::META_L]),
+            Modifiers::OPTION.on(Side::Left)
+        );
+        let both = modifiers_of(&[sym::CONTROL_L, sym::CONTROL_R]);
+        assert!(both.ctrl && both.left && both.right);
+        let shifted = modifiers_of(&[sym::ALT_R, sym::SHIFT_L]);
+        assert!(shifted.option && shifted.shift && shifted.left && shifted.right);
     }
 
     /// The X server's times read as one clock: a step forward or back from the last, and on across

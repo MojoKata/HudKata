@@ -98,7 +98,9 @@ a HUD fades where it is instead of sliding; and full-screen apps (R6.4,
 [#58](https://github.com/MojoKata/HudKata/issues/58)): on Linux a HUD slides in over one, and on
 macOS it goes to its own Space, which waits on the owner's Mac to confirm it; and several HUDs
 moving at once (R4.10), each HUD in one of four states moved by impulses, nothing waiting on a
-slide. The
+slide; and Settings' last fields (R7.2, [#53](https://github.com/MojoKata/HudKata/issues/53)): the
+way each HUD slides (R5.5), on Linux a live picture or a still, on macOS a still alone, and the
+prefix's side, either, left or right (R3.6). The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.

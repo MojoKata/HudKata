@@ -1,17 +1,17 @@
 //! HudKata's own settings (R7.2), as the Settings window writes them, each file with one writer:
-//! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix and Reduce
-//! motion, written by the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
+//! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix and its side,
+//! and Reduce motion, written by the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
 //! window, each save's in a file of its own in `requests/`, which HudKata takes (renames, reads and
 //! removes) and makes once: a launcher made (a HUD with no window yet, R2.4), the edge, the display
 //! and the pin as if chosen from a HUD's menu (R10.3), the rest (a slide's duration, sliding out when
-//! the focus leaves, the title pattern, starting its app) set. Starting at login isn't here:
+//! the focus leaves, the title pattern, the way it slides, starting its app) set. Starting at login isn't here:
 //! it lives in the system (an autostart entry, a login item), which the window reads and sets.
 
 use serde::{Deserialize, Serialize};
 
 use crate::driver::Choice;
 use crate::id::HudId;
-use crate::prefix::{Modifier, PrefixKey, Solo};
+use crate::prefix::{Modifier, PrefixKey, Side, Solo};
 use crate::slide::Edge;
 
 /// The settings.
@@ -23,6 +23,10 @@ pub struct Settings {
     /// platform's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
+    /// The side of the keyboard the prefix's modifier is tapped on (R3.6): `left` or `right`; unset,
+    /// either. Only a modifier's double tap has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_side: Option<String>,
     /// HudKata's own **Reduce motion** (R9.1): on, a HUD fades where it is instead of sliding,
     /// whatever the system says; off, as the system's own setting says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -77,6 +81,14 @@ pub enum Request {
         /// The pattern; none or empty, learned.
         pattern: Option<String>,
     },
+    /// The way it slides (R5.5): `live` or `still`, the best of the platform's ways no better than
+    /// it (R5.1); none, the best the platform has.
+    Way {
+        /// The HUD's id.
+        id: String,
+        /// The way; none, the best.
+        way: Option<String>,
+    },
     /// Whether its id starts its app when the app isn't running (R2.4).
     StartApp {
         /// The HUD's id.
@@ -108,6 +120,7 @@ impl Request {
         | Request::Duration { id, .. }
         | Request::SlideOut { id, .. }
         | Request::Pattern { id, .. }
+        | Request::Way { id, .. }
         | Request::StartApp { id, .. }
         | Request::Launcher { id, .. }) = self;
         id.chars().next().and_then(HudId::from_char)
@@ -125,6 +138,7 @@ impl Request {
             Request::Duration { .. }
             | Request::SlideOut { .. }
             | Request::Pattern { .. }
+            | Request::Way { .. }
             | Request::StartApp { .. }
             | Request::Launcher { .. } => None,
         }
@@ -132,18 +146,28 @@ impl Request {
 }
 
 impl Settings {
-    /// The prefix, `default` tapped twice if none is set; none at all if it's `none`.
+    /// The prefix, `default` tapped twice if none is set, on the side set; none at all if it's
+    /// `none`.
     pub fn prefix_key(&self, default: Modifier) -> Option<PrefixKey> {
+        let side = self.side();
         match self.prefix.as_deref() {
             // "off", as the first Settings wrote it.
             Some("none" | "off") => None,
-            Some("cmd") => Some(PrefixKey::Twice(Modifier::Cmd)),
-            Some("ctrl") => Some(PrefixKey::Twice(Modifier::Ctrl)),
-            Some("option") => Some(PrefixKey::Twice(Modifier::Option)),
+            Some("cmd") => Some(PrefixKey::Twice(Modifier::Cmd, side)),
+            Some("ctrl") => Some(PrefixKey::Twice(Modifier::Ctrl, side)),
+            Some("option") => Some(PrefixKey::Twice(Modifier::Option, side)),
             Some("scrolllock") => Some(PrefixKey::Once(Solo::ScrollLock)),
             Some("pause") => Some(PrefixKey::Once(Solo::Pause)),
-            _ => Some(PrefixKey::Twice(default)),
+            _ => Some(PrefixKey::Twice(default, side)),
         }
+    }
+
+    /// The side the prefix's modifier is tapped on (R3.6): either, unless set.
+    pub fn side(&self) -> Side {
+        self.prefix_side
+            .as_deref()
+            .and_then(Side::from_name)
+            .unwrap_or_default()
     }
 }
 
@@ -175,21 +199,62 @@ mod tests {
     fn the_prefix_is_the_default_until_set_and_can_be_none() {
         let mut s = Settings::default();
         let key = |s: &Settings| s.prefix_key(Modifier::Ctrl);
-        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Ctrl)));
+        let twice = |m| Some(PrefixKey::Twice(m, Side::Either));
+        assert_eq!(key(&s), twice(Modifier::Ctrl));
         s.prefix = Some("option".into());
-        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Option)));
+        assert_eq!(key(&s), twice(Modifier::Option));
         s.prefix = Some("none".into());
         assert_eq!(key(&s), None);
         s.prefix = Some("off".into());
         assert_eq!(key(&s), None);
         s.prefix = Some("cmd".into());
-        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Cmd)));
+        assert_eq!(key(&s), twice(Modifier::Cmd));
         s.prefix = Some("scrolllock".into());
         assert_eq!(key(&s), Some(PrefixKey::Once(Solo::ScrollLock)));
         s.prefix = Some("pause".into());
         assert_eq!(key(&s), Some(PrefixKey::Once(Solo::Pause)));
         s.prefix = Some("hyper".into());
-        assert_eq!(key(&s), Some(PrefixKey::Twice(Modifier::Ctrl)));
+        assert_eq!(key(&s), twice(Modifier::Ctrl));
+    }
+
+    /// R3.6: the modifier's side, left or right, or either unless set; a single-tap key has none.
+    #[test]
+    fn the_prefixs_side_is_either_until_set() {
+        let mut s = Settings {
+            prefix: Some("ctrl".into()),
+            ..Settings::default()
+        };
+        assert_eq!(s.side(), Side::Either);
+        s.prefix_side = Some("right".into());
+        assert_eq!(
+            s.prefix_key(Modifier::Cmd),
+            Some(PrefixKey::Twice(Modifier::Ctrl, Side::Right))
+        );
+        s.prefix = None;
+        s.prefix_side = Some("left".into());
+        assert_eq!(
+            s.prefix_key(Modifier::Cmd),
+            Some(PrefixKey::Twice(Modifier::Cmd, Side::Left)),
+            "the platform's default, on the side set"
+        );
+        s.prefix = Some("pause".into());
+        assert_eq!(
+            s.prefix_key(Modifier::Cmd),
+            Some(PrefixKey::Once(Solo::Pause))
+        );
+        s.prefix_side = Some("middle".into());
+        assert_eq!(s.side(), Side::Either, "a side it doesn't know, either");
+        let written = Settings {
+            prefix: Some("option".into()),
+            prefix_side: Some("left".into()),
+            reduce_motion: false,
+        };
+        assert!(write(&written).contains(r#""prefixSide": "left""#));
+        assert_eq!(read(&write(&written)), written);
+        assert!(
+            !write(&Settings::default()).contains("prefixSide"),
+            "either is the default"
+        );
     }
 
     #[test]
@@ -254,7 +319,7 @@ mod tests {
     fn it_reads_back_what_it_writes_and_survives_a_bad_file() {
         let s = Settings {
             prefix: Some("pause".into()),
-            reduce_motion: false,
+            ..Settings::default()
         };
         assert_eq!(read(&write(&s)), s);
         assert!(!write(&s).contains("reduceMotion"), "off is the default");
@@ -302,6 +367,14 @@ mod tests {
                 id: "A".into(),
                 on: true,
             },
+            Request::Way {
+                id: "A".into(),
+                way: Some("still".into()),
+            },
+            Request::Way {
+                id: "A".into(),
+                way: None,
+            },
             Request::Launcher {
                 id: "A".into(),
                 app: "org.kde.kwrite.desktop".into(),
@@ -314,6 +387,7 @@ mod tests {
             assert_eq!(q.choice(false), None, "set, not chosen");
         }
         assert!(write_requests(&r).contains(r#""kind": "startApp""#));
+        assert!(write_requests(&r).contains(r#""kind": "way""#));
         assert!(write_requests(&r).contains(r#""kind": "launcher""#));
         // A launcher as a test writes it, with no name.
         let text = r#"[{"kind":"launcher","id":"2","app":"com.apple.TextEdit"}]"#;
