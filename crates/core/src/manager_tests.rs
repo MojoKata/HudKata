@@ -1052,6 +1052,7 @@ fn the_report_keeps_the_last_keys_seen() {
     prefix(&mut m);
     m.handle(Event::KeyDown);
     m.handle(Event::Solo(crate::prefix::Solo::Pause, true, ms(7)));
+    m.handle(Event::Solo(crate::prefix::Solo::Pause, false, ms(9)));
     flags(
         &mut m,
         Modifiers {
@@ -1069,8 +1070,11 @@ fn the_report_keeps_the_last_keys_seen() {
         .collect();
     assert_eq!(keys[0], format!("cmd at {start} ms"));
     assert_eq!(keys[1], format!("none at {} ms", start + 50));
-    assert_eq!(keys[4..6], ["a key", "Pause down at 7 ms"]);
-    assert_eq!(keys[6], format!("ctrl+shift+fn at {} ms", start + 300));
+    assert_eq!(
+        keys[4..7],
+        ["a key", "Pause down at 7 ms", "Pause up at 9 ms"]
+    );
+    assert_eq!(keys[7], format!("ctrl+shift+fn at {} ms", start + 300));
     // Only the last are kept.
     for _ in 0..40 {
         m.handle(Event::KeyDown);
