@@ -26,7 +26,11 @@ A2.1. **The prefix** (R3).
 - **Listening first:** the monitors, and the handlers of Ctrl+C and of the Settings window's SIGHUP,
   are set up before HudKata starts, as on Linux, so a tap the moment its state shows is seen, and a
   signal while it starts waits for it. Set up after, the huds test's prefix pressed as HudKata's
-  restart showed went unseen once on Apple silicon.
+  restart showed went unseen once on Apple silicon. Listening first didn't end it: in run 51464703694
+  (Dec 23) two prefixes after the restart, 30 s apart, went unseen, HudKata noting no prefix at all,
+  and the next, once the test had activated TextEdit, was seen; its rerun passed. The cause isn't
+  known: the check, failed, now keeps what HudKata noted, secure input and the app with the
+  keyboard, so the next one names it.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size

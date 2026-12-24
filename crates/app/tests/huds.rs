@@ -96,6 +96,17 @@ mod mac {
         synth::key(code::DIGITS[n - 1], NONE);
     }
 
+    /// Whether secure input is on: macOS then shows HudKata's event monitors no keys, the prefix's
+    /// taps among them (A2.1).
+    fn secure_input() -> bool {
+        #[link(name = "Carbon", kind = "framework")]
+        unsafe extern "C" {
+            fn IsSecureEventInputEnabled() -> u8;
+        }
+        // SAFETY: a plain query, with no arguments.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+
     impl Run {
         fn check(&mut self, what: &str, passed: bool, detail: Value) {
             let why = if passed {
@@ -673,7 +684,19 @@ mod mac {
         let pinned = run.until(|r| r.hud("2")["bound"] == true && r.shown("2") == Some(true));
         run.check("and HUD 2, pinned, stays shown", pinned, run.hud("2"));
         let in_ = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
-        run.check("and 1 slides it in", in_, run.hud("1"));
+        // Failed, what HudKata saw since it started (a prefix or none) and how the keys reached it:
+        // run 51464703694 saw no prefix at all here, twice, and the next once TextEdit was activated.
+        run.check(
+            "and 1 slides it in",
+            in_,
+            json!({
+                "hud": run.hud("1"),
+                "events": run.state()["events"],
+                "secureInput": secure_input(),
+                "keyboardApp": windows::keyboard_app(),
+                "textEdit": text,
+            }),
+        );
 
         // R2.5: ⌫ gives it back, at the frame it had before.
         sleep(800);
