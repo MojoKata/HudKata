@@ -119,6 +119,26 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 3 # the merge, its parents, and the head's
+      # What OWNERS_MACS and the Macs' outputs read, as this run sees them, so a run says why its Mac
+      # jobs went where they did
+      - name: Where the Mac jobs go, and why
+        env:
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.triggering_actor }}
+          PR_USER: ${{ github.event.pull_request.user.login }}
+          PR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          PR_FROM: ${{ github.event.pull_request.head.repo.owner.login }}
+          TRUSTED: ${{ vars.HUDKATA_MAC_TRUSTED }}
+          SWITCH: ${{ vars.HUDKATA_MAC_RUNNER }}
+          SWITCH_INTEL: ${{ vars.HUDKATA_MAC_RUNNER_INTEL }}
+        run: |
+          echo "a $EVENT in $REPO ($REF), by $ACTOR"
+          [ "$EVENT" != pull_request ] || echo "the pull request: by $PR_USER ($PR_ASSOCIATION), from $PR_FROM's repository"
+          echo "HUDKATA_MAC_TRUSTED: ${TRUSTED:-(none)}"
+          echo "HUDKATA_MAC_RUNNER: ${SWITCH:-(none)}; HUDKATA_MAC_RUNNER_INTEL: ${SWITCH_INTEL:-(none)}"
+          echo "the owner's Macs may take this run's jobs: $OWNERS_MACS"
       - name: Whether it changes Mac code
         id: mac-code
         if: github.event_name == 'pull_request'
