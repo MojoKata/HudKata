@@ -50,7 +50,7 @@
 #   5. In it: what the image has, checked, and added where it isn't (on Intel, below): passwordless
 #      sudo for admin, FileVault off, sleep and the screen lock off, the command line tools (from
 #      Apple's software update, as Homebrew's installer gets them), and python.org's Python, its
-#      installer checked by its SHA-256, if there's no Python of 3.10 or later; the disk grown to the
+#      installer checked by its SHA-256, if there's no Python of 3.11 or later; the disk grown to the
 #      VM's size; rustup, its release checked by its SHA-256 (a job
 #      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
 #      release checked by its SHA-256, with no runner registered (each clone gets its own, step 7);
@@ -161,7 +161,7 @@ RUNNER_SHA256_x64=f959dbe3ace5e5a606cddbdd3ea71f0fedaffcb9b65e1d1e12732a4282287c
 RUSTUP_VERSION=1.29.4
 RUSTUP_SHA256_arm64=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
 RUSTUP_SHA256_x64=f97e49b1b02ec47930267463c8f1167971e1cef8b664ef98eabb891cdd420d40
-# python.org's macOS installer (universal2), for a VM with no Python of 3.10 or later (step 5)
+# python.org's macOS installer (universal2), for a VM with no Python of 3.11 or later (step 5)
 PYTHON_VERSION=3.14.11
 PYTHON_SHA256=ce89b7aaf6567e80fb08ff2e99626c5779ebf40cba81bcae477060a4b7eefbf9
 # VMware Fusion (Intel, above): where it's installed, the macOS installer its golden VM is made
@@ -999,7 +999,7 @@ if [ -n "$store" ]; then
 fi
 say "free on /: $(df -g / | awk 'NR == 2 { print $4 }') GB"
 
-# What the jobs use beyond the image's own: jq, a Python with venv (3.10 or later, for the
+# What the jobs use beyond the image's own: jq, a Python with venv (3.11 or later, for the
 # packaging's Pillow), the command line tools' compiler, git. Cirrus Labs' image has them all; a VM
 # made from Apple's installer gets the command line tools from Apple's software update (signed by
 # Apple, not pinned: as Homebrew's installer gets them) and python.org's Python, pinned
@@ -1014,8 +1014,8 @@ if ! xcrun --find clang >/dev/null 2>&1; then
     changed command-line-tools
 fi
 xcrun --find clang >/dev/null 2>&1 || die "no command line tools (xcode-select --install)"
-if ! python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
-    say "python.org's Python $PYTHON_VERSION, as $(command -v python3 || echo none) isn't 3.10 or later"
+if ! python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    say "python.org's Python $PYTHON_VERSION, as $(command -v python3 || echo none) isn't 3.11 or later"
     fetch "https://www.python.org/ftp/python/$PYTHON_VERSION/python-$PYTHON_VERSION-macos11.pkg" \
         "$TMP/python.pkg" "$PYTHON_SHA256"
     sudo installer -pkg "$TMP/python.pkg" -target / >/dev/null || die "python.org's installer failed (above)"
@@ -1023,8 +1023,8 @@ if ! python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' 2>/dev/
     changed python
 fi
 for t in jq git python3; do command -v "$t" >/dev/null || die "no $t in the image"; done
-python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' ||
-    die "$(command -v python3) is $(python3 --version 2>&1): the packaging needs 3.10 or later"
+python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 11))' ||
+    die "$(command -v python3) is $(python3 --version 2>&1): the packaging needs 3.11 or later"
 
 # rustup, with no toolchain: each job installs the one rust-toolchain.toml names
 if ! command -v rustup >/dev/null; then
@@ -1496,9 +1496,9 @@ check "admin logged in by itself (auto-login): the GUI session the runner runs i
     '[ "$(stat -f %Su /dev/console)" = admin ]'
 check "SSH by the script's key alone, no password login" "$again" \
     'sudo -n /usr/sbin/sshd -T 2>/dev/null | grep -qx "passwordauthentication no"'
-check "rustup, git, jq, the command line tools, a Python of 3.10 or later" "$again" \
+check "rustup, git, jq, the command line tools, a Python of 3.11 or later" "$again" \
     'command -v rustup && command -v git && command -v jq && xcrun --find clang &&
-        python3 -c "import sys, venv; sys.exit(sys.version_info < (3, 10))"'
+        python3 -c "import sys, venv; sys.exit(sys.version_info < (3, 11))"'
 check "GitHub's runner, with none registered" "$again" "[ -x '$R/config.sh' ] && [ ! -e '$R/.runner' ]"
 check "the guard, the runner's job-started hook" "$again" \
     "[ -x '$R/hudkata-guard.sh' ] && grep -qx 'ACTIONS_RUNNER_HOOK_JOB_STARTED=$R/hudkata-guard.sh' '$R/.env'"
