@@ -177,7 +177,8 @@ build-mojo's `README.md`, "The routing action"). The action reads HudKata's proj
 [`projects/hudkata.json`](https://github.com/MojoKata/build-mojo/blob/master/projects/hudkata.json),
 from build-mojo's `master` as each run goes: the Macs it lists (`macs`) take their jobs on a
 trusted run (a push to master, a run by hand by a login the file trusts, or a pull request by a
-trusted login from this repository or a trusted login's fork), and every other run's Mac jobs go to
+trusted login from this repository or a trusted login's fork, its actor and triggering actor
+trusted too), and every other run's Mac jobs go to
 GitHub's own (`macos-26`, `macos-26-intel`); `tested`'s `mac` and `mac_intel` outputs carry where.
 It needs no repository variable, so a pull request from the owner's agent's fork reaches the
 owner's Macs too. The routing is static: there is no switch, so while a listed Mac is down (asleep,
@@ -188,6 +189,15 @@ that. The repository's variables `HUDKATA_MAC_RUNNER`, `HUDKATA_MAC_RUNNER_INTEL
 pull request that changes Mac code, the gate waits for the runs of each Mac whose jobs went to the
 owner's Mac, cancelled ones failing it; otherwise it lets either Mac's pass stand
 (`scripts/ci_gate.py`; testing.md, "CI").
+
+What the Mac jobs need is baked into the owner's Macs, so a job there doesn't download it each time:
+[`.build-mojo/project.json`](.build-mojo/project.json) names the toolchain (`rust-toolchain.toml`,
+so the version is written once). build-mojo's setup reads it from this repository's `master` when
+the owner runs `mac/runner.sh` (build-mojo's `README.md`, "Job needs"). A change to
+`rust-toolchain.toml` works at once: a job installs the toolchain the Mac doesn't have yet, only more
+slowly, until the owner runs `mac/runner.sh` again, which `--status` says. It lists no `cargo install`
+tools, as the Mac jobs install none (`cargo-llvm-cov` runs on Linux only); one a Mac job comes to
+install goes in its `cargo-install` too.
 
 ## The macOS proof of concept
 
