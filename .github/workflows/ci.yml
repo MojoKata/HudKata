@@ -229,11 +229,34 @@ jobs:
         if: (success() || failure()) && matrix.os != 'macos-26-intel'
         run: |
           mkdir -p results/huds
-          screencapture -v -V 600 -x results/huds/run.mov > results/huds/recording.log 2>&1 &
+          # A job started with & in a script ignores SIGINT, so screencapture is started with SIGINT
+          # at its default again (perl), for the SIGINT below to stop it as Ctrl+C would, the movie
+          # written out; left ignored, it ran to its 600 s every run, and once never ended.
+          perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "screencapture: $!\n"' \
+            screencapture -v -V 600 -x results/huds/run.mov > results/huds/recording.log 2>&1 &
           recording=$!
           status=0
           "$(cat huds-path)" results/huds 2>&1 | tee results/huds.txt || status=$?
-          kill -INT "$recording" 2>/dev/null || true
+          # Whether the recording still runs: gone, or ended and waiting to be reaped (Z).
+          running() {
+            local state
+            state=$(ps -o stat= -p "$recording" 2>/dev/null) || return 1
+            case "$state" in Z*|"") return 1 ;; esac
+          }
+          # Stopped by SIGINT, else SIGTERM, else SIGKILL, each given 30 s: ended either way, said
+          # which.
+          for signal in INT TERM KILL; do
+            kill -"$signal" "$recording" 2>/dev/null || true
+            for _ in $(seq 30); do
+              running || break
+              sleep 1
+            done
+            if ! running; then
+              echo "the recording stopped on SIG$signal"
+              break
+            fi
+            echo "the recording didn't stop on SIG$signal"
+          done
           wait "$recording" || true
           exit "$status"
       - name: Keep the results

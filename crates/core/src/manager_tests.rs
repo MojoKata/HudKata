@@ -758,6 +758,40 @@ fn huds_are_taken_back_after_a_restart() {
     assert!(m.events.iter().any(|e| e.contains("the same window")));
 }
 
+/// R2.8, R4.10, R2.5: after a restart, with HUD 2 pinned and shown and HUD 1 taken back out of
+/// sight, its app hidden, HUD 1's id slides it in, HUD 2 staying; ⌫ then gives it back where it was
+/// (the huds test's steps after its restart, with Reduce motion on as it has it).
+#[test]
+fn after_a_restart_a_hidden_hud_comes_in_beside_a_pinned_one_and_is_given_back() {
+    for reduced in [false, true] {
+        let (mut m, note, other) = setup();
+        bind(&mut m);
+        m.driver_mut().focus(OTHER, Some(other));
+        press(&mut m, Key::Down);
+        m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+        m.handle(Event::Chose(Choice::Pin(id('2'))));
+        m.handle(Event::Quit);
+        let mut f = std::mem::take(m.driver_mut());
+        f.quit = false;
+        let mut m = Manager::new(f);
+        m.handle(Event::ReduceMotion(reduced));
+        m.start();
+        assert_eq!(hud(&m, '1').away, Away::AppHidden, "reduced {reduced}");
+        assert!(m.driver().app_hidden(TEXT));
+        assert!(hud(&m, '2').shown && hud(&m, '2').pinned);
+        wait(&mut m, 1000);
+        press(&mut m, Key::Char('1'));
+        assert!(hud(&m, '1').shown, "reduced {reduced}: {:?}", m.events);
+        assert!(!m.driver().app_hidden(TEXT));
+        assert!(hud(&m, '2').shown, "pinned, it stays");
+        wait(&mut m, 1000);
+        press(&mut m, Key::Delete);
+        assert!(m.hud(id('1')).is_none(), "given back: {:?}", m.events);
+        assert_eq!(frame(&m, note), AT, "where it was");
+        assert!(hud(&m, '2').shown);
+    }
+}
+
 /// R2.8: as HudKata starts, a process gone means a strong match only; a weaker one waits.
 #[test]
 fn after_a_restart_only_a_strong_match_is_taken() {
@@ -1102,6 +1136,49 @@ fn the_report_says_what_it_holds() {
     assert_eq!(r["huds"][0]["shown"], true);
     assert_eq!(r["modeOpen"], false);
     assert!(r["events"].as_array().unwrap().len() > 2);
+}
+
+/// A2.1: the report keeps the last modifiers' changes and keys seen, with their times, so an end-to-end
+/// test tells a prefix that never reached HudKata from one it saw and didn't take.
+#[test]
+fn the_report_keeps_the_last_keys_seen() {
+    let (mut m, _, _) = setup();
+    let start = m.driver().now.as_millis();
+    prefix(&mut m);
+    m.handle(Event::KeyDown);
+    m.handle(Event::Solo(crate::prefix::Solo::Pause, true, ms(7)));
+    m.handle(Event::Solo(crate::prefix::Solo::Pause, false, ms(9)));
+    flags(
+        &mut m,
+        Modifiers {
+            shift: true,
+            function: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    let keys: Vec<&str> = r["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    assert_eq!(keys[0], format!("cmd at {start} ms"));
+    assert_eq!(keys[1], format!("none at {} ms", start + 50));
+    assert_eq!(
+        keys[4..7],
+        ["a key", "Pause down at 7 ms", "Pause up at 9 ms"]
+    );
+    assert_eq!(keys[7], format!("ctrl+shift+fn at {} ms", start + 300));
+    // Only the last are kept.
+    for _ in 0..40 {
+        m.handle(Event::KeyDown);
+    }
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(
+        r["keys"].as_array().unwrap().len(),
+        crate::manager::KEYS_SEEN
+    );
 }
 
 /// R4.8, R5.3: the picture over the window without its shadow, then with it as the window goes; back
