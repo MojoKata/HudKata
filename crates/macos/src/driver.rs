@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Cover, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
-    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, DockSeen, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen,
+    PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window,
+    WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::places::Display;
-use hudkata_core::slide::{Direction, Edge};
+use hudkata_core::slide::{Direction, Edge, Way};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSWorkspace,
@@ -30,6 +31,11 @@ use crate::pickerui::Picker;
 use crate::rolodexui::{CardLook, Rolodex};
 use crate::still::{self, Image};
 use crate::{ax, displays, menus, timers, windows};
+
+/// The ways a HUD slides on macOS (R5.1): a still alone. No edge lets a window go past it, so the
+/// window itself can't slide (A2.2), and a window out of sight can't be captured, so there is
+/// nothing live to show (A2.4).
+pub const WAYS: &[Way] = &[Way::Still];
 
 /// Writes `text` to `path` whole and to the disk: to a file beside it, synced, then renamed over it,
 /// so a crash or a power loss leaves the old file or the new one, never part of one (R2.7).
@@ -151,7 +157,7 @@ impl Driver for MacDriver {
     fn displays(&self) -> Vec<Display> {
         displays::displays(self.mtm)
     }
-    fn dock(&self) -> Option<Rect> {
+    fn dock(&self) -> DockSeen {
         displays::dock(self.mtm)
     }
 
@@ -433,7 +439,17 @@ impl Driver for MacDriver {
         t0.elapsed().as_secs_f64() * 1000.0
     }
 
-    fn picture(&mut self, w: WindowRef, frame: Rect, scale: f64) -> Option<(PictureRef, Rect)> {
+    fn ways(&self) -> &'static [Way] {
+        WAYS
+    }
+    /// A still, whatever `way` asks: the one way there is (A2.2).
+    fn picture(
+        &mut self,
+        w: WindowRef,
+        frame: Rect,
+        scale: f64,
+        _way: Way,
+    ) -> Option<(PictureRef, Rect)> {
         let app = windows::window(w)?.app;
         match still::still(app, frame, scale, Duration::from_secs(5)) {
             Ok(s) => {

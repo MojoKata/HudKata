@@ -1,5 +1,6 @@
 //! The prefix (R3.6): two taps of one modifier, each pressed and let go alone within 250 ms, the
-//! second let go within half a second of the first; or, chosen in Settings (R7.2), one tap of Scroll
+//! second let go within half a second of the first, by either of its keys or the one on the side
+//! chosen; or, chosen in Settings (R7.2), one tap of Scroll
 //! Lock or Pause (F14 or F15 on a Mac), pressed and let go within 250 ms with nothing else held or
 //! pressed. A modifier's taps drop no key: they are watched in the modifiers' changes and the keys
 //! pressed, as the system's event monitors report them (A2.1). A single-tap key is HudKata's alone:
@@ -21,6 +22,10 @@ pub struct Modifiers {
     pub shift: bool,
     /// Fn (Globe).
     pub function: bool,
+    /// A modifier held by its key on the left of the keyboard, as the driver can tell (R3.6).
+    pub left: bool,
+    /// A modifier held by its key on the right.
+    pub right: bool,
 }
 
 impl Modifiers {
@@ -31,6 +36,8 @@ impl Modifiers {
         option: false,
         shift: false,
         function: false,
+        left: false,
+        right: false,
     };
     /// Command alone.
     pub const CMD: Self = Self {
@@ -50,7 +57,67 @@ impl Modifiers {
 
     /// Whether none is held.
     pub fn is_empty(self) -> bool {
-        self == Self::NONE
+        self.keys() == Self::NONE
+    }
+
+    /// The modifiers held, whichever side's keys hold them.
+    pub fn keys(self) -> Self {
+        Self {
+            left: false,
+            right: false,
+            ..self
+        }
+    }
+
+    /// `self`, held by the left keys (`left`) or the right ones.
+    pub fn on(self, side: Side) -> Self {
+        Self {
+            left: side == Side::Left,
+            right: side == Side::Right,
+            ..self
+        }
+    }
+}
+
+/// Which of a modifier's two keys its taps are on (R3.6): either, the default, or the left or the
+/// right one alone, the other one's taps no prefix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    /// Either key.
+    #[default]
+    Either,
+    /// The left key.
+    Left,
+    /// The right key.
+    Right,
+}
+
+impl Side {
+    /// Every side, as Settings lists them.
+    pub const ALL: [Side; 3] = [Side::Either, Side::Left, Side::Right];
+
+    /// Its name, as the settings keep it: "either", "left" or "right".
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Either => "either",
+            Side::Left => "left",
+            Side::Right => "right",
+        }
+    }
+
+    /// The side `name` names; none if it names none.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Whether `held`, the modifier alone, is held on this side: by its left key alone, its right
+    /// key alone, or, for either, by either or both.
+    fn holds(self, held: Modifiers) -> bool {
+        match self {
+            Side::Either => true,
+            Side::Left => held.left && !held.right,
+            Side::Right => held.right && !held.left,
+        }
     }
 }
 
@@ -85,18 +152,18 @@ pub enum Solo {
     Pause,
 }
 
-/// What the prefix is: a modifier tapped twice, or a key tapped once.
+/// What the prefix is: a modifier tapped twice, on a side, or a key tapped once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixKey {
-    /// Two taps of a modifier.
-    Twice(Modifier),
+    /// Two taps of a modifier, on its side of the keyboard.
+    Twice(Modifier, Side),
     /// One tap of a key.
     Once(Solo),
 }
 
 impl Default for PrefixKey {
     fn default() -> Self {
-        PrefixKey::Twice(Modifier::default())
+        PrefixKey::Twice(Modifier::default(), Side::default())
     }
 }
 
@@ -116,9 +183,9 @@ pub struct Prefix {
 }
 
 impl Prefix {
-    /// Watches for a double tap of `modifier`.
+    /// Watches for a double tap of `modifier`, on either side.
     pub fn new(modifier: Modifier) -> Self {
-        Self::of(PrefixKey::Twice(modifier))
+        Self::of(PrefixKey::Twice(modifier, Side::Either))
     }
 
     /// Watches for `key`.
@@ -138,15 +205,15 @@ impl Prefix {
     pub fn solo(&self) -> Option<Solo> {
         match self.key {
             PrefixKey::Once(k) => Some(k),
-            PrefixKey::Twice(_) => None,
+            PrefixKey::Twice(..) => None,
         }
     }
 
     /// The modifiers changed to `held` at `at`. True when this completes the prefix.
     pub fn flags(&mut self, held: Modifiers, at: Duration) -> bool {
         self.held = held;
-        let modifier = match self.key {
-            PrefixKey::Twice(m) => m,
+        let (modifier, side) = match self.key {
+            PrefixKey::Twice(m, side) => (m, side),
             PrefixKey::Once(_) => {
                 // A modifier pressed while the key is down: a shortcut, not a tap.
                 if !held.is_empty() {
@@ -155,7 +222,8 @@ impl Prefix {
                 return false;
             }
         };
-        if held == modifier.alone() {
+        // Its own key alone: on the other side, it is another key, which spoils the taps (R3.6).
+        if held.keys() == modifier.alone() && side.holds(held) {
             self.down_at = Some(at);
             self.key_between = false;
             return false;
@@ -297,6 +365,57 @@ mod tests {
         assert!(tap(&mut p, Modifiers::CMD, 300, 50));
     }
 
+    /// R3.6: with a side chosen, the taps of that side's key are the prefix, the other side's
+    /// aren't, and one of the other's between them spoils them; either side takes both.
+    #[test]
+    fn only_the_chosen_sides_taps_count() {
+        let left = Modifiers::CTRL.on(Side::Left);
+        let right = Modifiers::CTRL.on(Side::Right);
+        let mut p = Prefix::of(PrefixKey::Twice(Modifier::Ctrl, Side::Right));
+        assert!(!tap(&mut p, left, 0, 50));
+        assert!(!tap(&mut p, left, 100, 50), "the left key's taps aren't it");
+        assert!(!tap(&mut p, right, 200, 50));
+        assert!(tap(&mut p, right, 300, 50), "the right key's are");
+        // A left tap between the right's spoils them.
+        assert!(!tap(&mut p, right, 1000, 50));
+        assert!(!tap(&mut p, left, 1100, 50));
+        assert!(!tap(&mut p, right, 1200, 50));
+        assert!(tap(&mut p, right, 1300, 50));
+        // Both keys held at once: neither side alone.
+        let both = Modifiers {
+            left: true,
+            ..right
+        };
+        assert!(!tap(&mut p, both, 2000, 50));
+        assert!(!tap(&mut p, both, 2100, 50));
+        let mut p = Prefix::of(PrefixKey::Twice(Modifier::Ctrl, Side::Left));
+        assert!(!tap(&mut p, left, 0, 50));
+        assert!(tap(&mut p, left, 100, 50));
+        // Either side: a left tap and a right one, or a driver that can't tell the sides.
+        let mut p = Prefix::new(Modifier::Ctrl);
+        assert!(!tap(&mut p, left, 0, 50));
+        assert!(tap(&mut p, right, 100, 50));
+        assert!(!tap(&mut p, Modifiers::CTRL, 200, 50));
+        assert!(tap(&mut p, both, 300, 50));
+        // A side chosen, but a driver that can't tell the sides: no tap is on that side.
+        let mut p = Prefix::of(PrefixKey::Twice(Modifier::Ctrl, Side::Left));
+        assert!(!tap(&mut p, Modifiers::CTRL, 0, 50));
+        assert!(!tap(&mut p, Modifiers::CTRL, 100, 50));
+    }
+
+    /// R3.6: a side reads back from its name, as the settings keep it.
+    #[test]
+    fn a_side_reads_back_from_its_name() {
+        for side in Side::ALL {
+            assert_eq!(Side::from_name(side.name()), Some(side));
+        }
+        assert_eq!(Side::from_name("both"), None);
+        assert!(
+            Modifiers::NONE.on(Side::Left).is_empty(),
+            "no modifier held"
+        );
+    }
+
     #[test]
     fn letting_go_of_nothing_does_nothing() {
         let mut p = Prefix::default();
@@ -359,7 +478,10 @@ mod tests {
         let mut p = Prefix::of(PrefixKey::Once(Solo::ScrollLock));
         assert!(!tap(&mut p, Modifiers::CMD, 0, 50));
         assert!(!tap(&mut p, Modifiers::CMD, 100, 50));
-        assert_eq!(PrefixKey::default(), PrefixKey::Twice(Modifier::Cmd));
+        assert_eq!(
+            PrefixKey::default(),
+            PrefixKey::Twice(Modifier::Cmd, Side::Either)
+        );
         // Not the prefix's key, Scroll Lock between Ctrl's taps is a key like any other.
         let mut p = Prefix::new(Modifier::Ctrl);
         assert!(!tap(&mut p, Modifiers::CTRL, 0, 50));

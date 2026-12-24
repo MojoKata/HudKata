@@ -519,6 +519,44 @@ mod linux {
             }
         }
 
+        // R5.1, R5.4: a still of it, its pixmap copied into one of HudKata's, as a HUD set to slide
+        // by a still takes it: the window's size, and the pixels the window shows now, but for the
+        // few its text cursor's blink may change between the two.
+        let still = x
+            .top_level(w)
+            .ok_or_else(|| "no top-level window".to_string())
+            .and_then(|top| overlay::hold_still(&x, top).map_err(|e| e.to_string()));
+        match still {
+            Ok(h) => {
+                let copy = picture::read(&x, h.pixmap).map_err(|e| e.to_string());
+                let now = picture::picture(&x, w).map_err(|e| e.to_string());
+                let differ = match (&copy, &now) {
+                    (Ok(c), Ok(n)) if c.size == n.size && c.colors(16) > 1 => {
+                        let (a, b) = (c.pixels.as_chunks::<4>().0, n.pixels.as_chunks::<4>().0);
+                        let off = a.iter().zip(b).filter(|(p, q)| p[..3] != q[..3]).count();
+                        Some(off as f64 / a.len().max(1) as f64)
+                    }
+                    _ => None,
+                };
+                let same = differ.is_some_and(|d| d < 0.01);
+                run.check(
+                    "a still of it is a copy of its pixmap, the same as it shows",
+                    same,
+                    json!({
+                        "still": copy.as_ref().map(|c| [c.size.0, c.size.1]).map_err(Clone::clone),
+                        "now": now.as_ref().map(|n| [n.size.0, n.size.1]).map_err(Clone::clone),
+                        "differ": differ,
+                    }),
+                );
+                let _ = overlay::release(&x, h);
+            }
+            Err(e) => run.check(
+                "a still of it is a copy of its pixmap, the same as it shows",
+                false,
+                json!(e),
+            ),
+        }
+
         // The slide (R4.2, A1.5): out of the top edge and back, in HudKata's overlay.
         let area = Rect::new(0.0, 0.0, sw, sh);
         let duration = SlideDuration::new(Duration::from_millis(250)).expect("a duration");

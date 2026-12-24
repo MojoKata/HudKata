@@ -12,7 +12,7 @@ use crate::id::HudId;
 use crate::places::Display;
 use crate::prefix::Modifiers;
 use crate::rings::Sector;
-use crate::slide::{Direction, Edge};
+use crate::slide::{Direction, Edge, Way};
 
 /// A process.
 pub type Pid = i32;
@@ -22,7 +22,7 @@ pub type Pid = i32;
 pub struct WindowRef(pub u64);
 
 /// A picture of a window the driver holds (R8.4: in memory only).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PictureRef(pub u64);
 
 /// A HUD's own picture in the overlay, which slides or fades on its own, so several HUDs move at
@@ -66,6 +66,19 @@ pub enum Cover {
     /// A window above the level of HudKata's own covers it, or an app has captured the display:
     /// nothing of HudKata's shows over it (macOS).
     Above,
+}
+
+/// What the platform saw of the Dock (R10.1), asked where it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DockSeen {
+    /// It shows, at this frame.
+    Shown(Rect),
+    /// It doesn't show: hidden, or none (Linux).
+    #[default]
+    Hidden,
+    /// It couldn't be read: the Dock didn't answer, or had nothing to say (busy, or between
+    /// layouts). Not that it has gone: it is where it was last seen.
+    Unread,
 }
 
 /// Where a HUD shows when an app in full screen fills its display (R6.4).
@@ -396,8 +409,8 @@ pub trait Driver {
 
     /// The displays, the main one first.
     fn displays(&self) -> Vec<Display>;
-    /// The Dock's frame, if it shows.
-    fn dock(&self) -> Option<Rect>;
+    /// The Dock: its frame, if it shows; or that it couldn't be read.
+    fn dock(&self) -> DockSeen;
 
     /// HudKata's own process.
     fn our_app(&self) -> Pid;
@@ -499,9 +512,18 @@ pub trait Driver {
     fn wait_moved(&mut self, w: WindowRef, from: Option<(f64, f64)>, to: Option<(f64, f64)>)
     -> f64;
 
-    /// A still of `w`, at `frame`, with its own shadow, at `scale`, and where the window is in it
-    /// (R4.8, A2.4); none if it can't be had.
-    fn picture(&mut self, w: WindowRef, frame: Rect, scale: f64) -> Option<(PictureRef, Rect)>;
+    /// The ways this platform slides a HUD (R5.1), best first: those a HUD can be set to (R5.5).
+    fn ways(&self) -> &'static [Way];
+    /// A picture of `w`, at `frame`, with its own shadow, at `scale`, and where the window is in it
+    /// (R4.8, A2.4), taken `way` (R5.1): live, kept up to date as the window draws, or a still of it
+    /// now (R5.4); none if it can't be had.
+    fn picture(
+        &mut self,
+        w: WindowRef,
+        frame: Rect,
+        scale: f64,
+        way: Way,
+    ) -> Option<(PictureRef, Rect)>;
     /// A still of `w` alone, for a window on another Space (R6.3.2).
     fn picture_alone(&mut self, w: WindowRef, scale: f64) -> Option<PictureRef>;
     /// Lets a picture go (R8.4).
