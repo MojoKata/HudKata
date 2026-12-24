@@ -1,6 +1,6 @@
 """ci_gate.py's rule: on a pull request a Mac job passes on either Mac, a failure on either failing
-it, unless it changes Mac code while the owner's Mac takes the Apple silicon jobs, when Apple
-silicon's must pass; on master both must pass."""
+it, unless it changes Mac code while an owner's Mac takes a Mac's jobs (Apple silicon's, Intel's),
+when that Mac's must pass; on master both must pass."""
 
 import unittest
 
@@ -43,6 +43,8 @@ class Gate(unittest.TestCase):
 
 OURS = '["self-hosted","hudkata-mac"]'
 GITHUBS = '"macos-26"'
+OURS_INTEL = '["self-hosted","hudkata-mac-intel"]'
+GITHUBS_INTEL = '"macos-26-intel"'
 
 
 def mac_jobs(arm, intel="success"):
@@ -51,11 +53,20 @@ def mac_jobs(arm, intel="success"):
         (f"{job} (macos-26-intel)", intel) for job in ("unit", "macos")]
 
 
-def gate(switch, runner, mac_code, arm, intel="success"):
-    """Whether a pull request's run passes, its Macs: `arm` Apple silicon, `intel` Intel."""
-    required = ci_gate.apple_silicon_required(switch, runner, mac_code)
+def gate(switch, runner, mac_code, arm, intel="success", intel_switch="", intel_runner=GITHUBS_INTEL):
+    """Whether a pull request's run passes, its Macs: `arm` Apple silicon, `intel` Intel; each
+    Mac's switch and runner as the `ci` job passes them (Intel's on GitHub by default)."""
+    required = ci_gate.required_macs({
+        "HUDKATA_MAC_RUNNER": switch, "MAC_RUNNER": runner,
+        "HUDKATA_MAC_RUNNER_INTEL": intel_switch, "MAC_RUNNER_INTEL": intel_runner,
+        "MAC_CODE": mac_code})
     v = ci_gate.verdicts(BASE + mac_jobs(arm, intel), True, required)
     return all(ok for ok, _ in v.values())
+
+
+def intel_gate(switch, runner, mac_code, intel, arm="success"):
+    """The same, the Intel Mac's switch and runner given, Apple silicon's on GitHub."""
+    return gate("", GITHUBS, mac_code, arm, intel, intel_switch=switch, intel_runner=runner)
 
 
 class AppleSilicon(unittest.TestCase):
@@ -86,19 +97,78 @@ class AppleSilicon(unittest.TestCase):
     def test_apple_silicon_on_githubs_mac_passes_on_either(self):
         # The switch on, but this run's Apple silicon jobs on GitHub's Mac (a pull request the
         # owner's Mac doesn't take), or the switch turned off since they went to the owner's
-        self.assertFalse(ci_gate.apple_silicon_required("self-hosted", GITHUBS, "true"))
+        self.assertFalse(ci_gate.mac_required("self-hosted", GITHUBS, "true"))
         self.assertTrue(gate("self-hosted", GITHUBS, "true", "cancelled"))
-        self.assertFalse(ci_gate.apple_silicon_required("", OURS, "true"))
+        self.assertFalse(ci_gate.mac_required("", OURS, "true"))
         self.assertTrue(gate("", OURS, "true", "cancelled"))
 
     def test_mac_code_not_known_counts_as_mac_code(self):
-        self.assertTrue(ci_gate.apple_silicon_required("self-hosted", OURS, ""))
-        self.assertTrue(ci_gate.apple_silicon_required("self-hosted", OURS, "maybe"))
-        self.assertFalse(ci_gate.apple_silicon_required("self-hosted", "", ""))
-        self.assertFalse(ci_gate.apple_silicon_required("self-hosted", "not json", "true"))
+        self.assertTrue(ci_gate.mac_required("self-hosted", OURS, ""))
+        self.assertTrue(ci_gate.mac_required("self-hosted", OURS, "maybe"))
+        self.assertFalse(ci_gate.mac_required("self-hosted", "", ""))
+        self.assertFalse(ci_gate.mac_required("self-hosted", "not json", "true"))
 
     def test_on_master_both_macs_still_must_pass(self):
-        v = ci_gate.verdicts(BASE + mac_jobs("success", intel="cancelled"), False, True)
+        v = ci_gate.verdicts(BASE + mac_jobs("success", intel="cancelled"), False, ["macos-26"])
+        self.assertFalse(v["macos (macos)"][0])
+
+
+class Intel(unittest.TestCase):
+    """The Intel Mac's switch (HUDKATA_MAC_RUNNER_INTEL) and runner (`tested`'s `mac_intel`): the
+    same rule as Apple silicon's."""
+
+    def test_with_the_switch_on_mac_code_waits_for_intel(self):
+        self.assertTrue(intel_gate("self-hosted", OURS_INTEL, "true", "success"))
+        self.assertTrue(intel_gate("self-hosted", OURS_INTEL, "true", "success", arm="cancelled"))
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "true", "failure"))
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "true", "cancelled"))
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "true", "success", arm="failure"))
+
+    def test_with_the_switch_on_other_code_passes_on_either_mac(self):
+        self.assertTrue(intel_gate("self-hosted", OURS_INTEL, "false", "success"))
+        self.assertTrue(intel_gate("self-hosted", OURS_INTEL, "false", "cancelled"))
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "false", "failure"))
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "false", "cancelled", arm="cancelled"))
+
+    def test_with_the_switch_off_mac_code_passes_on_either_mac(self):
+        for switch in ("", "github", "Self-Hosted"):
+            self.assertTrue(intel_gate(switch, GITHUBS_INTEL, "true", "success"))
+            self.assertTrue(intel_gate(switch, GITHUBS_INTEL, "true", "cancelled"))
+            self.assertFalse(intel_gate(switch, GITHUBS_INTEL, "true", "failure"))
+
+    def test_intel_on_githubs_mac_passes_on_either(self):
+        # The switch on, but this run's Intel jobs on GitHub's Mac, or the switch turned off since
+        # they went to the owner's
+        self.assertTrue(intel_gate("self-hosted", GITHUBS_INTEL, "true", "cancelled"))
+        self.assertTrue(intel_gate("", OURS_INTEL, "true", "cancelled"))
+
+    def test_mac_code_not_known_counts_as_mac_code(self):
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "", "cancelled"))
+        self.assertFalse(intel_gate("self-hosted", OURS_INTEL, "maybe", "cancelled"))
+        self.assertTrue(intel_gate("self-hosted", "not json", "", "cancelled"))
+
+    def test_both_macs_the_owners_both_must_pass(self):
+        both = dict(intel_switch="self-hosted", intel_runner=OURS_INTEL)
+        self.assertTrue(gate("self-hosted", OURS, "true", "success", "success", **both))
+        self.assertFalse(gate("self-hosted", OURS, "true", "success", "cancelled", **both))
+        self.assertFalse(gate("self-hosted", OURS, "true", "cancelled", "success", **both))
+        # with other code, either still passes it
+        self.assertTrue(gate("self-hosted", OURS, "false", "cancelled", "success", **both))
+        self.assertTrue(gate("self-hosted", OURS, "false", "success", "cancelled", **both))
+
+    def test_each_mac_by_its_own_switch_and_runner(self):
+        env = {"HUDKATA_MAC_RUNNER": "self-hosted", "MAC_RUNNER": GITHUBS,
+               "HUDKATA_MAC_RUNNER_INTEL": "self-hosted", "MAC_RUNNER_INTEL": OURS_INTEL,
+               "MAC_CODE": "true"}
+        self.assertEqual(ci_gate.required_macs(env), ["macos-26-intel"])
+        env.update(MAC_RUNNER=OURS, HUDKATA_MAC_RUNNER_INTEL="")
+        self.assertEqual(ci_gate.required_macs(env), ["macos-26"])
+        env.update(HUDKATA_MAC_RUNNER_INTEL="self-hosted")
+        self.assertEqual(ci_gate.required_macs(env), ["macos-26", "macos-26-intel"])
+        self.assertEqual(ci_gate.required_macs({}), [])
+
+    def test_on_master_both_macs_still_must_pass(self):
+        v = ci_gate.verdicts(BASE + mac_jobs("cancelled", intel="success"), False, ["macos-26-intel"])
         self.assertFalse(v["macos (macos)"][0])
 
 

@@ -150,26 +150,35 @@ does, `packaging/package.sh` (its header says what it needs).
 ## A Mac of your own as CI's Mac runner
 
 GitHub's Apple silicon runners (`macos-26`) are often not given, so the end-to-end tests rarely
-run. A Mac of the owner's takes those jobs instead: the Apple silicon runs of `unit` and `macos`
-(`unit (macos-26)`, `macos (macos-26)`, the names `scripts/ci_gate.py` groups), each in a fresh
-macOS 26 VM cloned for that job and deleted after it, with a just-in-time runner for that one job
-and no reach into the Mac's local network; the Intel runs and every other job stay on GitHub. The
-script that does it, `mac/runner.sh`, lives in its own repository,
-[MojoKata/build-mojo](https://github.com/MojoKata/build-mojo), whose `mac/README.md` says how to
-set up an Apple silicon Mac (Tart) or an Intel Mac (VMware Fusion), what each step does, and its
-`--probe`, `--status`, `--stop` and `--remove`. It serves MojoKata/HudKata (its `BUILD_MOJO_REPO`,
-by default).
+run, and its Intel image (`macos-26-intel`) doesn't grant Accessibility, so on Intel they don't run
+at all. A Mac of the owner's can take either Mac's jobs instead: the runs of `unit` and `macos` on
+that Mac (`unit (macos-26)` and `macos (macos-26)`, or `unit (macos-26-intel)` and
+`macos (macos-26-intel)`, the names `scripts/ci_gate.py` groups), each in a fresh macOS 26 VM
+cloned for that job and deleted after it, with a just-in-time runner for that one job and no reach
+into the Mac's local network; every other job stays on GitHub. On the owner's Intel Mac, whose VMs
+grant Accessibility and Screen Recording as the Apple silicon ones do, `macos` runs the end-to-end
+tests too. The script that does it, `mac/runner.sh`, lives in its own repository,
+[MojoKata/build-mojo](https://github.com/MojoKata/build-mojo), whose
+[`mac/README.md`](https://github.com/MojoKata/build-mojo/blob/master/mac/README.md) says how to set
+up each Mac, what each step does, and its `--probe`, `--status`, `--stop` and `--remove`. It serves
+MojoKata/HudKata (its `BUILD_MOJO_REPO`, by default).
 
-HudKata's CI uses it through two of the repository's variables, which the script sets and
-`.github/workflows/ci.yml` reads (its header says how): `HUDKATA_MAC_RUNNER`, the switch,
-`self-hosted` sending the Apple silicon jobs to the owner's Mac and anything else, or none, to
-GitHub's `macos-26`, which the script's watchdog keeps set while its clones are healthy; and
-`HUDKATA_MAC_TRUSTED`, the logins trusted with it (a JSON array), by which the `tested` job chooses
-the runner. A job sent there that waits for a runner, when the Mac is asleep or stuck, can be
-cancelled: on a pull request the gate then lets the other Mac's pass stand, unless the pull request
-changes Mac code while the switch is still on, when it waits for Apple silicon's pass
-(`scripts/ci_gate.py`; testing.md, "CI"). An Intel Mac's switch, `HUDKATA_MAC_RUNNER_INTEL`, isn't
-read by `ci.yml` yet.
+- **An Apple silicon Mac** runs the VMs with Tart, Softnet keeping them off the Mac's network; its
+  clones' runners are labelled `hudkata-mac`, and its switch is `HUDKATA_MAC_RUNNER`.
+- **An Intel Mac** runs them with VMware Fusion. Its clones are on a host-only network that the
+  Mac's own kernel NATs and filters (a pf anchor), in Softnet's place, so they reach GitHub but not
+  the Mac's local network or its own services (`mac/README.md`, "The network on Intel"); its
+  clones' runners are labelled `hudkata-mac-intel`, and its switch is `HUDKATA_MAC_RUNNER_INTEL`.
+
+HudKata's CI uses them through the repository's variables, which the script sets and
+`.github/workflows/ci.yml` reads (its header says how): each Mac's switch, `self-hosted` sending
+that Mac's jobs to the owner's Mac and anything else, or none, to GitHub's own (`macos-26`,
+`macos-26-intel`), which the script's watchdog keeps set while that Mac's clones are healthy; and
+`HUDKATA_MAC_TRUSTED`, the logins trusted with them (a JSON array), by which the `tested` job
+chooses the runners (its `mac` and `mac_intel` outputs). A job sent there that waits for a runner,
+when the Mac is asleep or stuck, can be cancelled: on a pull request the gate then lets the other
+Mac's pass stand, unless the pull request changes Mac code while that Mac's switch is still on,
+when it waits for that Mac's pass (`scripts/ci_gate.py`; testing.md, "CI").
 
 ## The macOS proof of concept
 
