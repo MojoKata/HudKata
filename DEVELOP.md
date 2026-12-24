@@ -98,7 +98,9 @@ a HUD fades where it is instead of sliding; and full-screen apps (R6.4,
 [#58](https://github.com/MojoKata/HudKata/issues/58)): on Linux a HUD slides in over one, and on
 macOS it goes to its own Space, which waits on the owner's Mac to confirm it; and several HUDs
 moving at once (R4.10), each HUD in one of four states moved by impulses, nothing waiting on a
-slide. The
+slide; and Settings' last fields (R7.2, [#53](https://github.com/MojoKata/HudKata/issues/53)): the
+way each HUD slides (R5.5), on Linux a live picture or a still, on macOS a still alone, and the
+prefix's side, either, left or right (R3.6). The
 core's manager does it through the macOS driver (`crates/core`, `crates/macos`);
 `crates/app/tests/huds.rs` drives it on CI's Mac as a person would, and
 `crates/app/tests/one_at_a_time.rs` keeps it out of HudKata-POC's way.
@@ -164,7 +166,11 @@ scripts/mac-runner.sh            # set it up, or again after a change (its heade
 scripts/mac-runner.sh --status   # the golden VM, the loop, its clone and runner, and the switch
 scripts/mac-runner.sh --stop     # the jobs back on GitHub's Macs, the loop and its clone gone
 scripts/mac-runner.sh --remove   # the same, then the golden VM, Softnet and the script's Tart gone
+scripts/mac-runner.sh --probe    # the golden VM set up (or the one there), then a clone checked
 ```
+
+The script picks its tool by the Mac's chip: Tart on Apple silicon, VMware Fusion on an Intel Mac
+(below, "An Intel Mac"), and the rest the same on both.
 
 Tart, Softnet, the image (by its digest), GitHub's runner and rustup are pinned in the script and
 each download checked by its SHA-256. The golden VM grants Accessibility, Screen Recording and Apple
@@ -267,6 +273,99 @@ runners it made; `--remove` deletes the image from Tart's cache only if that clo
 one that was there already. A VM the script made before per-job clones, which ran every job in
 turn, is deleted and cloned again from the image the first time the new script sets up, and its one
 runner, `hudkata-mac`, deregistered.
+
+### An Intel Mac
+
+Tart can't run a macOS VM on an Intel Mac (Apple's Virtualization framework runs macOS guests only
+on Apple silicon), so there the script uses [VMware Fusion](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion),
+free from Broadcom, which runs macOS 26 (Tahoe) guests only on Intel. Everything but the tool is
+the same: the golden VM's setting up over SSH, the just-in-time runner, the guard, the grants, the
+loop and the watchdog. It doesn't take any jobs yet. The jobs it would take are the Intel ones
+(`macos-26-intel`), with its own switch, `HUDKATA_MAC_RUNNER_INTEL`, and its runners labelled `X64`
+and `hudkata-mac-intel`, but `ci.yml` doesn't read either yet. Fusion has no Softnet, so **its clones
+are not isolated from the Mac's local network or its own services**. Until a packet filter takes
+Softnet's place, setting it up stops once the golden VM is ready, the loop refuses to run a job on
+Fusion, and `--status` and `--probe` both say so. The guard would still refuse any job that isn't
+from this repository's trusted logins.
+
+What to install first, on the Intel Mac (macOS 26, 64 GB is room for two VMs):
+
+1. VMware Fusion, from Broadcom's support portal (a free Broadcom account), into `/Applications`
+   (`HUDKATA_FUSION_APP` names another place). Open it once, and give it the permissions it asks
+   for. The script doesn't install it, and stops without it, saying where to get it.
+2. Apple's installer for macOS 26: in Terminal, `softwareupdate --list-full-installers` lists them,
+   and `softwareupdate --fetch-full-installer --full-installer-version 26.x` (the newest 26 it
+   lists) puts *Install macOS Tahoe* in `/Applications` (`HUDKATA_MACOS_INSTALLER` names another).
+3. `gh`, logged in as an admin of the repository, as on Apple silicon.
+
+Then run `scripts/mac-runner.sh --probe` in Terminal. There is no pinned Intel image like Cirrus
+Labs', so the first time, the script makes the golden VM itself in `~/.hudkata-mac-runner/fusion`:
+
+- **An install image**, made from the installer with `createinstallmedia` (sudo asks for your
+  password, and macOS may ask to let Terminal reach a removable volume). It is a little larger than
+  the installer, and deleted once the golden VM is ready.
+- **A disk**, `HUDKATA_VM_DISK` GB (100 by default), set when it's made: once clones link to the VM
+  its disk can't grow.
+- **A `.vmx`** for macOS (guest type `darwin25-64`; `HUDKATA_FUSION_GUEST_OS=darwin24-64` if your
+  Fusion doesn't know it) of `HUDKATA_VM_CPUS` CPUs (4) and `HUDKATA_VM_MEMORY` MB (16384, so two VMs
+  fit in 64 GB). It is on Fusion's NAT, with no shared folders, drag and drop or clipboard.
+
+It then starts the VM in Fusion's window, for what Cirrus Labs' image templates did for Tart. You
+do this once, by hand, as the script prints it:
+
+1. At the installer's first screen, open Utilities > Terminal and type `csrutil disable` (SIP off,
+   so the grants can be written), then quit Terminal. In Disk Utility, erase the VMware disk as
+   APFS, named Macintosh HD, then install macOS Tahoe onto it.
+2. In Setup Assistant, create an account with the full name `admin`, the account name `admin` and
+   the password `admin`, the image's documented user on Apple silicon too. The script turns SSH by
+   password off once its key is in, and logs admin in by itself. Skip the Apple Account, and leave
+   FileVault off.
+3. In System Settings > General > Sharing, turn Remote Login on.
+4. From Fusion's menu, Virtual Machine > Install VMware Tools, and run its installer in the VM
+   (it's what tells Fusion the VM's IP). Allow its system software in System Settings > Privacy &
+   Security if asked, then restart the VM.
+
+The script waits up to 3 hours for the VM's SSH, then goes on by itself. Stopped, it leaves the VM
+running, and picks up from there when run again. Next it sets the VM up over SSH, as on Apple
+silicon:
+
+- passwordless sudo for admin
+- a check that FileVault is off
+- sleep and the screen lock off
+- the command line tools, from Apple's software update
+- python.org's Python (pinned by its SHA-256, as the macOS Python is too old for the packaging)
+- the Intel builds of rustup and GitHub's runner
+- the guard, the LaunchAgent and the grants
+
+Then it shuts the VM down from inside, detaches and deletes the install image, takes the snapshot
+`hudkata-ready` that each clone links to (`vmrun clone ... linked`: a clone takes only what its job
+writes), and records it as ready. A later `--probe` reuses it, and `scripts/mac-runner.sh` sets it
+up again.
+
+**What `--probe` reports**, a line for each step, `ok`, `FAIL` with what to do, or `WARN`:
+
+1. The Mac: its chip, macOS, the login session, and Fusion's version and `vmrun`.
+2. `gh`: an admin of the repository, by its own login. A FAIL here doesn't stop the probe, which
+   changes nothing on GitHub.
+3. The golden VM: ready from before, or set up as above.
+4. A clone of it, linked to the snapshot: cloned, started headless (`vmrun start ... nogui`), its
+   IP from VMware Tools (`vmrun getGuestIPAddress`) and its SSH, each within 5 minutes, by the
+   script's key and the golden VM's host key.
+5. In the clone: macOS 26 on `x86_64`, SIP off, admin logged in by itself, SSH by key alone, the
+   tools the jobs use, GitHub's runner with none registered, the guard, and the runner's
+   LaunchAgent in admin's GUI session.
+6. The 30 grants in each of TCC's two databases, and the grants as macOS applies them. A one-shot
+   LaunchAgent in admin's GUI session runs `/bin/bash`, as the runner's does, and asks for
+   Accessibility, Screen Recording and Apple Events to System Events.
+7. That the clone reaches GitHub.
+8. The network: `WARN`, not isolated, as above.
+9. The clone stopped (`vmrun stop ... hard`) and deleted (`vmrun deleteVM`).
+
+It ends with `ok the probe: every step ok`, or a `FAIL` and exit status 1. `--status` shows the
+golden VM (and whether it's waiting for you in its window), the network as not isolated, and
+`HUDKATA_MAC_RUNNER_INTEL`. `--remove` deletes the golden VM, its clones and the install image, and
+leaves Fusion, the installer and the trusted logins (`HUDKATA_MAC_TRUSTED`, the Apple silicon Mac's
+to delete). `--stop` and `--remove` touch only the Intel switch, never the Apple silicon Mac's.
 
 ## The macOS proof of concept
 

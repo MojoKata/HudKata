@@ -282,7 +282,22 @@ pub fn set_value(layer: &CALayer, key_path: &str, value: f64) {
     let _: () = unsafe { msg_send![layer, setValue: &*n, forKeyPath: &*k] };
 }
 
-/// The modifiers an event holds.
+/// The device-dependent bits of an event's modifier flags (IOKit's `IOLLEvent.h`): which side's key
+/// holds each modifier (R3.6).
+mod side {
+    pub const LEFT_CTRL: usize = 0x0000_0001;
+    pub const LEFT_SHIFT: usize = 0x0000_0002;
+    pub const RIGHT_SHIFT: usize = 0x0000_0004;
+    pub const LEFT_CMD: usize = 0x0000_0008;
+    pub const RIGHT_CMD: usize = 0x0000_0010;
+    pub const LEFT_OPTION: usize = 0x0000_0020;
+    pub const RIGHT_OPTION: usize = 0x0000_0040;
+    pub const RIGHT_CTRL: usize = 0x0000_2000;
+    pub const LEFT: usize = LEFT_CTRL | LEFT_SHIFT | LEFT_CMD | LEFT_OPTION;
+    pub const RIGHT: usize = RIGHT_CTRL | RIGHT_SHIFT | RIGHT_CMD | RIGHT_OPTION;
+}
+
+/// The modifiers an event holds, and which side's keys hold them (R3.6).
 pub fn modifiers(f: NSEventModifierFlags) -> Modifiers {
     Modifiers {
         cmd: f.contains(NSEventModifierFlags::Command),
@@ -290,6 +305,8 @@ pub fn modifiers(f: NSEventModifierFlags) -> Modifiers {
         option: f.contains(NSEventModifierFlags::Option),
         shift: f.contains(NSEventModifierFlags::Shift),
         function: f.contains(NSEventModifierFlags::Function),
+        left: f.0 & side::LEFT != 0,
+        right: f.0 & side::RIGHT != 0,
     }
 }
 

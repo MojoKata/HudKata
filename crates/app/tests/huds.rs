@@ -1100,7 +1100,14 @@ mod mac {
         // R2.4: a launcher for TextEdit, set up by a saved request (as Settings saves one); TextEdit
         // quit; the launcher's id starts TextEdit and slides its window in.
         run.start_app();
-        let up = run.until(|r| r.state() != Value::Null);
+        // Up once it has read its settings as it starts: the request below is then read on the
+        // SIGHUP, as the Settings window's Save has it read, not by chance as HudKata starts.
+        let up = run.until(|r| {
+            r.state()["events"].as_array().is_some_and(|e| {
+                e.iter()
+                    .any(|e| e.as_str().is_some_and(|e| e.starts_with("settings: ")))
+            })
+        });
         quit_app("TextEdit");
         let quit = run.until(|_| pid_of("TextEdit").is_none());
         let _ = std::fs::create_dir_all(dir.join("requests"));

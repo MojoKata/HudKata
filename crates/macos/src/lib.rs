@@ -9,7 +9,7 @@ pub mod cursor;
 pub mod dispatch;
 pub mod displays;
 mod driver;
-pub use driver::MacDriver;
+pub use driver::{MacDriver, WAYS};
 mod draw;
 mod framing;
 mod hotkey;

@@ -247,7 +247,12 @@ A2.10. **The HUD window and HUD mode** (R10).
   itself in one display-sized window at its level. Nor from the screen's visible frame, which takes
   off the Dock's height or width whether or not the Dock reaches the corner, and only on the Dock's
   display. Over the spot, the HUD window goes just above a Dock along the bottom, or just
-  left of one on the right. It is placed again when the displays change
+  left of one on the right. An answer that fails, or has no bar (the Dock restarting, busy, or
+  between layouts as it changes), is unread, not hidden: the Dock is taken as last seen, each call
+  waiting half a second at most; unless the corner's display keeps no room for a Dock along its
+  bottom or sides (its visible frame short of its frame there by `places::DOCK_LEAST`, 12 points, or
+  more), when none is there. That an auto-hidden Dock keeps fewer points than that, and a shown one
+  more, is reasoned, not measured: a real Mac's check (#48's checklist). It is placed again when the displays change
   (`didChangeScreenParametersNotification`), and when a look every 3 seconds finds the Dock moved.
 - **Taking the keyboard without the focus:** HUD mode makes the HUD window the key window
   (`makeKeyAndOrderFront`); being non-activating, it takes the keys without making HudKata the active

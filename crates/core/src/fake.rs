@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::driver::{
-    Cover, Driver, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
-    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, DockSeen, Driver, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen,
+    PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window,
+    WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::Display;
-use crate::slide::{Direction, Edge};
+use crate::slide::{Direction, Edge, Way};
 
 /// HudKata's own process, in the fake.
 pub const US: Pid = 1;
@@ -67,7 +68,7 @@ pub struct Fake {
     /// The displays, the main first.
     pub displays: Vec<Display>,
     /// The Dock.
-    pub dock: Option<Rect>,
+    pub dock: DockSeen,
     /// The apps.
     pub apps: BTreeMap<Pid, App>,
     /// The windows, front to back.
@@ -165,6 +166,10 @@ pub struct Fake {
     pub launched: Vec<Pid>,
     /// The app a window says it is, where that isn't its process's (a browser's web app's window).
     pub window_apps: BTreeMap<WindowRef, String>,
+    /// The ways it slides a HUD, best first (R5.1): a live picture and a still, as on Linux.
+    pub ways: &'static [Way],
+    /// Each picture taken, by its reference, and the way it was taken (R5.5).
+    pub picture_ways: BTreeMap<PictureRef, Way>,
 }
 
 /// An app that can be started, in the fake.
@@ -217,6 +222,7 @@ impl Fake {
                 scale: 2.0,
             }],
             spaces_reachable: true,
+            ways: &[Way::Live, Way::Still],
             apps: BTreeMap::from([(
                 US,
                 App {
@@ -339,7 +345,7 @@ impl Driver for Fake {
     fn displays(&self) -> Vec<Display> {
         self.displays.clone()
     }
-    fn dock(&self) -> Option<Rect> {
+    fn dock(&self) -> DockSeen {
         self.dock
     }
     fn our_app(&self) -> Pid {
@@ -601,7 +607,16 @@ impl Driver for Fake {
     ) -> f64 {
         0.0
     }
-    fn picture(&mut self, w: WindowRef, frame: Rect, _scale: f64) -> Option<(PictureRef, Rect)> {
+    fn ways(&self) -> &'static [Way] {
+        self.ways
+    }
+    fn picture(
+        &mut self,
+        w: WindowRef,
+        frame: Rect,
+        _scale: f64,
+        way: Way,
+    ) -> Option<(PictureRef, Rect)> {
         self.number(w)?;
         if self.fail_pictures > 0 {
             self.fail_pictures -= 1;
@@ -610,14 +625,16 @@ impl Driver for Fake {
         self.next_picture += 1;
         let p = PictureRef(self.next_picture);
         self.pictures.push(p);
+        self.picture_ways.insert(p, way);
         Some((p, Rect::new(60.0, 60.0, frame.w, frame.h)))
     }
     fn picture_alone(&mut self, w: WindowRef, _scale: f64) -> Option<PictureRef> {
         let frame = Driver::window(self, w)?.frame;
-        self.picture(w, frame, 1.0).map(|(p, _)| p)
+        self.picture(w, frame, 1.0, Way::Still).map(|(p, _)| p)
     }
     fn drop_picture(&mut self, p: PictureRef) {
         self.pictures.retain(|x| *x != p);
+        self.picture_ways.remove(&p);
     }
     fn overlay_show(
         &mut self,

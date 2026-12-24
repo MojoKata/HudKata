@@ -57,6 +57,32 @@ pub fn parking_corner(displays: &[Display]) -> (f64, f64) {
         .unwrap_or((0.0, 0.0))
 }
 
+/// The least room a Dock that shows keeps along its display's edge, in points: a reserve under it is
+/// none. A shown Dock keeps its bar's depth, about 25 points at the smallest tiles macOS offers
+/// (16 points) with the bar's margins; an auto-hidden one may keep a few points (macOS keeps 4, as
+/// it is known, so the mouse there brings the Dock out). 12 is well between the two. Both, and so
+/// this number, are reasoned, not measured: they need a real Mac's check (#48's checklist).
+pub const DOCK_LEAST: f64 = 12.0;
+
+/// Whether the display with the parking corner keeps room for a Dock along an edge the Dock can be
+/// on (the bottom, the left or the right; the top is the menu bar's): its usable area short of its
+/// frame there by [`DOCK_LEAST`] or more. None keeping any, no Dock is there, whatever
+/// Accessibility can't say (R10.1).
+pub fn corner_keeps_dock_room(displays: &[Display]) -> bool {
+    let corner = parking_corner(displays);
+    let Some(d) = displays
+        .iter()
+        .find(|d| (d.frame.x + d.frame.w, d.frame.y + d.frame.h) == corner)
+    else {
+        return false;
+    };
+    let (f, u) = (d.frame, d.usable);
+    let bottom = (f.y + f.h) - (u.y + u.h);
+    let left = u.x - f.x;
+    let right = (f.x + f.w) - (u.x + u.w);
+    [bottom, left, right].into_iter().any(|r| r >= DOCK_LEAST)
+}
+
 /// The HUD window's spot (R10.1): the parking corner, unless the Dock lies over it: then just above
 /// a Dock along the bottom, or just left of one on the right. Whether it is flush with the corner,
 /// rounded on its open side only, or beside the Dock, rounded all round.
@@ -158,6 +184,49 @@ mod tests {
             usable,
             scale: 2.0,
         }
+    }
+
+    /// `d` with `bottom`, `left` and `right` points of its edges kept, as a Dock keeps them.
+    fn keeping(mut d: Display, bottom: f64, left: f64, right: f64) -> Display {
+        d.usable.x += left;
+        d.usable.w -= left + right;
+        d.usable.h -= bottom;
+        d
+    }
+
+    /// R10.1: the corner's display keeps room for a Dock along its bottom, left or right, of at least
+    /// a Dock's least depth; the menu bar's room at the top, or an auto-hidden Dock's few points,
+    /// isn't it; another display's room isn't the corner's.
+    #[test]
+    fn the_corner_keeps_room_for_a_dock_along_its_bottom_or_sides() {
+        let main = display("main", Rect::new(0.0, 0.0, 1440.0, 900.0));
+        assert!(
+            !corner_keeps_dock_room(std::slice::from_ref(&main)),
+            "the menu bar alone"
+        );
+        for (b, l, r) in [(70.0, 0.0, 0.0), (0.0, 60.0, 0.0), (0.0, 0.0, 60.0)] {
+            assert!(corner_keeps_dock_room(&[keeping(main.clone(), b, l, r)]));
+        }
+        assert!(
+            !corner_keeps_dock_room(&[keeping(main.clone(), 4.0, 0.0, 0.0)]),
+            "an auto-hidden Dock's 4 points"
+        );
+        assert!(corner_keeps_dock_room(&[keeping(
+            main.clone(),
+            DOCK_LEAST,
+            0.0,
+            0.0
+        )]));
+        let right = display("right", Rect::new(1440.0, 0.0, 1280.0, 800.0));
+        assert!(
+            !corner_keeps_dock_room(&[keeping(main.clone(), 70.0, 0.0, 0.0), right.clone()]),
+            "the Dock on the main display, the corner on the right one"
+        );
+        assert!(corner_keeps_dock_room(&[
+            main,
+            keeping(right, 0.0, 0.0, 60.0)
+        ]));
+        assert!(!corner_keeps_dock_room(&[]), "no displays");
     }
 
     fn three() -> Vec<Display> {

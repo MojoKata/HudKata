@@ -28,6 +28,7 @@ mod linux {
     const APP: &str = env!("CARGO_BIN_EXE_hudkata");
     const CEILING: Duration = Duration::from_secs(15);
     const CONTROL_L: u32 = 0xffe3;
+    const CONTROL_R: u32 = 0xffe4;
     const UP: u32 = 0xff52;
     const RETURN: u32 = 0xff0d;
     const ONE: u32 = 0x31;
@@ -1180,12 +1181,89 @@ mod linux {
 
         // Back to Ctrl, Ctrl.
         save_settings(&dir, json!({ "prefix": "ctrl" }), None, app.id());
-        let _ = run.prefix_is("Some(Twice(Ctrl))");
+        let _ = run.prefix_is("Some(Twice(Ctrl, Either))");
         prefix(&x);
         let back = run.mode(true);
         prefix(&x);
         let _ = run.mode(false);
         run.check("Ctrl, Ctrl is the prefix again", back, json!(null));
+
+        // R3.6: the right side set, the right Ctrl's taps are the prefix, and the left's aren't.
+        save_settings(
+            &dir,
+            json!({ "prefix": "ctrl", "prefixSide": "right" }),
+            None,
+            app.id(),
+        );
+        let right_set = run.prefix_is("Some(Twice(Ctrl, Right))");
+        double(&x, CONTROL_L);
+        sleep(800);
+        let left_not = run.state()["modeOpen"] == false;
+        double(&x, CONTROL_R);
+        let right = run.mode(true);
+        double(&x, CONTROL_R);
+        let _ = run.mode(false);
+        run.check(
+            "the right side set, the right Ctrl's taps are the prefix and the left's aren't",
+            right_set && left_not && right,
+            json!({ "set": right_set, "leftNot": left_not, "right": right }),
+        );
+        save_settings(&dir, json!({ "prefix": "ctrl" }), None, app.id());
+        let _ = run.prefix_is("Some(Twice(Ctrl, Either))");
+
+        // R5.5: HUD 1 set to slide by a still picture, as the Settings window asks: taken, its id
+        // slides it out and back in, its picture in the overlay, never at once; then the best
+        // again, a live picture.
+        let way = |r: &Run, set: Value, slides: &str| {
+            save_settings(
+                &dir,
+                json!({ "prefix": "ctrl" }),
+                Some(json!([{ "kind": "way", "id": "1", "way": set }])),
+                app.id(),
+            );
+            r.until(|r| r.hud("1")["way"] == slides)
+        };
+        let still_set = way(&run, json!("still"), "still");
+        activate(&x, w);
+        if run.hud("1")["shown"] == false {
+            prefix(&x);
+            let _ = run.mode(true);
+            tap(&x, ONE);
+            let _ = run.until(|r| r.hud("1")["state"] == "shown");
+            sleep(600);
+        }
+        prefix(&x);
+        let _ = run.mode(true);
+        tap(&x, ONE);
+        let went = run.until(|r| r.hud("1")["state"] == "hidden");
+        sleep(400);
+        prefix(&x);
+        let _ = run.mode(true);
+        tap(&x, ONE);
+        let came = run.until(|r| r.hud("1")["state"] == "shown");
+        let events = run.state()["events"].clone();
+        // HUD 1's notes since it was set to slide by a still.
+        let all: Vec<&str> = events
+            .as_array()
+            .map(|e| e.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let since = all
+            .iter()
+            .rposition(|n| *n == "HUD 1: slides by a still picture")
+            .map_or(all.len(), |i| i + 1);
+        let notes: Vec<&str> = all[since..]
+            .iter()
+            .copied()
+            .filter(|n| n.starts_with("HUD 1: "))
+            .collect();
+        let slid = notes.iter().any(|n| n.contains("sliding out of the"))
+            && !notes.iter().any(|n| n.contains("at once"));
+        let live_set = way(&run, Value::Null, "live");
+        run.check(
+            "set to slide by a still picture, its id slides it out and in by one, never at once",
+            still_set && went && came && slid && live_set,
+            json!({ "set": still_set, "went": went, "came": came, "notes": notes, "live": live_set }),
+        );
 
         // R10.1: a menu needs the keyboard: while another client holds it, none opens.
         if let Some(at) = center {

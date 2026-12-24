@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::driver::{
-    Choice, Driver, Event, Key, KeyPress, MenuEntry, PressTarget, Timer, WindowRef,
+    Choice, DockSeen, Driver, Event, Key, KeyPress, MenuEntry, PressTarget, Timer, WindowRef,
 };
 use crate::fake::{Fake, Holder, US};
 use crate::geometry::Rect;
@@ -974,12 +974,107 @@ fn sectors_and_their_menu() {
 #[test]
 fn the_hud_window_follows_the_dock() {
     let (mut m, _, _) = setup();
-    m.driver_mut().dock = Some(Rect::new(100.0, 830.0, 1340.0, 70.0));
+    m.driver_mut().dock = DockSeen::Shown(Rect::new(100.0, 830.0, 1340.0, 70.0));
     wait(&mut m, 3100);
     assert_eq!(
         m.driver().hud_window,
         Some((Rect::new(1376.0, 722.0, 64.0, 108.0), false))
     );
+}
+
+/// The Dock along the bottom of the fake's display, and the room it keeps there.
+const DOCK: Rect = Rect::new(100.0, 830.0, 1340.0, 70.0);
+
+/// The display keeping the Dock's room along its bottom, as macOS's visible frame does.
+fn keep_dock_room(m: &mut Manager<Fake>) {
+    let d = &mut m.driver_mut().displays[0];
+    d.usable.h = DOCK.y - d.usable.y;
+}
+
+/// Beside the Dock along the bottom, and flush with the corner.
+const BESIDE: (Rect, bool) = (Rect::new(1376.0, 722.0, 64.0, 108.0), false);
+const FLUSH: (Rect, bool) = (Rect::new(1376.0, 792.0, 64.0, 108.0), true);
+
+/// R10.1: the Dock shown over the corner, the HUD window is beside it; seen hidden, flush with the
+/// corner, though its display keeps room for it (Accessibility saw its bar off the display).
+#[test]
+fn a_dock_shown_or_hidden_places_the_hud_window() {
+    let (mut m, _, _) = setup();
+    keep_dock_room(&mut m);
+    m.driver_mut().dock = DockSeen::Shown(DOCK);
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(m.driver().hud_window, Some(BESIDE), "shown");
+    m.driver_mut().dock = DockSeen::Hidden;
+    wait(&mut m, 3100);
+    assert_eq!(m.driver().hud_window, Some(FLUSH), "hidden");
+}
+
+/// R10.1: a Dock that couldn't be read (the Dock busy, or between layouts), its display keeping room
+/// for it, hasn't gone: the HUD window stays beside it as it was last seen, and still follows the
+/// displays: a display joined on the right has the corner, flush.
+#[test]
+fn a_dock_not_read_with_room_kept_is_where_it_was_last_seen() {
+    let (mut m, _, _) = setup();
+    keep_dock_room(&mut m);
+    m.driver_mut().dock = DockSeen::Shown(DOCK);
+    wait(&mut m, 3100);
+    assert_eq!(m.driver().hud_window, Some(BESIDE));
+    m.driver_mut().dock = DockSeen::Unread;
+    wait(&mut m, 3100);
+    assert_eq!(
+        m.driver().hud_window,
+        Some(BESIDE),
+        "not read: where it was"
+    );
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(
+        m.driver().hud_window,
+        Some(BESIDE),
+        "not read as the displays change"
+    );
+    let mut right = m.driver().displays[0].clone();
+    right.key = "right".into();
+    right.frame = Rect::new(1440.0, 0.0, 1280.0, 800.0);
+    right.usable = Rect::new(1440.0, 25.0, 1280.0, 775.0);
+    m.driver_mut().displays.push(right);
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(
+        m.driver().hud_window,
+        Some((Rect::new(2656.0, 692.0, 64.0, 108.0), true)),
+        "the new corner, flush"
+    );
+}
+
+/// R10.1: a Dock that couldn't be read, the corner's display keeping no room for one (the menu bar's
+/// alone): none is there, and the HUD window is flush with the corner.
+#[test]
+fn a_dock_not_read_with_no_room_kept_is_hidden() {
+    let (mut m, _, _) = setup();
+    keep_dock_room(&mut m);
+    m.driver_mut().dock = DockSeen::Shown(DOCK);
+    wait(&mut m, 3100);
+    assert_eq!(m.driver().hud_window, Some(BESIDE));
+    // Auto-hidden: the display keeps its whole height but for the menu bar.
+    let d = &mut m.driver_mut().displays[0];
+    d.usable.h = d.frame.h - d.usable.y;
+    m.driver_mut().dock = DockSeen::Unread;
+    m.handle(Event::DisplaysChanged);
+    assert_eq!(m.driver().hud_window, Some(FLUSH));
+}
+
+/// R10.1: the Dock not read as HudKata starts, its room kept: the HUD window is flush with the
+/// corner until the Dock is read, then beside it.
+#[test]
+fn a_dock_not_read_as_hudkata_starts_is_read_again() {
+    let mut f = Fake::new();
+    f.dock = DockSeen::Unread;
+    f.displays[0].usable.h = DOCK.y - f.displays[0].usable.y;
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(m.driver().hud_window, Some(FLUSH));
+    m.driver_mut().dock = DockSeen::Shown(DOCK);
+    wait(&mut m, 3100);
+    assert_eq!(m.driver().hud_window, Some(BESIDE));
 }
 
 /// R1.4: written only when something changed.
@@ -1294,6 +1389,44 @@ fn settings_set_the_prefix_and_requests_move_a_hud() {
     ));
     prefix(&mut m);
     assert!(m.mode_open(), "back to the default prefix");
+}
+
+/// R7.2, R3.6: the settings read again with the same prefix, as the Settings window's Save tells
+/// HudKata to, between the prefix's taps or in one, leave the taps made: the prefix still opens HUD
+/// mode.
+#[test]
+fn settings_read_again_keep_a_prefix_half_tapped() {
+    use crate::settings::Settings;
+    let (mut m, _, _) = setup();
+    let reload = |m: &mut Manager<Fake>| {
+        m.handle(Event::Configure(
+            Settings::default(),
+            crate::prefix::Modifier::Cmd,
+        ))
+    };
+    // Between the taps.
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    m.driver_mut().now += ms(100);
+    reload(&mut m);
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    assert!(m.mode_open(), "read again between the taps");
+    m.handle(Event::HudWindowClick);
+    assert!(!m.mode_open());
+    m.driver_mut().now += ms(1000);
+    // In the second tap, Cmd held.
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    m.driver_mut().now += ms(100);
+    flags(&mut m, Modifiers::CMD);
+    reload(&mut m);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    assert!(m.mode_open(), "read again in a tap");
 }
 
 /// R7.2, R4.9: a pin asked for is what the HUD is to be: asked twice, it stays pinned; a request for
@@ -1869,6 +2002,186 @@ fn each_hud_slides_for_its_own_duration() {
     let mut m = Manager::new(f);
     m.start();
     assert_eq!(hud(&m, '1').duration.get(), Duration::ZERO);
+}
+
+/// The way HUD `c`'s picture was taken, as it last slid (R5.5).
+fn picture_way(m: &Manager<Fake>, c: char) -> Option<crate::slide::Way> {
+    let (p, _) = hud(m, c).picture_now()?;
+    m.driver().picture_ways.get(&p).copied()
+}
+
+/// HUD 1's id, and its move run to its end.
+fn toggle(m: &mut Manager<Fake>) {
+    press(m, Key::Char('1'));
+    finish(m);
+}
+
+/// HUD 1's way to slide, asked for as the Settings window asks (R5.5).
+fn set_way(m: &mut Manager<Fake>, way: Option<&str>) {
+    m.handle(Event::Requested(vec![crate::settings::Request::Way {
+        id: "1".into(),
+        way: way.map(Into::into),
+    }]));
+}
+
+/// R5.1, R5.4, R5.5: a HUD slides the best way the platform has, a live picture, until a still is chosen
+/// for it; then by a still, taken as it slides out, and none chosen, the best again; kept across a
+/// restart.
+#[test]
+fn each_hud_slides_the_way_chosen_for_it() {
+    use crate::slide::Way;
+    let (mut m, _, _) = setup();
+    // As on Linux, the one platform with two ways: a parked window can be pictured.
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    toggle(&mut m);
+    assert_eq!(
+        picture_way(&m, '1'),
+        Some(Way::Live),
+        "the best, until chosen"
+    );
+    assert!(m.report().contains(r#""way":"live""#));
+    toggle(&mut m);
+    set_way(&mut m, Some("still"));
+    assert_eq!(hud(&m, '1').way, Some(Way::Still));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: slides by a still picture")
+    );
+    toggle(&mut m);
+    assert_eq!(
+        picture_way(&m, '1'),
+        Some(Way::Still),
+        "a still, taken going out"
+    );
+    assert_eq!(m.driver().durations.len(), 3, "it slid");
+    toggle(&mut m);
+    m.handle(Event::Quit);
+    let mut f = std::mem::take(m.driver_mut());
+    assert!(f.saved.as_deref().unwrap().contains(r#""way": "still""#));
+    f.quit = false;
+    let mut m = Manager::new(f);
+    m.start();
+    assert_eq!(hud(&m, '1').way, Some(Way::Still), "kept");
+    // None chosen, or one it doesn't know: the best again, and not kept.
+    set_way(&mut m, Some("sideways"));
+    assert_eq!(hud(&m, '1').way, None);
+    set_way(&mut m, None);
+    toggle(&mut m);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Live));
+    m.handle(Event::Quit);
+    assert!(!m.driver().saved.as_deref().unwrap().contains(r#""way""#));
+}
+
+/// R5.1, R5.5: where the platform has only a still (macOS), a HUD slides by it, whatever was
+/// chosen; where it has nothing as far down as the way chosen, it shows and hides at once.
+#[test]
+fn a_hud_slides_by_the_best_way_its_platform_has_no_better_than_the_one_chosen() {
+    use crate::slide::Way;
+    let (mut m, note, _) = setup();
+    m.driver_mut().ways = &[Way::Still];
+    bind(&mut m);
+    set_way(&mut m, Some("live"));
+    toggle(&mut m);
+    assert_eq!(
+        picture_way(&m, '1'),
+        Some(Way::Still),
+        "the one way there is"
+    );
+    toggle(&mut m);
+    assert!(m.report().contains(r#""way":"still""#));
+    // A platform with only a live picture, a still chosen: none so far down, at once.
+    m.driver_mut().ways = &[Way::Live];
+    set_way(&mut m, Some("still"));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: slides by none: at once")
+    );
+    let slides = m.driver().durations.len();
+    toggle(&mut m);
+    assert!(!hud(&m, '1').shown && m.driver().out_of_sight(note));
+    assert_eq!(m.driver().durations.len(), slides, "no slide");
+    assert!(m.events.iter().any(|e| e.contains("at once: no picture")));
+    assert!(m.report().contains(r#""way":null"#));
+    toggle(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+}
+
+/// R5.5, R7.2: the way changed while the HUD is out of sight takes effect at once: its picture is
+/// taken again the new way, for its slide in; with no way left, it goes, and the HUD comes in at
+/// once.
+#[test]
+fn a_way_changed_out_of_sight_takes_the_picture_again() {
+    use crate::slide::Way;
+    let (mut m, _, _) = setup();
+    // As on Linux, the one platform with two ways: a parked window can be pictured.
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    toggle(&mut m);
+    let (live, _) = hud(&m, '1').picture_now().unwrap();
+    set_way(&mut m, Some("still"));
+    assert_eq!(picture_way(&m, '1'), Some(Way::Still));
+    assert!(!m.driver().pictures.contains(&live), "the live one let go");
+    // The same way again: the picture stays.
+    let (still, _) = hud(&m, '1').picture_now().unwrap();
+    set_way(&mut m, Some("still"));
+    assert_eq!(hud(&m, '1').picture_now().map(|p| p.0), Some(still));
+    // A platform with only a live picture, a still chosen out of sight: no way left, no picture.
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    m.driver_mut().ways = &[Way::Live];
+    bind(&mut m);
+    toggle(&mut m);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Live));
+    set_way(&mut m, Some("still"));
+    assert_eq!(hud(&m, '1').picture_now(), None, "no way left: no picture");
+    let slides = m.driver().durations.len();
+    toggle(&mut m);
+    assert!(hud(&m, '1').shown && !m.driver().out_of_sight(note));
+    assert_eq!(m.driver().durations.len(), slides, "in at once");
+}
+
+/// R3.6, R7.2: the prefix's side set, the taps of that side's key are the prefix and the other
+/// side's aren't; back to either, both are.
+#[test]
+fn the_prefixs_side_is_set_in_the_settings() {
+    use crate::prefix::Side;
+    use crate::settings::Settings;
+    let (mut m, _, _) = setup();
+    let taps = |m: &mut Manager<Fake>, held: Modifiers| {
+        for _ in 0..2 {
+            flags(m, held);
+            m.driver_mut().now += ms(50);
+            flags(m, Modifiers::NONE);
+            m.driver_mut().now += ms(100);
+        }
+    };
+    let right = Settings {
+        prefix: Some("ctrl".into()),
+        prefix_side: Some("right".into()),
+        ..Default::default()
+    };
+    m.handle(Event::Configure(right, crate::prefix::Modifier::Cmd));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "settings: prefix Some(Twice(Ctrl, Right))")
+    );
+    taps(&mut m, Modifiers::CTRL.on(Side::Left));
+    assert!(!m.mode_open(), "the left Ctrl isn't it");
+    taps(&mut m, Modifiers::CTRL.on(Side::Right));
+    assert!(m.mode_open(), "the right one is");
+    taps(&mut m, Modifiers::CTRL.on(Side::Right));
+    assert!(!m.mode_open());
+    let either = Settings {
+        prefix: Some("ctrl".into()),
+        ..Default::default()
+    };
+    m.handle(Event::Configure(either, crate::prefix::Modifier::Cmd));
+    taps(&mut m, Modifiers::CTRL.on(Side::Left));
+    assert!(m.mode_open(), "either, the left one too");
 }
 
 /// R4.7: with Slide out when the focus leaves turned off, a HUD stays as the focus leaves it; turned
