@@ -758,6 +758,40 @@ fn huds_are_taken_back_after_a_restart() {
     assert!(m.events.iter().any(|e| e.contains("the same window")));
 }
 
+/// R2.8, R4.10, R2.5: after a restart, with HUD 2 pinned and shown and HUD 1 taken back out of
+/// sight, its app hidden, HUD 1's id slides it in, HUD 2 staying; ⌫ then gives it back where it was
+/// (the huds test's steps after its restart, with Reduce motion on as it has it).
+#[test]
+fn after_a_restart_a_hidden_hud_comes_in_beside_a_pinned_one_and_is_given_back() {
+    for reduced in [false, true] {
+        let (mut m, note, other) = setup();
+        bind(&mut m);
+        m.driver_mut().focus(OTHER, Some(other));
+        press(&mut m, Key::Down);
+        m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+        m.handle(Event::Chose(Choice::Pin(id('2'))));
+        m.handle(Event::Quit);
+        let mut f = std::mem::take(m.driver_mut());
+        f.quit = false;
+        let mut m = Manager::new(f);
+        m.handle(Event::ReduceMotion(reduced));
+        m.start();
+        assert_eq!(hud(&m, '1').away, Away::AppHidden, "reduced {reduced}");
+        assert!(m.driver().app_hidden(TEXT));
+        assert!(hud(&m, '2').shown && hud(&m, '2').pinned);
+        wait(&mut m, 1000);
+        press(&mut m, Key::Char('1'));
+        assert!(hud(&m, '1').shown, "reduced {reduced}: {:?}", m.events);
+        assert!(!m.driver().app_hidden(TEXT));
+        assert!(hud(&m, '2').shown, "pinned, it stays");
+        wait(&mut m, 1000);
+        press(&mut m, Key::Delete);
+        assert!(m.hud(id('1')).is_none(), "given back: {:?}", m.events);
+        assert_eq!(frame(&m, note), AT, "where it was");
+        assert!(hud(&m, '2').shown);
+    }
+}
+
 /// R2.8: as HudKata starts, a process gone means a strong match only; a weaker one waits.
 #[test]
 fn after_a_restart_only_a_strong_match_is_taken() {
