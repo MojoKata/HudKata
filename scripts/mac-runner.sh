@@ -1,10 +1,11 @@
 #!/bin/sh
-# mac-runner.sh [--status | --stop | --remove [--force]]: CI's Apple silicon Mac jobs (`unit` and
-# `macos` on macos-26) on a Mac of your own, each in a fresh macOS 26 virtual machine made for it and
-# deleted after it, when GitHub's own Apple silicon runners are short (DEVELOP.md, "A Mac of your own
-# as CI's Mac runner"). Run it in Terminal on an Apple silicon Mac on macOS 26, logged in (Tart needs
-# the login session and its keychain), with gh logged in as an admin of the repository. It needs
-# nothing else: macOS's own curl, shasum, ssh and jq, and your password for sudo once (step 2).
+# mac-runner.sh [--status | --stop | --remove [--force] | --probe]: CI's Apple silicon Mac jobs
+# (`unit` and `macos` on macos-26) on a Mac of your own, each in a fresh macOS 26 virtual machine made
+# for it and deleted after it, when GitHub's own Apple silicon runners are short (DEVELOP.md, "A Mac
+# of your own as CI's Mac runner"). Run it in Terminal on an Apple silicon Mac on macOS 26, logged in
+# (Tart needs the login session and its keychain), with gh logged in as an admin of the repository.
+# It needs nothing else: macOS's own curl, shasum, ssh and jq, and your password for sudo once (step
+# 2). On an Intel Mac it runs the VMs with VMware Fusion instead, but no job yet (Intel, below).
 #
 #     mac-runner.sh            set it up, or again after a change: each step below checks first
 #     mac-runner.sh --status   the golden VM, the loop, its clone and runner, and the switch
@@ -12,6 +13,10 @@
 #                              and its clone deleted
 #     mac-runner.sh --remove   the same, then the golden VM and the image (if the script made the one
 #                              and pulled the other), Softnet, its key and the script's Tart deleted
+#     mac-runner.sh --probe    the golden VM set up (steps 3 to 6), or the one there if it's ready,
+#                              then a clone of it started headless and checked, each step ok or FAIL
+#                              with what to do, and deleted: its IP, its SSH, what step 5 put in it,
+#                              the grants as the jobs' shell sees them, and the network
 #     mac-runner.sh --loop     the loop (step 7: its LaunchAgent runs it)
 #     mac-runner.sh --watchdog the watchdog's check, once (step 8: its LaunchAgent runs it)
 #
@@ -42,7 +47,11 @@
 #      SSH as the image's documented user, admin (password admin): once with the password, to put a
 #      key of the script's own in, then with that key; step 5 then turns off the VM's password and
 #      keyboard-interactive SSH login, so the key alone gets in.
-#   5. In it: the disk grown to the VM's size; rustup, its release checked by its SHA-256 (a job
+#   5. In it: what the image has, checked, and added where it isn't (on Intel, below): passwordless
+#      sudo for admin, FileVault off, sleep and the screen lock off, the command line tools (from
+#      Apple's software update, as Homebrew's installer gets them), and python.org's Python, its
+#      installer checked by its SHA-256, if there's no Python of 3.11 or later; the disk grown to the
+#      VM's size; rustup, its release checked by its SHA-256 (a job
 #      installs the toolchain rust-toolchain.toml names); GitHub's runner (actions/runner), its
 #      release checked by its SHA-256, with no runner registered (each clone gets its own, step 7);
 #      a LaunchAgent in admin's GUI session that, at login, waits for a just-in-time configuration
@@ -98,6 +107,35 @@
 # its start. It lives in the golden VM, so neither a pull request nor a job can change it. The same
 # list goes to the repository's variable HUDKATA_MAC_TRUSTED, by which ci.yml chooses the runner.
 #
+# Intel: the script picks the tool by the Mac's chip (sysctl hw.optional.arm64, which Rosetta
+# doesn't hide): Tart on Apple silicon, as above, and VMware Fusion on an Intel Mac, as Apple's
+# Virtualization framework runs macOS guests only on Apple silicon, and Fusion only on Intel. Fusion
+# is free (Broadcom's; its vmrun, in $HUDKATA_FUSION_APP, /Applications/VMware Fusion.app), and
+# yours to install: the script stops without it, saying where it's from. All but the tool is the
+# same, from step 4 on: the runner, the guard, the grants, the loop and the watchdog, for the Intel
+# Mac's jobs (macos-26-intel), its runners labelled X64 and hudkata-mac-intel and its switch
+# HUDKATA_MAC_RUNNER_INTEL, which ci.yml doesn't read yet. Its steps differ in these:
+#   1, 2. VMware Fusion, opened once (it asks for your password for its helpers); no Softnet.
+#   3. The golden VM, made from Apple's installer, /Applications/Install macOS Tahoe.app (or
+#      $HUDKATA_MACOS_INSTALLER; softwareupdate --fetch-full-installer --full-installer-version 26.x
+#      downloads it), as there's no pinned Intel image like Cirrus Labs': an install image from it
+#      (createinstallmedia, which sudo asks your password for), a disk of $HUDKATA_VM_DISK GB (set as
+#      it's made: the disk of a VM with clones linked to it can't grow) and a .vmx of the VM's size,
+#      in ~/.hudkata-mac-runner/fusion. It starts in a window of Fusion's, where you do once by hand
+#      what Cirrus Labs' image templates did for Tart, which the script prints (and DEVELOP.md says):
+#      SIP off at the installer (csrutil disable), macOS installed, the account admin with the
+#      password admin, Remote Login on and VMware Tools; it waits up to 3 hours for the VM's SSH.
+#   4. The VM's IP from VMware Tools in it (`vmrun getGuestIPAddress`), and the golden VM started
+#      headless (`vmrun start ... nogui`) once it's been set up.
+#   6. Once it's shut down, the install image detached and deleted, and a snapshot of it taken,
+#      hudkata-ready, which each clone is linked to: a clone takes only what its job writes.
+#   7. a. `vmrun clone ... linked -snapshot=hudkata-ready`; b. `vmrun start ... nogui`; f. `vmrun stop
+#      ... hard`, then `vmrun deleteVM`. But the loop runs no job on Fusion yet (the network, below).
+# Fusion has no Softnet: its clones are on Fusion's NAT, NOT isolated from the Mac's local network or
+# its own services. Until a packet filter stands in for Softnet, setting it up stops once the golden
+# VM is ready, the loop doesn't start, and --probe and --status say so; the guard would still refuse
+# any job not of $REPO's trusted logins.
+#
 # A failed download stops it, naming the host that refused it.
 set -eu
 
@@ -115,14 +153,55 @@ SOFTNET_DIR=/usr/local/libexec/hudkata-softnet-$SOFTNET_VERSION
 SOFTNET=$SOFTNET_DIR/softnet
 # ghcr.io/cirruslabs/macos-tahoe-base:latest as it was on Dec 22, 2026 (built Dec 5)
 IMAGE=ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a
-# The runner's version as installed: it updates itself from GitHub past this (DEVELOP.md)
+# The runner's version as installed: it updates itself from GitHub past this (DEVELOP.md); its
+# Apple silicon (arm64) and Intel (x64) releases
 RUNNER_VERSION=2.339.1
-RUNNER_SHA256=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
+RUNNER_SHA256_arm64=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
+RUNNER_SHA256_x64=f959dbe3ace5e5a606cddbdd3ea71f0fedaffcb9b65e1d1e12732a4282287c35
 RUSTUP_VERSION=1.29.4
-RUSTUP_SHA256=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
+RUSTUP_SHA256_arm64=217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
+RUSTUP_SHA256_x64=f97e49b1b02ec47930267463c8f1167971e1cef8b664ef98eabb891cdd420d40
+# python.org's macOS installer (universal2), for a VM with no Python of 3.11 or later (step 5)
+PYTHON_VERSION=3.14.11
+PYTHON_SHA256=ce89b7aaf6567e80fb08ff2e99626c5779ebf40cba81bcae477060a4b7eefbf9
+# VMware Fusion (Intel, above): where it's installed, the macOS installer its golden VM is made
+# from, the guest type its .vmx names (Fusion's for macOS 26), and the snapshot the clones link to
+FUSION_APP=${HUDKATA_FUSION_APP:-/Applications/VMware Fusion.app}
+VMRUN=$FUSION_APP/Contents/Library/vmrun
+VDISK=$FUSION_APP/Contents/Library/vmware-vdiskmanager
+INSTALLER=${HUDKATA_MACOS_INSTALLER:-/Applications/Install macOS Tahoe.app}
+GUEST_OS=${HUDKATA_FUSION_GUEST_OS:-darwin25-64}
+SNAPSHOT=hudkata-ready
+
+# The tool, by the Mac's chip: Tart on Apple silicon (sysctl says so under Rosetta too, where uname
+# -m says x86_64), VMware Fusion on Intel
+backend() {
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+        echo tart
+    elif [ "$(uname -m)" = x86_64 ]; then
+        echo fusion
+    else
+        echo none
+    fi
+}
+BACKEND=$(backend)
+# What differs by the chip: the Mac, GitHub's runner the jobs go to otherwise, the runner's and
+# rustup's releases, a clone's runner's labels, the switch, and the VM's memory by default (Fusion's
+# 16 GB: two fit in 64 GB)
+if [ "$BACKEND" = fusion ]; then
+    CHIP=Intel GITHUB_MAC=macos-26-intel ARCH=x86_64 ARCH_LABEL=X64 LABEL=hudkata-mac-intel
+    SWITCH=HUDKATA_MAC_RUNNER_INTEL MEMORY_MB=16384
+    RUNNER_ARCH=x64 RUNNER_SHA256=$RUNNER_SHA256_x64
+    RUSTUP_TRIPLE=x86_64-apple-darwin RUSTUP_SHA256=$RUSTUP_SHA256_x64
+else
+    CHIP="Apple silicon" GITHUB_MAC=macos-26 ARCH=arm64 ARCH_LABEL=ARM64 LABEL=hudkata-mac
+    SWITCH=HUDKATA_MAC_RUNNER MEMORY_MB=8192
+    RUNNER_ARCH=arm64 RUNNER_SHA256=$RUNNER_SHA256_arm64
+    RUSTUP_TRIPLE=aarch64-apple-darwin RUSTUP_SHA256=$RUSTUP_SHA256_arm64
+fi
 # The VM's size: CPUs, memory in MB, disk in GB, display in points
 CPUS=${HUDKATA_VM_CPUS:-4}
-MEMORY=${HUDKATA_VM_MEMORY:-8192}
+MEMORY=${HUDKATA_VM_MEMORY:-$MEMORY_MB}
 DISK=${HUDKATA_VM_DISK:-100}
 DISPLAY_SIZE=${HUDKATA_VM_DISPLAY:-1920x1080}
 # 1 (the default): keep the Mac from sleeping when idle while the loop runs (caffeinate -i), as a
@@ -138,14 +217,16 @@ JOB_LIMIT=${HUDKATA_JOB_LIMIT:-60}
 # repository's variable of the same name)
 TRUSTED=$(printf '%s' "${HUDKATA_MAC_TRUSTED:-dongryphon donclaudio777}" | tr '[:upper:]' '[:lower:]')
 TRUSTED_VAR=HUDKATA_MAC_TRUSTED
-# The one runner the script registered before per-job clones: setup and --remove deregister it
+# The one runner the script registered before per-job clones, on Apple silicon: setup and --remove
+# deregister it
 OLD_RUNNER=hudkata-mac
-LABEL=hudkata-mac
 # Each clone's runner's labels: the ones config.sh gives a Mac's runner, and ci.yml's
-LABELS="self-hosted macOS ARM64 $LABEL"
+LABELS="self-hosted macOS $ARCH_LABEL $LABEL"
 RUNNER_GROUP=1 # the repository's Default group
-SWITCH=HUDKATA_MAC_RUNNER
 STATE=$HOME/.hudkata-mac-runner
+# Fusion's VMs, each in its own folder: the golden VM, its clones and the install image
+FUSION_VMS=$STATE/fusion
+ISO=$FUSION_VMS/install-macos.iso
 AGENT=com.mojokata.hudkata.mac-runner
 AGENT_PLIST=$HOME/Library/LaunchAgents/$AGENT.plist
 WATCHDOG=$AGENT.watchdog
@@ -156,7 +237,10 @@ NET_BLOCK='out @host,out 10.0.0.0/8,out 172.16.0.0/12,out 192.168.0.0/16,out 169
 # ------------------------------------------------------------------------------------------------
 
 say() { echo "mac-runner.sh: $*" >&2; }
-die() { say "$*"; exit 1; }
+# --probe's report: a step ok, failed (with what to do), or a note
+PROBING=
+report() { printf '%-5s %s\n' "$1" "$2"; }
+die() { if [ -n "$PROBING" ]; then report FAIL "$*"; else say "$*"; fi; exit 1; }
 usage() { sed -n '2,/^set -eu/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 2; }
 now() { date +%s; }
 log() { say "$(date '+%F %T'): $*"; }
@@ -176,6 +260,7 @@ for arg in "$@"; do
         --remove) ACTION=remove ;;
         --loop) ACTION=loop ;;
         --watchdog) ACTION=watchdog ;;
+        --probe) ACTION=probe ;;
         --force) FORCE=1 ;;
         *) usage ;;
     esac
@@ -193,19 +278,42 @@ fetch() {
 }
 
 on_this_mac() {
-    [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || die "this runs on an Apple silicon Mac"
+    [ "$(uname -s)" = Darwin ] || die "this runs on a Mac"
     v=$(sw_vers -productVersion)
-    [ "${v%%.*}" -ge 26 ] || die "macOS $v: a macOS 26 VM needs macOS 26 or later on the Mac"
-    command -v gh >/dev/null || die "gh isn't installed (https://cli.github.com)"
-    [ "$(gh api "repos/$REPO" --jq .permissions.admin)" = true ] ||
-        die "gh isn't logged in as an admin of $REPO (gh auth login)"
+    case $BACKEND in
+        tart)
+            [ "$(uname -m)" = arm64 ] ||
+                die "this shell runs under Rosetta ($(uname -m)): run it in a Terminal that doesn't (Get Info on Terminal, 'Open using Rosetta' off)"
+            [ "${v%%.*}" -ge 26 ] || die "macOS $v: a macOS 26 VM needs macOS 26 or later on the Mac" ;;
+        fusion) fusion_ok ;;
+        *) die "this runs on an Apple silicon or an Intel Mac, not $(uname -m)" ;;
+    esac
     launchctl print "gui/$(id -u)" >/dev/null 2>&1 ||
         die "no login session: run it in Terminal on the Mac, logged in, not over SSH"
-    # the loop and the watchdog read gh's stored login, not a GH_TOKEN of this shell's
-    [ "$(env -i HOME="$HOME" PATH="$PATH" GH_CONFIG_DIR="${GH_CONFIG_DIR:-}" \
-        gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null)" = true ] ||
-        die "gh works here only by this shell's environment (GH_TOKEN?): the loop needs gh's own login (gh auth login)"
+    [ "${1:-}" = no-gh ] || gh_ok || die "$GH_PROBLEM"
 }
+
+# gh, logged in as an admin of the repository by its own login, or GH_PROBLEM says what's wrong
+gh_ok() {
+    GH_PROBLEM=
+    if ! command -v gh >/dev/null; then
+        GH_PROBLEM="gh isn't installed (https://cli.github.com)"
+    elif [ "$(gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null)" != true ]; then
+        GH_PROBLEM="gh isn't logged in as an admin of $REPO (gh auth login)"
+    # the loop and the watchdog read gh's stored login, not a GH_TOKEN of this shell's
+    elif [ "$(env -i HOME="$HOME" PATH="$PATH" GH_CONFIG_DIR="${GH_CONFIG_DIR:-}" \
+        gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null)" != true ]; then
+        GH_PROBLEM="gh works here only by this shell's environment (GH_TOKEN?): the loop needs gh's own login (gh auth login)"
+    fi
+    [ -z "$GH_PROBLEM" ]
+}
+
+# VMware Fusion (Intel, above), installed by you: the script doesn't install it
+fusion_ok() {
+    [ -x "$VMRUN" ] && [ -x "$VDISK" ] ||
+        die "VMware Fusion isn't at $FUSION_APP (no $VMRUN): it's free from Broadcom (https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion, a Broadcom account's downloads); install it, open it once, then again (HUDKATA_FUSION_APP names another place)"
+}
+fusion_version() { defaults read "$FUSION_APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo "version unknown"; }
 
 # Tart, the pinned version: the one on PATH, or the script's own copy
 tart_path() {
@@ -215,7 +323,8 @@ tart_path() {
         echo "$STATE/tart-$TART_VERSION/tart.app/Contents/MacOS/tart"
     fi
 }
-TART=$(tart_path)
+TART=
+if [ "$BACKEND" = tart ]; then TART=$(tart_path); fi
 
 install_tart() {
     [ -x "$TART" ] && return
@@ -264,15 +373,100 @@ tart_run() {
         --net-softnet-allow="$NET_ALLOW" --net-softnet-block="$(net_block)" "$1"
 }
 
-vm_exists() { [ -x "$TART" ] && "$TART" get "$1" >/dev/null 2>&1; }
-vm_running() { vm_exists "$1" && [ "$("$TART" get "$1" --format json | jq -r .Running)" = true ]; }
+# Whether the clones are kept off the Mac's local network (the network, above): on Tart, by
+# Softnet as step 2 installs it; on Fusion, not yet (Intel, above), so the loop runs no job there
+isolated() { [ "$BACKEND" = tart ] && softnet_ok; }
+not_isolated() {
+    if [ "$BACKEND" = fusion ]; then
+        echo "Fusion's clones are NOT isolated from the Mac's local network yet (Fusion has no Softnet; a packet filter is to stand in for it), so the loop runs no job on Fusion"
+    else
+        echo "$SOFTNET isn't the pinned Softnet, root's and set-user-ID: mac-runner.sh installs it"
+    fi
+}
 
-# ip_wait NAME SECONDS [PID]: the VM's IP, within SECONDS while tart's PID runs
+# --- the VMs, by the tool: Tart's by name, Fusion's by their .vmx, named for the VM ------------
+vmx() { echo "$FUSION_VMS/$1.vmwarevm/$1.vmx"; }
+fusion() { "$VMRUN" -T fusion "$@"; }
+# vmx_set FILE KEY VALUE: KEY = "VALUE" in the .vmx FILE, in place of what it had (not while it runs)
+vmx_set() {
+    awk -v k="$2 =" 'index($0, k) != 1' "$1" > "$1.new" && printf '%s = "%s"\n' "$2" "$3" >> "$1.new" &&
+        mv "$1.new" "$1"
+}
+# The VM's size (above) in its .vmx, which Fusion reads as it starts it
+vmx_size() {
+    vmx_set "$1" numvcpus "$CPUS" && vmx_set "$1" cpuid.coresPerSocket "$CPUS" &&
+        vmx_set "$1" memsize "$MEMORY" && vmx_set "$1" svga.autodetect FALSE &&
+        vmx_set "$1" svga.maxWidth "${DISPLAY_SIZE%x*}" && vmx_set "$1" svga.maxHeight "${DISPLAY_SIZE#*x}"
+}
+
+vm_exists() {
+    if [ "$BACKEND" = fusion ]; then [ -f "$(vmx "$1")" ]; else [ -x "$TART" ] && "$TART" get "$1" >/dev/null 2>&1; fi
+}
+vm_running() {
+    if [ "$BACKEND" = fusion ]; then
+        vm_exists "$1" && [ -x "$VMRUN" ] && fusion list 2>/dev/null | grep -qxF "$(vmx "$1")"
+    else
+        vm_exists "$1" && [ "$("$TART" get "$1" --format json | jq -r .Running)" = true ]
+    fi
+}
+# vm_alive NAME [PID]: whether the VM still runs: Tart's by its tart's PID (none: not known, so yes)
+vm_alive() {
+    if [ "$BACKEND" = fusion ]; then vm_running "$1"; else [ -z "${2:-}" ] || kill -0 "$2" 2>/dev/null; fi
+}
+# The VM's IP, or a failure while it has none: Tart's, or VMware Tools' in Fusion's VM
+vm_ip() {
+    if [ "$BACKEND" = fusion ]; then
+        out=$(fusion getGuestIPAddress "$(vmx "$1")" 2>/dev/null) || return 1
+        case $out in '' | *[!0-9.]*) return 1 ;; esac
+        echo "$out"
+    else
+        "$TART" ip "$1" 2>/dev/null
+    fi
+}
+# vm_clone GOLDEN NAME: a clone of the golden VM, its size the variables'; Fusion's linked to its
+# snapshot (step 6)
+vm_clone() {
+    if [ "$BACKEND" = fusion ]; then
+        mkdir -p "$(dirname "$(vmx "$2")")"
+        fusion clone "$(vmx "$1")" "$(vmx "$2")" linked -snapshot="$SNAPSHOT" -cloneName="$2" &&
+            vmx_size "$(vmx "$2")"
+    else
+        # set, even empty, it keeps tart from pruning other images and VMs for room
+        TART_NO_AUTO_PRUNE='' "$TART" clone "$1" "$2"
+    fi
+}
+# vm_start NAME LOG: a clone started headless, its output to LOG; Tart's in the background, on
+# Softnet, its PID in TART_PID
+vm_start() {
+    if [ "$BACKEND" = fusion ]; then
+        TART_PID=
+        fusion start "$(vmx "$1")" nogui >> "$2" 2>&1
+    else
+        tart_run "$1" >> "$2" 2>&1 &
+        TART_PID=$!
+    fi
+}
+# A VM stopped from outside, at once (as a clone is); Tart's tart_run then exits
+vm_stop() {
+    if [ "$BACKEND" = fusion ]; then fusion stop "$(vmx "$1")" hard; else "$TART" stop --timeout 30 "$1"; fi
+}
+vm_delete() {
+    if [ "$BACKEND" = fusion ]; then
+        d=$(dirname "$(vmx "$1")")
+        fusion deleteVM "$(vmx "$1")" || return 1
+        # what deleteVM leaves of the VM's folder (its logs): the script's own, by the VM's name
+        rm -rf "${d:?}"
+    else
+        "$TART" delete "$1"
+    fi
+}
+
+# ip_wait NAME SECONDS [PID]: the VM's IP, within SECONDS while it runs (Tart's: while tart's PID runs)
 ip_wait() {
     deadline=$(($(now) + $2))
-    until ip=$("$TART" ip "$1" 2>/dev/null); do
+    until ip=$(vm_ip "$1"); do
         [ "$(now)" -lt "$deadline" ] || return 1
-        if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then return 1; fi
+        vm_alive "$1" "${3:-}" || return 1
         nap 5
     done
     echo "$ip"
@@ -294,9 +488,23 @@ nap() {
 OWNED=$STATE/vm
 GOLDEN=$STATE/golden
 READY=$STATE/ready
+# On Fusion, BY_HAND records that what you do once in the golden VM's window (step 3) is done, as
+# its SSH took the image's password.
+BY_HAND=$STATE/by-hand
 ours() { [ -f "$OWNED" ] && [ "$(cat "$OWNED")" = "$VM" ]; }
+by_hand_done() { [ "$(cat "$BY_HAND" 2>/dev/null)" = "$VM" ]; }
 golden_made() { ours && [ "$(cat "$GOLDEN" 2>/dev/null)" = "$VM" ]; }
-golden_ok() { golden_made && [ "$(cat "$READY" 2>/dev/null)" = "$VM" ]; }
+golden_ok() { golden_made && [ "$(cat "$READY" 2>/dev/null)" = "$VM" ] && { [ "$BACKEND" = tart ] || snapshot_ok; }; }
+# Fusion's golden VM's snapshot, which its clones link to (step 6)
+snapshot_ok() { [ -x "$VMRUN" ] && fusion listSnapshots "$(vmx "$VM")" 2>/dev/null | grep -qxF "$SNAPSHOT"; }
+# The golden VM stopped from outside: Tart's by tart, Fusion's asked to shut down by VMware Tools first
+golden_stop() {
+    if [ "$BACKEND" = fusion ]; then
+        fusion stop "$(vmx "$VM")" soft || fusion stop "$(vmx "$VM")" hard
+    else
+        "$TART" stop --timeout 60 "$VM"
+    fi
+}
 same_vm() {
     if [ -f "$OWNED" ] && ! ours; then
         die "this script's VM is $(cat "$OWNED"), not $VM: run it with HUDKATA_VM=$(cat "$OWNED")"
@@ -328,7 +536,7 @@ switch_strict() {
 switch_off() {
     if [ -n "$(switch)" ]; then
         gh api -X DELETE "repos/$REPO/actions/variables/$SWITCH"
-        say "$SWITCH deleted: the Apple silicon Mac jobs run on GitHub's macos-26 again"
+        say "$SWITCH deleted: the $CHIP Mac jobs run on GitHub's $GITHUB_MAC again"
     fi
 }
 
@@ -378,6 +586,7 @@ old_runner() {
         --jq ".runners[] | select(.name == \"$OLD_RUNNER\") | \"\(.id) \(.busy)\""
 }
 old_runner_off() {
+    [ "$BACKEND" = tart ] || return 0
     r=$(old_runner)
     [ -n "$r" ] || return 0
     gh api -X DELETE "repos/$REPO/actions/runners/${r%% *}"
@@ -390,7 +599,7 @@ busy() {
     for id in $ids; do
         case $(runner_state "$id" 2>/dev/null) in *" true") return 0 ;; esac
     done
-    case $(old_runner) in *" true") return 0 ;; esac
+    if [ "$BACKEND" = tart ]; then case $(old_runner) in *" true") return 0 ;; esac; fi
     return 1
 }
 
@@ -429,7 +638,7 @@ clone_down() {
     [ -f "$CLONE" ] || return 0
     name=$(cat "$CLONE")
     case $name in "$VM"-job-*) ;; *) rm -f "$CLONE"; return 0 ;; esac
-    if vm_running "$name"; then "$TART" stop --timeout 30 "$name" || true; fi
+    if vm_running "$name"; then vm_stop "$name" || true; fi
     if [ -n "$TART_PID" ]; then
         deadline=$(($(now) + 30))
         while kill -0 "$TART_PID" 2>/dev/null; do
@@ -440,17 +649,17 @@ clone_down() {
     fi
     TART_PID=
     if vm_exists "$name"; then
-        "$TART" delete "$name" || { say "tart delete $name failed (above)"; return 1; }
+        vm_delete "$name" || { say "the clone $name couldn't be deleted (above)"; return 1; }
     fi
     rm -f "$CLONE"
 }
 
-# SSH into the VM at IP within SECONDS
+# SSH into the VM NAME at IP within SECONDS
 ssh_up() {
-    deadline=$(($(now) + $1))
+    deadline=$(($(now) + $2))
     until nc -z -G 5 "$IP" 22 2>/dev/null && vm_ssh true < /dev/null 2>/dev/null; do
         [ "$(now)" -lt "$deadline" ] || return 1
-        if [ -n "$TART_PID" ] && ! kill -0 "$TART_PID" 2>/dev/null; then return 1; fi
+        vm_alive "$1" "$TART_PID" || return 1
         nap 5
     done
 }
@@ -460,13 +669,11 @@ one_job() {
     name=$VM-job-$(date +%Y%m%d-%H%M%S)
     echo "$name" > "$CLONE"
     phase "$name: cloned from $VM"
-    # set, even empty, it keeps tart from pruning other images and VMs for room
-    TART_NO_AUTO_PRUNE='' "$TART" clone "$VM" "$name" || { log "$name: tart clone failed (above)"; return 1; }
-    tart_run "$name" >> "$STATE/clone.log" 2>&1 &
-    TART_PID=$!
+    vm_clone "$VM" "$name" || { log "$name: the clone failed (above)"; return 1; }
+    vm_start "$name" "$STATE/clone.log" || { log "$name: it didn't start ($STATE/clone.log)"; return 1; }
     phase "$name: booting"
     IP=$(ip_wait "$name" 300 "$TART_PID") || { log "$name: no IP within 5 minutes: it didn't boot ($STATE/clone.log)"; return 1; }
-    ssh_up 300 || { log "$name: no SSH at $IP within 5 minutes: it didn't boot"; return 1; }
+    ssh_up "$name" 300 || { log "$name: no SSH at $IP within 5 minutes: it didn't boot"; return 1; }
     set --
     for l in $LABELS; do set -- "$@" -f "labels[]=$l"; done
     jit=$(gh api -X POST "repos/$REPO/actions/runners/generate-jitconfig" -f name="$name" \
@@ -484,7 +691,7 @@ one_job() {
     phase "$name: runner $id, waiting for a job"
     start=$(now) seen='' job='' off=''
     while :; do
-        if ! kill -0 "$TART_PID" 2>/dev/null; then
+        if ! vm_alive "$name" "$TART_PID"; then
             log "$name: the VM stopped ($STATE/clone.log)"
             [ -n "$seen" ]; return
         fi
@@ -545,8 +752,8 @@ loop() {
         elif vm_running "$VM"; then
             log "the golden VM is running (mac-runner.sh setting it up?): no clone beside it"
             nap 30; continue
-        elif ! softnet_ok; then
-            log "$SOFTNET isn't the pinned Softnet, root's and set-user-ID: mac-runner.sh installs it"
+        elif ! isolated; then
+            log "$(not_isolated)"
             nap 300; continue
         elif one_job; then
             fails=0
@@ -608,6 +815,7 @@ loop_running() { launchctl print "gui/$(id -u)/$AGENT" 2>/dev/null | grep -q '^[
 # launchd kills the shell (SIGKILL, past ExitTimeOut) it kills tart and caffeinate with it rather
 # than leave them running unseen, and the next start deletes the clone.
 loop_on() {
+    isolated || die "the loop isn't started: $(not_isolated)"
     script_copy
     mkdir -p "$(dirname "$AGENT_PLIST")"
     agent_plist "$AGENT" --loop '    <key>KeepAlive</key><true/>
@@ -627,9 +835,8 @@ loop_off() {
     done
     rm -f "$LOOP_PID"
     clone_down || die "the loop's clone couldn't be deleted (above)"
-    if ours && vm_running "$VM"; then
-        "$TART" stop --timeout 60 "$VM" || true
-    fi
+    # (on Fusion, not while you set it up in its window: step 3)
+    if ours && vm_running "$VM" && { [ "$BACKEND" = tart ] || by_hand_done; }; then golden_stop || true; fi
 }
 
 # The watchdog (step 8)
@@ -695,6 +902,19 @@ vm_reach() {
         < "$KEY.pub"
     rm -f "$askpass"
     vm_ssh true || die "admin@$IP doesn't take the script's key, $KEY (and, once set up, no password)"
+    # passwordless sudo for admin, which the provisioning needs, as Cirrus Labs' templates set it (a
+    # VM made from Apple's installer, on Intel, has none): written by a script of admin's, run by
+    # sudo with the password admin on its stdin
+    vm_ssh 'sudo -n true' < /dev/null 2>/dev/null && return
+    # shellcheck disable=SC2016 # expanded in the VM
+    printf '%s\n' 'f=/etc/sudoers.d/admin-nopasswd' \
+        'mkdir -p /etc/sudoers.d && echo "admin ALL=(ALL) NOPASSWD: ALL" > "$f.new" && chmod 440 "$f.new" &&' \
+        '    visudo -c -q -f "$f.new" && mv "$f.new" "$f"' |
+        vm_ssh 'umask 077; cat > "$HOME/.hudkata-sudo.sh"' || die "admin@$IP: the sudo setting didn't reach it"
+    # shellcheck disable=SC2016 # expanded in the VM
+    printf 'admin\n' | vm_ssh 'sudo -S -p "" sh "$HOME/.hudkata-sudo.sh"; rc=$?; rm -f "$HOME/.hudkata-sudo.sh"; exit $rc' ||
+        die "admin's sudo in the VM didn't take the password admin, or visudo refused (above)"
+    vm_ssh 'sudo -n true' < /dev/null || die "admin's sudo in the VM still asks for a password"
 }
 
 # What runs in the golden VM, as admin, after the values the host gives it (a function, not a
@@ -715,6 +935,7 @@ fetch() {
 }
 PATH=$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
+[ "$(uname -m)" = "$ARCH" ] || die "the VM is $(uname -m), not $ARCH"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 # What changed, said at the end
@@ -752,6 +973,23 @@ for o in passwordauthentication kbdinteractiveauthentication; do
 done
 say "SSH takes the host's key alone"
 
+# What Cirrus Labs' templates set, and a VM made from Apple's installer (on Intel) doesn't: FileVault
+# off (else no auto-login), and the VM never asleep, its screen never locked
+fdesetup status | grep -q 'FileVault is Off' ||
+    die "FileVault is on in the VM, which keeps admin from logging in by itself: turn it off (System Settings > Privacy & Security)"
+if ! pmset -g | awk '$1 == "sleep" || $1 == "displaysleep" { if ($2 != 0) bad = 1 } END { exit bad }'; then
+    sudo pmset -a sleep 0 displaysleep 0
+    changed sleep
+fi
+if [ "$(defaults -currentHost read com.apple.screensaver idleTime 2>/dev/null)" != 0 ]; then
+    defaults -currentHost write com.apple.screensaver idleTime 0
+    changed screensaver
+fi
+if ! sysadminctl -screenLock status 2>&1 | grep -q off; then
+    sysadminctl -screenLock off -password admin 2>/dev/null || say "the screen lock couldn't be turned off"
+    changed screen-lock
+fi
+
 # The disk grown to what the VM has (Cirrus Labs' Packer plugin does the same over SSH)
 store=$(diskutil info / | sed -n 's/^ *APFS Physical Store: *//p')
 if [ -n "$store" ]; then
@@ -761,16 +999,36 @@ if [ -n "$store" ]; then
 fi
 say "free on /: $(df -g / | awk 'NR == 2 { print $4 }') GB"
 
-# What the jobs use beyond the image's own: jq, a Python with venv (3.10 or later, for the
-# packaging's Pillow), the command line tools' compiler, git
-for t in jq git python3; do command -v "$t" >/dev/null || die "no $t in the image"; done
-python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' ||
-    die "$(command -v python3) is $(python3 --version 2>&1): the packaging needs 3.10 or later"
+# What the jobs use beyond the image's own: jq, a Python with venv (3.11 or later, for the
+# packaging's Pillow), the command line tools' compiler, git. Cirrus Labs' image has them all; a VM
+# made from Apple's installer gets the command line tools from Apple's software update (signed by
+# Apple, not pinned: as Homebrew's installer gets them) and python.org's Python, pinned
+if ! xcrun --find clang >/dev/null 2>&1; then
+    say "the command line tools, from Apple's software update"
+    clt=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+    sudo touch "$clt"
+    label=$(softwareupdate -l 2>/dev/null | sed -n 's/^[* ]*Label: *\(Command Line Tools.*\)$/\1/p' | sort -V | tail -n 1)
+    if [ -z "$label" ]; then sudo rm -f "$clt"; die "Apple's software update offers no command line tools (xcode-select --install, in the VM's window)"; fi
+    sudo softwareupdate -i "$label" >/dev/null || { sudo rm -f "$clt"; die "softwareupdate -i '$label' failed (above)"; }
+    sudo rm -f "$clt"
+    changed command-line-tools
+fi
 xcrun --find clang >/dev/null 2>&1 || die "no command line tools (xcode-select --install)"
+if ! python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    say "python.org's Python $PYTHON_VERSION, as $(command -v python3 || echo none) isn't 3.11 or later"
+    fetch "https://www.python.org/ftp/python/$PYTHON_VERSION/python-$PYTHON_VERSION-macos11.pkg" \
+        "$TMP/python.pkg" "$PYTHON_SHA256"
+    sudo installer -pkg "$TMP/python.pkg" -target / >/dev/null || die "python.org's installer failed (above)"
+    hash -r
+    changed python
+fi
+for t in jq git python3; do command -v "$t" >/dev/null || die "no $t in the image"; done
+python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 11))' ||
+    die "$(command -v python3) is $(python3 --version 2>&1): the packaging needs 3.11 or later"
 
 # rustup, with no toolchain: each job installs the one rust-toolchain.toml names
 if ! command -v rustup >/dev/null; then
-    fetch "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/aarch64-apple-darwin/rustup-init" \
+    fetch "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$RUSTUP_TRIPLE/rustup-init" \
         "$TMP/rustup-init" "$RUSTUP_SHA256"
     chmod +x "$TMP/rustup-init"
     "$TMP/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal >/dev/null
@@ -779,7 +1037,7 @@ fi
 # GitHub's runner, with no runner registered: each clone gets its own, for one job
 ROOT=$HOME/hudkata-runner
 if [ ! -x "$ROOT/config.sh" ]; then
-    fetch "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-osx-arm64-$RUNNER_VERSION.tar.gz" \
+    fetch "https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-osx-$RUNNER_ARCH-$RUNNER_VERSION.tar.gz" \
         "$TMP/runner.tar.gz" "$RUNNER_SHA256"
     mkdir -p "$ROOT"
     tar -xzf "$TMP/runner.tar.gz" -C "$ROOT"
@@ -906,40 +1164,61 @@ if [ -n "$CHANGED" ]; then say "changed:$CHANGED"; else say "nothing changed"; f
 GUEST_EOF
 }
 
-provision() {
-    # Run from a file, not from its stdin, which a command in it could read; whole (its last line
-    # there), else not at all. The script deletes the file as it starts, and the shell around it on
-    # every way out, a signal or a dropped connection's SIGHUP included.
+# guest_run: the script on stdin run in the VM as admin, after the values the host gives it; its
+# exit status. Run from a file, not from its stdin, which a command in it could read; whole (its last
+# line there), else not at all. The script deletes the file as it starts, and the shell around it on
+# every way out, a signal or a dropped connection's SIGHUP included.
+guest_run() {
     rc=0
     # shellcheck disable=SC2016 # expanded in the VM
     {
-        printf "REPO='%s' TRUSTED='%s'\n" "$REPO" "$TRUSTED"
-        printf "RUNNER_VERSION='%s' RUNNER_SHA256='%s' RUSTUP_VERSION='%s' RUSTUP_SHA256='%s'\n" \
-            "$RUNNER_VERSION" "$RUNNER_SHA256" "$RUSTUP_VERSION" "$RUSTUP_SHA256"
-        guest_script
+        printf "REPO='%s' TRUSTED='%s' ARCH='%s'\n" "$REPO" "$TRUSTED" "$ARCH"
+        printf "RUNNER_VERSION='%s' RUNNER_ARCH='%s' RUNNER_SHA256='%s'\n" "$RUNNER_VERSION" "$RUNNER_ARCH" "$RUNNER_SHA256"
+        printf "RUSTUP_VERSION='%s' RUSTUP_TRIPLE='%s' RUSTUP_SHA256='%s'\n" "$RUSTUP_VERSION" "$RUSTUP_TRIPLE" "$RUSTUP_SHA256"
+        printf "PYTHON_VERSION='%s' PYTHON_SHA256='%s'\n" "$PYTHON_VERSION" "$PYTHON_SHA256"
+        cat
         echo '# hudkata-provision: the end'
     } | vm_ssh 'umask 077; f=$HOME/.hudkata-provision.sh; trap "rm -f $f" EXIT; trap "rm -f $f; exit 129" HUP INT TERM PIPE
             cat > "$f" && tail -n 1 "$f" | grep -qx "# hudkata-provision: the end" && sh "$f" < /dev/null; rc=$?
             rm -f "$f"; exit $rc' || rc=$?
+    return "$rc"
+}
+
+provision() {
+    rc=0
+    guest_script | guest_run || rc=$?
     case $rc in
         0) ;;
-        3) cat >&2 <<EOF
+        3) if [ "$BACKEND" = fusion ]; then
+                cat >&2 <<EOF
+mac-runner.sh: SIP is on in the golden VM, so the grants can't be written: its csrutil disable, at
+  the installer (step 3, by hand), didn't take. Start again: mac-runner.sh --remove, then
+  mac-runner.sh --probe, and at the installer's first screen: Utilities > Terminal, csrutil disable.
+EOF
+            else
+                cat >&2 <<EOF
 mac-runner.sh: SIP is on in the golden VM, so the grants can't be written. Turn it off once, by hand,
   once this has shut the VM down:
     $TART run --recovery $VM
   In its window: Options, Continue; Utilities > Terminal; type   csrutil disable   then y, and the
   password admin; then   halt. Then run mac-runner.sh again.
 EOF
+            fi
             exit 1 ;;
         *) die "the golden VM's provisioning failed (above)" ;;
     esac
 }
 
-# The golden VM: one made for per-job clones, else cloned from the image (step 3)
+# The golden VM (step 3): Tart's cloned from the image, Fusion's made from Apple's installer
 golden_make() {
+    if [ "$BACKEND" = fusion ]; then golden_make_fusion; else golden_make_tart; fi
+}
+
+# Tart's: one made for per-job clones, else cloned from the image
+golden_make_tart() {
     if vm_exists "$VM" && ours && ! golden_made; then
         say "the VM $VM ran every job in turn (before per-job clones), so a job could have left anything in it: it's cloned again from the image"
-        if vm_running "$VM"; then "$TART" stop --timeout 60 "$VM" || true; fi
+        if vm_running "$VM"; then golden_stop || true; fi
         "$TART" delete "$VM"
     fi
     if ! vm_exists "$VM"; then
@@ -964,54 +1243,218 @@ golden_make() {
     if [ "$DISK" -gt "$now_gb" ]; then "$TART" set "$VM" --disk-size "$DISK"; fi
 }
 
-# The golden VM running while this sets it up, and shut down on every way out (step 6)
+# Fusion's install image, from Apple's installer: made once, deleted once the golden VM is ready.
+# createinstallmedia writes the installer to a disk image of the script's, which becomes a CD's
+# image, as Fusion boots it.
+fusion_iso() {
+    [ -f "$ISO" ] && return
+    media=$INSTALLER/Contents/Resources/createinstallmedia
+    [ -x "$media" ] ||
+        die "no macOS installer at $INSTALLER: in Terminal,   softwareupdate --list-full-installers   lists Apple's, and   softwareupdate --fetch-full-installer --full-installer-version 26.x   (the newest 26 it lists) puts Install macOS Tahoe.app in /Applications (HUDKATA_MACOS_INSTALLER names another)"
+    mb=$(($(du -sk "$INSTALLER" | cut -f1) / 1024 + 2048))
+    say "the install image, from $INSTALLER: about $((mb / 1024)) GB, deleted once the golden VM is ready (createinstallmedia: sudo asks for your password)"
+    x=$FUSION_VMS/iso.x
+    rm -rf "${x:?}"
+    mkdir -p "$x/mnt"
+    hdiutil create -quiet -size "${mb}m" -fs HFS+J -volname hudkata-install -type SPARSE -layout SPUD \
+        -o "$x/install" || die "hdiutil create failed (above)"
+    disk=$(hdiutil attach "$x/install.sparseimage" -nobrowse -noverify -mountpoint "$x/mnt" | awk 'NR == 1 { print $1 }')
+    [ -n "$disk" ] || die "hdiutil attach failed (above)"
+    if ! sudo "$media" --volume "$x/mnt" --nointeraction; then
+        hdiutil detach -force "$disk" >/dev/null 2>&1 || true
+        die "createinstallmedia failed (above)"
+    fi
+    # by its device: createinstallmedia renames and mounts it again
+    hdiutil detach "$disk" >/dev/null || hdiutil detach -force "$disk" >/dev/null ||
+        die "hdiutil detach $disk failed (above)"
+    hdiutil convert -quiet "$x/install.sparseimage" -format UDTO -o "$x/install.cdr" ||
+        die "hdiutil convert failed (above)"
+    mv "$x/install.cdr" "$ISO"
+    rm -rf "${x:?}"
+}
+
+# The golden VM's .vmx, NAME's, as Fusion makes one for macOS: EFI, Apple's SMC, USB, a SATA disk and
+# the install image as its CD, and vmxnet3 on Fusion's NAT. Nothing shared with the Mac: no shared
+# folders, drag and drop or clipboard; dialogs answered by themselves, as no one sees them headless.
+fusion_vmx() {
+    cat <<EOF
+.encoding = "UTF-8"
+config.version = "8"
+virtualHW.version = "21"
+displayName = "$1"
+guestOS = "$GUEST_OS"
+firmware = "efi"
+smc.present = "TRUE"
+hpet0.present = "TRUE"
+ich7m.present = "TRUE"
+board-id.reflectHost = "TRUE"
+pciBridge0.present = "TRUE"
+pciBridge4.present = "TRUE"
+pciBridge4.virtualDev = "pcieRootPort"
+pciBridge4.functions = "8"
+vmci0.present = "TRUE"
+usb.present = "TRUE"
+ehci.present = "TRUE"
+usb_xhci.present = "TRUE"
+keyboard.vusb.enable = "TRUE"
+mouse.vusb.enable = "TRUE"
+mouse.vusb.useBasicMouse = "FALSE"
+sata0.present = "TRUE"
+sata0:0.present = "TRUE"
+sata0:0.fileName = "$1.vmdk"
+sata0:1.present = "TRUE"
+sata0:1.deviceType = "cdrom-image"
+sata0:1.fileName = "$ISO"
+sata0:1.startConnected = "TRUE"
+ethernet0.present = "TRUE"
+ethernet0.connectionType = "nat"
+ethernet0.virtualDev = "vmxnet3"
+ethernet0.addressType = "generated"
+tools.syncTime = "TRUE"
+tools.upgrade.policy = "manual"
+msg.autoAnswer = "TRUE"
+isolation.tools.hgfs.disable = "TRUE"
+isolation.tools.dnd.disable = "TRUE"
+isolation.tools.copy.disable = "TRUE"
+isolation.tools.paste.disable = "TRUE"
+sharedFolder.maxNum = "0"
+EOF
+}
+
+# Fusion's: made from the installer, with the install image as its CD; its snapshot deleted, so
+# what setup writes goes to its own disk, and taken again once it's ready (step 6)
+golden_make_fusion() {
+    f=$(vmx "$VM")
+    if ! vm_exists "$VM"; then
+        fusion_iso
+        d=$(dirname "$f")
+        say "the golden VM $VM, a disk of $DISK GB (set now: it can't grow once clones link to it), in $d"
+        # what a make that stopped left: the script's own folder, by the VM's name
+        rm -rf "${d:?}"
+        mkdir -p "$d"
+        rm -f "$STATE/known_hosts" "$BY_HAND"
+        "$VDISK" -c -s "${DISK}GB" -a lsilogic -t 0 "$d/$VM.vmdk" >/dev/null ||
+            die "vmware-vdiskmanager couldn't make the disk (above)"
+        fusion_vmx "$VM" > "$f.new" && mv "$f.new" "$f"
+        echo "$VM" > "$OWNED"
+    fi
+    echo "$VM" > "$GOLDEN"
+    if snapshot_ok; then
+        fusion deleteSnapshot "$f" "$SNAPSHOT" || die "vmrun deleteSnapshot failed (above)"
+    fi
+    vm_running "$VM" || vmx_size "$f"
+}
+
+# Fusion's golden VM in its window, for what you do in it once by hand (step 3), until its SSH
+# answers. Stopped, this leaves it running, and goes on from where it is when run again.
+by_hand() {
+    if ! vm_running "$VM"; then
+        fusion start "$(vmx "$VM")" gui >> "$STATE/vm.log" 2>&1 ||
+            die "vmrun start failed ($STATE/vm.log; if Fusion doesn't know the guest type $GUEST_OS, HUDKATA_FUSION_GUEST_OS=darwin24-64)"
+    fi
+    cat >&2 <<EOF
+mac-runner.sh: the golden VM $VM is in a window of VMware Fusion's. In it, once, by hand:
+  1. At the installer's first screen: Utilities > Terminal, and type   csrutil disable   (SIP off,
+     for the grants); quit Terminal. Then Disk Utility: erase the VMware disk as APFS, named
+     Macintosh HD, and quit it; then Install macOS Tahoe, onto that disk.
+  2. In Setup Assistant: an account with the full name admin, the account name admin and the
+     password admin (the script then turns SSH by password off, and logs admin in by itself);
+     no Apple Account; FileVault off.
+  3. System Settings > General > Sharing: Remote Login on.
+  4. Fusion's menu Virtual Machine > Install VMware Tools, and its installer in the VM; allow its
+     system software in System Settings > Privacy & Security if asked, and restart the VM.
+  This waits up to 3 hours for the VM's SSH, then goes on by itself. Stopped, it leaves the VM
+  running: run it again to go on.
+EOF
+    deadline=$(($(now) + 10800))
+    until ip=$(vm_ip "$VM") && nc -z -G 5 "$ip" 22 2>/dev/null; do
+        [ "$(now)" -lt "$deadline" ] || die "no SSH from the golden VM in 3 hours: once what's above is done, run it again"
+        vm_running "$VM" || die "the golden VM isn't running: run it again, which starts it"
+        sleep 15
+    done
+}
+
+# The golden VM running while this sets it up, and shut down on every way out (step 6). GOLDEN_ON
+# says it's this script's to shut down: on Fusion, not until what you do in it by hand is done.
 GOLDEN_PID=
+GOLDEN_ON=
 golden_up() {
-    tart_run "$VM" >> "$STATE/vm.log" 2>&1 &
-    GOLDEN_PID=$!
+    if [ "$BACKEND" = fusion ]; then
+        if ! by_hand_done; then
+            by_hand
+        elif ! vm_running "$VM"; then
+            fusion start "$(vmx "$VM")" nogui >> "$STATE/vm.log" 2>&1 || die "vmrun start failed ($STATE/vm.log)"
+            GOLDEN_ON=1
+        else
+            GOLDEN_ON=1
+        fi
+    else
+        tart_run "$VM" >> "$STATE/vm.log" 2>&1 &
+        GOLDEN_PID=$!
+        GOLDEN_ON=1
+    fi
     trap golden_down EXIT
     trap 'exit 130' INT TERM HUP
-    IP=$(ip_wait "$VM" 300 "$GOLDEN_PID") || die "the golden VM has no IP after 5 minutes ($STATE/vm.log)"
+    IP=$(ip_wait "$VM" 300 "$GOLDEN_PID") ||
+        die "the golden VM has no IP after 5 minutes ($STATE/vm.log)$([ "$BACKEND" = tart ] || echo ": VMware Tools tells Fusion its IP: is it installed in it?")"
 }
 # shut down from inside, so what it wrote is on its disk (tart's SIGINT is a hard stop); fails when
 # it had to be stopped from outside
 golden_down() {
-    [ -n "$GOLDEN_PID" ] || return 0
+    [ -n "$GOLDEN_ON" ] || return 0
     rc=0
-    if kill -0 "$GOLDEN_PID" 2>/dev/null && [ -n "${IP:-}" ]; then
+    if vm_alive "$VM" "$GOLDEN_PID" && [ -n "${IP:-}" ]; then
         vm_ssh 'sudo shutdown -h now' < /dev/null >/dev/null 2>&1 || true
     fi
     deadline=$(($(now) + 120))
-    while kill -0 "$GOLDEN_PID" 2>/dev/null; do
+    while vm_alive "$VM" "$GOLDEN_PID"; do
         if [ "$(now)" -ge "$deadline" ]; then
             say "the golden VM didn't shut down within 2 minutes: stopped"
-            "$TART" stop --timeout 30 "$VM" || true
+            vm_stop "$VM" || true
             rc=1
             break
         fi
         sleep 3
     done
-    GOLDEN_PID=
+    GOLDEN_PID='' GOLDEN_ON=''
     return "$rc"
 }
 
-setup() {
-    on_this_mac
-    install_tart
-    install_softnet
-    claim # before the jobs are held: a VM not this script's leaves them as they are
-    hold
-    loop_off
-    old_runner_off
+# Steps 3 to 6: the golden VM made or set up again, then shut down and recorded as ready; on Fusion,
+# its install image detached and deleted, and its snapshot taken
+golden_build() {
     golden_make
     rm -f "$READY"
     golden_up
     say "the golden VM is at $IP"
     vm_reach
+    if [ "$BACKEND" = fusion ]; then
+        echo "$VM" > "$BY_HAND"
+        GOLDEN_ON=1
+    fi
     provision
     golden_down || die "the golden VM didn't shut down by itself, so what was written in it may not be on its disk: again"
+    if [ "$BACKEND" = fusion ]; then
+        vmx_set "$(vmx "$VM")" sata0:1.present FALSE
+        fusion snapshot "$(vmx "$VM")" "$SNAPSHOT" || die "vmrun snapshot failed (above)"
+        rm -f "$ISO"
+    fi
     echo "$VM" > "$READY"
     say "the golden VM is ready, and shut down"
+}
+
+setup() {
+    on_this_mac
+    if [ "$BACKEND" = tart ]; then
+        install_tart
+        install_softnet
+    fi
+    claim # before the jobs are held: a VM not this script's leaves them as they are
+    hold
+    loop_off
+    old_runner_off
+    golden_build
+    isolated || die "the golden VM is ready, but the loop isn't started: $(not_isolated). mac-runner.sh --probe checks a clone of it meanwhile"
     rm -f "$HEALTHY"
     loop_on
     say "the loop clones it for a job: waiting for that clone's runner to come online"
@@ -1023,25 +1466,189 @@ setup() {
     done
     switch_on
     watchdog_on
-    say "a clone's runner is online, and $SWITCH is self-hosted: $REPO's Apple silicon Mac jobs run here, each in its own clone"
+    say "a clone's runner is online, and $SWITCH is self-hosted: $REPO's $CHIP Mac jobs run here, each in its own clone"
     say "the watchdog turns $SWITCH off whenever the loop isn't healthy, and on again ($STATE/watchdog.log)"
 }
 
+# What --probe checks in its clone, as admin: what step 5 put in it, and the grants as the jobs'
+# shell sees them, by a one-shot LaunchAgent in admin's GUI session as the runner's is (/bin/bash,
+# which the grants name, its program); each line ok or FAIL, and its exit status the FAILs
+guest_checks() {
+    cat <<'CHECKS_EOF'
+set -u
+rm -f "$0"
+PATH=$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+fails=0
+ok() { printf '%-5s %s\n' ok "in the clone: $*"; }
+no() { printf '%-5s %s\n' FAIL "in the clone: $*"; fails=$((fails + 1)); }
+# check WHAT FIX COMMAND: ok WHAT when the shell COMMAND passes, else FAIL with what to do
+check() { if sh -c "$3" >/dev/null 2>&1; then ok "$1"; else no "$1: $2"; fi; }
+again="mac-runner.sh sets the golden VM up again"
+R=$HOME/hudkata-runner
+
+v=$(sw_vers -productVersion) a=$(uname -m)
+if [ "${v%%.*}" = 26 ] && [ "$a" = "$ARCH" ]; then ok "macOS $v, $a"; else no "macOS $v, $a: not macOS 26 on $ARCH"; fi
+check "SIP off" "SIP is on, so the grants can't be written: $again (it says how)" 'csrutil status | grep -q disabled'
+# shellcheck disable=SC2016 # expanded by the check
+check "admin logged in by itself (auto-login): the GUI session the runner runs in" \
+    "no one is logged in at its screen (FileVault on, or admin's password not admin?): $again" \
+    '[ "$(stat -f %Su /dev/console)" = admin ]'
+check "SSH by the script's key alone, no password login" "$again" \
+    'sudo -n /usr/sbin/sshd -T 2>/dev/null | grep -qx "passwordauthentication no"'
+check "rustup, git, jq, the command line tools, a Python of 3.11 or later" "$again" \
+    'command -v rustup && command -v git && command -v jq && xcrun --find clang &&
+        python3 -c "import sys, venv; sys.exit(sys.version_info < (3, 11))"'
+check "GitHub's runner, with none registered" "$again" "[ -x '$R/config.sh' ] && [ ! -e '$R/.runner' ]"
+check "the guard, the runner's job-started hook" "$again" \
+    "[ -x '$R/hudkata-guard.sh' ] && grep -qx 'ACTIONS_RUNNER_HOOK_JOB_STARTED=$R/hudkata-guard.sh' '$R/.env'"
+check "the runner's LaunchAgent, in admin's GUI session, waiting for its just-in-time configuration" \
+    "$again" "launchctl print gui/$(id -u)/com.mojokata.hudkata.runner"
+
+# The grants in TCC's databases: each service, by path, for each client step 5 names
+node=$R/externals/$(sed -n 's/^nodever="\(.*\)"/\1/p' "$R/bin/runsvc.sh" 2>/dev/null)/bin/node
+clients="'/bin/bash','$node','$R/bin/Runner.Listener','$R/bin/Runner.Worker','/usr/bin/osascript'"
+q="SELECT count(*) FROM access WHERE auth_value = 2 AND client IN ($clients) AND
+    (service IN ('kTCCServiceAccessibility', 'kTCCServiceScreenCapture', 'kTCCServicePostEvent') OR
+    (service = 'kTCCServiceAppleEvents' AND indirect_object_identifier IN ('com.apple.systemevents', 'com.apple.finder', 'com.apple.TextEdit')))"
+for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+    n=$(sudo -n sqlite3 "$db" "$q" 2>/dev/null || echo 0)
+    if [ "$n" = 30 ]; then ok "the 30 grants in $db"; else no "$n of the 30 grants in $db: $again"; fi
+done
+
+# The grants as macOS applies them, to /bin/bash started by launchd in admin's GUI session (as the
+# runner is) and what it runs: Accessibility, Screen Recording, Apple Events to System Events
+p=$HOME/.hudkata-probe
+rm -rf "$p"
+mkdir -p "$p"
+cat > "$p/check.sh" <<'PROBE_EOF'
+o=$(dirname "$0")
+{
+    echo "accessibility $(osascript -l JavaScript -e 'ObjC.import("ApplicationServices"); $.AXIsProcessTrusted()' 2>&1)"
+    echo "screen $(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGPreflightScreenCaptureAccess()' 2>&1)"
+    echo "events $(osascript -e 'tell application "System Events" to count processes' 2>&1)"
+} > "$o/out"
+touch "$o/done"
+PROBE_EOF
+cat > "$p/probe.plist" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.mojokata.hudkata.probe</string>
+    <key>ProgramArguments</key><array><string>/bin/bash</string><string>$p/check.sh</string></array>
+    <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PLIST_EOF
+# from SSH, launchd may take the GUI session's agent only from root, which puts it there as admin's
+launchctl bootstrap "gui/$(id -u)" "$p/probe.plist" 2>/dev/null ||
+    sudo -n launchctl bootstrap "gui/$(id -u)" "$p/probe.plist" 2>/dev/null
+i=0
+while [ ! -f "$p/done" ] && [ "$i" -lt 30 ]; do sleep 2; i=$((i + 1)); done
+launchctl bootout "gui/$(id -u)/com.mojokata.hudkata.probe" 2>/dev/null ||
+    sudo -n launchctl bootout "gui/$(id -u)/com.mojokata.hudkata.probe" 2>/dev/null
+got() { sed -n "s/^$1 //p" "$p/out" 2>/dev/null; }
+if [ ! -f "$p/done" ]; then
+    no "the grants as macOS applies them: its LaunchAgent didn't finish within a minute (a prompt waiting at its screen?): $again"
+else
+    a=$(got accessibility) s=$(got screen) e=$(got events)
+    if [ "$a" = true ]; then ok "Accessibility, as the jobs' /bin/bash has it"; else no "Accessibility not granted to the jobs' /bin/bash ($a): $again"; fi
+    if [ "$s" = true ]; then ok "Screen Recording, as the jobs' /bin/bash has it"; else no "Screen Recording not granted to the jobs' /bin/bash ($s): $again"; fi
+    case $e in '' | *[!0-9]*) no "Apple Events to System Events not granted to the jobs' /bin/bash ($e): $again" ;;
+        *) ok "Apple Events to System Events, as the jobs' /bin/bash has them" ;; esac
+fi
+rm -rf "$p"
+
+if curl -fsS -o /dev/null --max-time 20 https://api.github.com/zen; then
+    ok "it reaches GitHub (api.github.com)"
+else
+    no "it doesn't reach GitHub (api.github.com): the Mac's network, or Fusion's NAT"
+fi
+[ "$fails" = 0 ]
+CHECKS_EOF
+}
+
+# --probe: the golden VM set up (or the one there, if ready), then a clone of it started headless,
+# checked and deleted, each step ok or FAIL with what to do; it needs no gh, and changes nothing on
+# GitHub
+probe() {
+    PROBING=1
+    fails=0
+    on_this_mac no-gh
+    if [ "$BACKEND" = fusion ]; then tool="VMware Fusion $(fusion_version), $VMRUN"; else tool="Tart $TART_VERSION"; fi
+    report ok "the Mac: $CHIP, macOS $(sw_vers -productVersion), logged in; its VMs by $tool"
+    if gh_ok; then report ok "gh: an admin of $REPO, by its own login"; else report FAIL "$GH_PROBLEM"; fails=$((fails + 1)); fi
+    if [ "$BACKEND" = tart ]; then
+        loop_loaded && die "the loop runs, and its clone with it: mac-runner.sh --stop first (macOS runs two macOS VMs at a time)"
+        install_tart
+        install_softnet
+    fi
+    claim
+    if golden_ok; then
+        report ok "the golden VM $VM: ready, from before (mac-runner.sh sets it up again)"
+    else
+        golden_build
+        trap - EXIT INT TERM HUP
+        report ok "the golden VM $VM: set up (steps 3 to 6), shut down, ready"
+    fi
+    vm_running "$VM" && die "the golden VM is running (mac-runner.sh setting it up?): no clone beside it"
+    name=$VM-job-$(date +%Y%m%d-%H%M%S)
+    echo "$name" > "$CLONE"
+    trap 'clone_down || true' EXIT
+    trap 'exit 130' INT TERM HUP
+    vm_clone "$VM" "$name" >> "$STATE/clone.log" 2>&1 || die "the clone $name failed ($STATE/clone.log)"
+    report ok "cloned: $name$([ "$BACKEND" = tart ] || echo ", linked to the golden VM's snapshot $SNAPSHOT")"
+    vm_start "$name" "$STATE/clone.log" || die "it didn't start ($STATE/clone.log)"
+    report ok "started headless"
+    IP=$(ip_wait "$name" 300 "$TART_PID") ||
+        die "no IP within 5 minutes ($STATE/clone.log)$([ "$BACKEND" = tart ] || echo ": VMware Tools tells Fusion its IP; is it installed in the golden VM? (step 3, by hand)")"
+    report ok "its IP: $IP"
+    SSH_STRICT=yes # a clone has the golden VM's host key
+    ssh_up "$name" 300 ||
+        die "no SSH at $IP within 5 minutes, by the script's key and the golden VM's host key: mac-runner.sh sets the golden VM up again"
+    report ok "SSH as admin, by the script's key and the golden VM's host key"
+    guest_checks | guest_run || fails=$((fails + 1))
+    if isolated; then
+        report ok "the network: Softnet, as the loop runs its clones (the network, in the script's header)"
+    else
+        report WARN "the network: NOT isolated. $(not_isolated); the guard would still refuse any job not of $REPO's trusted logins"
+    fi
+    clone_down || die "the clone $name couldn't be deleted (above)"
+    trap - EXIT INT TERM HUP
+    report ok "the clone stopped and deleted"
+    if [ "$fails" -gt 0 ]; then
+        report FAIL "the probe: what failed is above, with what to do"
+        exit 1
+    fi
+    report ok "the probe: every step ok"
+}
+
 status() {
+    if [ "$BACKEND" = fusion ]; then
+        if [ -x "$VMRUN" ]; then echo "the Mac: Intel; VMware Fusion $(fusion_version): $VMRUN"; else echo "the Mac: Intel; VMware Fusion: not at $FUSION_APP (it's yours to install)"; fi
+    else
+        echo "the Mac: $CHIP; Tart $TART_VERSION: $TART"
+    fi
     if ! vm_exists "$VM"; then
         echo "no golden VM $VM"
     elif ! ours; then
         echo "VM $VM: not this script's, which leaves it alone"
     else
-        if golden_ok; then g=ready; elif golden_made; then g="not set up (mac-runner.sh)"; else g="from before per-job clones (setup makes it again)"; fi
+        if golden_ok; then g=ready
+        elif [ "$BACKEND" = fusion ] && ! by_hand_done; then g="waiting for what you do in its window (mac-runner.sh says what)"
+        elif golden_made; then g="not set up (mac-runner.sh)"
+        else g="from before per-job clones (setup makes it again)"; fi
         echo "golden VM $VM: $g, $(vm_running "$VM" && echo running || echo "shut down")"
     fi
-    if softnet_ok; then echo "Softnet $SOFTNET_VERSION: $SOFTNET"; else echo "Softnet: not at $SOFTNET as setup installs it"; fi
+    if isolated; then echo "the network: Softnet $SOFTNET_VERSION, $SOFTNET"
+    elif [ "$BACKEND" = fusion ]; then echo "the network: NOT isolated: $(not_isolated)"
+    else echo "the network: Softnet not at $SOFTNET as setup installs it"; fi
     if loop_running; then echo "the loop, $AGENT: running"; elif loop_loaded; then echo "the loop, $AGENT: loaded, not running"; else echo "the loop, $AGENT: not loaded"; fi
     if [ -f "$PHASE" ]; then echo "  last: $(cat "$PHASE")"; fi
     if [ -f "$CLONE" ]; then
         c=$(cat "$CLONE")
-        if vm_running "$c"; then echo "clone $c: running at $("$TART" ip "$c" 2>/dev/null || echo "no IP yet")"; else echo "clone $c: not running"; fi
+        if vm_running "$c"; then echo "clone $c: running at $(vm_ip "$c" || echo "no IP yet")"; else echo "clone $c: not running"; fi
     else
         echo "no clone"
     fi
@@ -1052,7 +1659,7 @@ status() {
     if [ -f "$HEALTHY" ]; then echo "a clone's runner last online: $(stat -f '%Sm' -t '%F %T' "$HEALTHY")"; fi
     if watchdog_loaded; then echo "LaunchAgent $WATCHDOG: loaded"; else echo "LaunchAgent $WATCHDOG: not loaded"; fi
     v=$(switch)
-    echo "$SWITCH: ${v:-not set} ($([ "$v" = self-hosted ] && echo "the clones" || echo "GitHub's macos-26"))"
+    echo "$SWITCH: ${v:-not set} ($([ "$v" = self-hosted ] && echo "the clones" || echo "GitHub's $GITHUB_MAC")$([ "$BACKEND" = tart ] || echo "; ci.yml doesn't read it yet"))"
 }
 
 stop() {
@@ -1065,14 +1672,16 @@ stop() {
 remove() {
     same_vm
     hold
-    if gh api "repos/$REPO/actions/variables/$TRUSTED_VAR" >/dev/null 2>&1; then
+    # the trusted logins, which the Apple silicon Mac's set up writes, and its alone to delete
+    if [ "$BACKEND" = tart ] && gh api "repos/$REPO/actions/variables/$TRUSTED_VAR" >/dev/null 2>&1; then
         gh api -X DELETE "repos/$REPO/actions/variables/$TRUSTED_VAR"
     fi
     loop_off
     old_runner_off
     rm -f "$AGENT_PLIST" "$WATCHDOG_PLIST"
     if vm_exists "$VM" && ours; then
-        "$TART" delete "$VM"
+        if [ "$BACKEND" = fusion ] && vm_running "$VM"; then vm_stop "$VM" || true; fi
+        vm_delete "$VM" || die "the golden VM $VM couldn't be deleted (above)"
         say "the golden VM $VM is deleted"
     elif vm_exists "$VM"; then
         say "the VM $VM isn't this script's: left as it is"
@@ -1087,8 +1696,13 @@ remove() {
         say "Softnet, from $SOFTNET_DIR: sudo asks for your password"
         sudo rm -rf "$SOFTNET_DIR"
     fi
+    # Fusion's install image, the golden VM's folder and the clones', all the script's (in $STATE)
     rm -rf "$STATE"
-    say "removed; a Tart of your own, if any, stays"
+    if [ "$BACKEND" = fusion ]; then
+        say "removed; VMware Fusion and the macOS installer stay"
+    else
+        say "removed; a Tart of your own, if any, stays"
+    fi
 }
 
 case $ACTION in
@@ -1096,6 +1710,7 @@ case $ACTION in
     status) status ;;
     stop) stop ;;
     remove) remove ;;
+    probe) probe ;;
     loop) loop ;;
     watchdog) watchdog ;;
 esac
