@@ -684,7 +684,8 @@ mod mac {
         let pinned = run.until(|r| r.hud("2")["bound"] == true && r.shown("2") == Some(true));
         run.check("and HUD 2, pinned, stays shown", pinned, run.hud("2"));
         let in_ = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
-        // Failed, what HudKata saw since it started (a prefix or none) and how the keys reached it:
+        // Failed, what HudKata noted since it started (a prefix or none), the modifiers' changes and
+        // keys it last saw, and how the keys reached it:
         // run 51464703694 saw no prefix at all here, twice, and the next once TextEdit was activated.
         run.check(
             "and 1 slides it in",
@@ -692,6 +693,7 @@ mod mac {
             json!({
                 "hud": run.hud("1"),
                 "events": run.state()["events"],
+                "keys": run.state()["keys"],
                 "secureInput": secure_input(),
                 "keyboardApp": windows::keyboard_app(),
                 "textEdit": text,

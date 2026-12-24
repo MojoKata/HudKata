@@ -29,8 +29,9 @@ A2.1. **The prefix** (R3).
   restart showed went unseen once on Apple silicon. Listening first didn't end it: in run 51464703694
   (Dec 23) two prefixes after the restart, 30 s apart, went unseen, HudKata noting no prefix at all,
   and the next, once the test had activated TextEdit, was seen; its rerun passed. The cause isn't
-  known: the check, failed, now keeps what HudKata noted, secure input and the app with the
-  keyboard, so the next one names it.
+  known: the check, failed, now keeps what HudKata noted, the modifiers' changes and keys it last
+  saw (the report's `keys`), secure input and the app with the keyboard, so the next one says
+  whether the taps reached HudKata.
 
 A2.2. **Other apps' windows.** The Accessibility API (`AXUIElement`), with the Accessibility
 permission, lists an app's windows and reads and sets their position and size

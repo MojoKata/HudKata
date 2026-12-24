@@ -1043,6 +1043,45 @@ fn the_report_says_what_it_holds() {
     assert!(r["events"].as_array().unwrap().len() > 2);
 }
 
+/// A2.1: the report keeps the last modifiers' changes and keys seen, with their times, so an end-to-end
+/// test tells a prefix that never reached HudKata from one it saw and didn't take.
+#[test]
+fn the_report_keeps_the_last_keys_seen() {
+    let (mut m, _, _) = setup();
+    let start = m.driver().now.as_millis();
+    prefix(&mut m);
+    m.handle(Event::KeyDown);
+    m.handle(Event::Solo(crate::prefix::Solo::Pause, true, ms(7)));
+    flags(
+        &mut m,
+        Modifiers {
+            shift: true,
+            function: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    let keys: Vec<&str> = r["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    assert_eq!(keys[0], format!("cmd at {start} ms"));
+    assert_eq!(keys[1], format!("none at {} ms", start + 50));
+    assert_eq!(keys[4..6], ["a key", "Pause down at 7 ms"]);
+    assert_eq!(keys[6], format!("ctrl+shift+fn at {} ms", start + 300));
+    // Only the last are kept.
+    for _ in 0..40 {
+        m.handle(Event::KeyDown);
+    }
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(
+        r["keys"].as_array().unwrap().len(),
+        crate::manager::KEYS_SEEN
+    );
+}
+
 /// R4.8, R5.3: the picture over the window without its shadow, then with it as the window goes; back
 /// in, the window's own shadow back before the picture goes.
 #[test]

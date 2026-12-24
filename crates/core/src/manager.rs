@@ -46,6 +46,8 @@ pub const MODE_PAUSE: Duration = Duration::from_secs(5);
 pub const KEYBOARD: Duration = Duration::from_millis(250);
 /// How often the HUDs are written, if they changed (R1.4), and the Dock looked at (R10.1).
 pub const EVERY: Duration = Duration::from_secs(3);
+/// How many of the last modifiers' changes and keys the report keeps.
+pub const KEYS_SEEN: usize = 16;
 /// How long a HUD's window is waited for once its app was started or asked for one (R2.4).
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 /// How often a window is looked for meanwhile.
@@ -342,6 +344,9 @@ pub struct Manager<D: Driver> {
     system_reduces_motion: bool,
     /// HudKata's own Reduce motion, from the settings (R7.2, R9.1).
     own_reduce_motion: bool,
+    /// The last of the modifiers' changes and the keys the platform told of, with their times, for
+    /// the end-to-end tests: whether the prefix's taps reached HudKata (A2.1).
+    keys_seen: std::collections::VecDeque<String>,
     /// What happened, in words, for the end-to-end tests and a developer.
     pub events: Vec<String>,
 }
@@ -384,6 +389,7 @@ impl<D: Driver> Manager<D> {
             launch_generation: 0,
             system_reduces_motion: false,
             own_reduce_motion: false,
+            keys_seen: std::collections::VecDeque::new(),
             events: Vec::new(),
         }
     }
@@ -539,9 +545,43 @@ impl<D: Driver> Manager<D> {
                 "own": self.own_reduce_motion,
                 "reduced": self.motion_reduced(),
             },
+            "keys": self.keys_seen,
             "events": self.events[from..],
         })
         .to_string()
+    }
+
+    /// A modifiers' change or a key, kept among the last [`KEYS_SEEN`] seen.
+    fn key_seen(&mut self, event: &Event) {
+        let seen = match event {
+            Event::Flags(held, at) => {
+                let names = [
+                    (held.cmd, "cmd"),
+                    (held.ctrl, "ctrl"),
+                    (held.option, "option"),
+                    (held.shift, "shift"),
+                    (held.function, "fn"),
+                ]
+                .iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, name)| *name)
+                .collect::<Vec<_>>()
+                .join("+");
+                let names = if names.is_empty() { "none" } else { &names };
+                format!("{names} at {} ms", at.as_millis())
+            }
+            Event::Solo(key, down, at) => format!(
+                "{key:?} {} at {} ms",
+                if *down { "down" } else { "up" },
+                at.as_millis()
+            ),
+            Event::KeyDown => "a key".to_string(),
+            _ => return,
+        };
+        if self.keys_seen.len() == KEYS_SEEN {
+            self.keys_seen.pop_front();
+        }
+        self.keys_seen.push_back(seen);
     }
 
     fn note(&mut self, s: String) {
@@ -638,6 +678,7 @@ impl<D: Driver> Manager<D> {
 
     /// Handles one event.
     pub fn handle(&mut self, event: Event) {
+        self.key_seen(&event);
         match event {
             // Timed by when the keys moved, which the event says: handled late (a slow draw before
             // it), a quick tap is still one.
