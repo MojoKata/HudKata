@@ -161,24 +161,33 @@ tests too. The script that does it, `mac/runner.sh`, lives in its own repository
 [MojoKata/build-mojo](https://github.com/MojoKata/build-mojo), whose
 [`mac/README.md`](https://github.com/MojoKata/build-mojo/blob/master/mac/README.md) says how to set
 up each Mac, what each step does, and its `--probe`, `--status`, `--stop` and `--remove`. It serves
-MojoKata/HudKata (its `BUILD_MOJO_REPO`, by default).
+the projects of the MojoKata organization (its `BUILD_MOJO_ORG`, by default) that build-mojo's
+projects files list, HudKata among them, its runners the organization's.
 
 - **An Apple silicon Mac** runs the VMs with Tart, Softnet keeping them off the Mac's network; its
-  clones' runners are labelled `hudkata-mac`, and its switch is `HUDKATA_MAC_RUNNER`.
+  clones' runners are labelled `hudkata-mac`.
 - **An Intel Mac** runs them with VMware Fusion. Its clones are on a host-only network that the
   Mac's own kernel NATs and filters (a pf anchor), in Softnet's place, so they reach GitHub but not
   the Mac's local network or its own services (`mac/README.md`, "The network on Intel"); its
-  clones' runners are labelled `hudkata-mac-intel`, and its switch is `HUDKATA_MAC_RUNNER_INTEL`.
+  clones' runners are labelled `hudkata-mac-intel`.
 
-HudKata's CI uses them through the repository's variables, which the script sets and
-`.github/workflows/ci.yml` reads (its header says how): each Mac's switch, `self-hosted` sending
-that Mac's jobs to the owner's Mac and anything else, or none, to GitHub's own (`macos-26`,
-`macos-26-intel`), which the script's watchdog keeps set while that Mac's clones are healthy; and
-`HUDKATA_MAC_TRUSTED`, the logins trusted with them (a JSON array), by which the `tested` job
-chooses the runners (its `mac` and `mac_intel` outputs). A job sent there that waits for a runner,
-when the Mac is asleep or stuck, can be cancelled: on a pull request the gate then lets the other
-Mac's pass stand, unless the pull request changes Mac code while that Mac's switch is still on,
-when it waits for that Mac's pass (`scripts/ci_gate.py`; testing.md, "CI").
+HudKata's CI sends its jobs there by build-mojo's routing action, which the `tested` job of
+`.github/workflows/ci.yml` runs from the `build-mojo/` submodule (the workflow's header says how;
+build-mojo's `README.md`, "The routing action"). The action reads HudKata's projects file,
+[`projects/hudkata.json`](https://github.com/MojoKata/build-mojo/blob/master/projects/hudkata.json),
+from build-mojo's `master` as each run goes: the Macs it lists (`macs`) take their jobs on a
+trusted run (a push to master, a run by hand by a login the file trusts, or a pull request by a
+trusted login from this repository or a trusted login's fork), and every other run's Mac jobs go to
+GitHub's own (`macos-26`, `macos-26-intel`); `tested`'s `mac` and `mac_intel` outputs carry where.
+It needs no repository variable, so a pull request from the owner's agent's fork reaches the
+owner's Macs too. The routing is static: there is no switch, so while a listed Mac is down (asleep,
+its loop stopped) its jobs wait for it, and GitHub fails them after a day; to send them to GitHub's
+meanwhile, that Mac comes out of the file's `macs` in build-mojo, for the runs that start after
+that. The repository's variables `HUDKATA_MAC_RUNNER`, `HUDKATA_MAC_RUNNER_INTEL` and
+`HUDKATA_MAC_TRUSTED`, which CI read before, are no longer read, and the owner deletes them. On a
+pull request that changes Mac code, the gate waits for the runs of each Mac whose jobs went to the
+owner's Mac, cancelled ones failing it; otherwise it lets either Mac's pass stand
+(`scripts/ci_gate.py`; testing.md, "CI").
 
 ## The macOS proof of concept
 

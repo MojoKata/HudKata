@@ -3,23 +3,21 @@
 "CI"). HudKata supports the newest macOS on Apple silicon and on Intel (R1.1), so each Mac job runs
 on both (`macos-26`, `macos-26-intel`). On master both must pass. On a pull request, as GitHub's Mac
 runners are often short, a Mac job passes when it passed on either and failed on neither: one given
-no runner (cancelled) doesn't count (the owner, Dec 22). But while the owner's own Mac takes one
-Mac's jobs (that Mac's switch, the repository's variable HUDKATA_MAC_RUNNER for Apple silicon or
-HUDKATA_MAC_RUNNER_INTEL for Intel, is `self-hosted`, and this run's jobs for that Mac went there;
-DEVELOP.md, "A Mac of your own as CI's Mac runner"), a pull request that changes Mac code
-(`MAC_CODE`) waits for that Mac: its runs (`unit (macos-26)` and `macos (macos-26)`, or
+no runner (cancelled) doesn't count (the owner, Dec 22). But when this run's jobs for one Mac went
+to the owner's own Mac (the `tested` job's routing by build-mojo's action, its runs-on holding
+`self-hosted`; DEVELOP.md, "A Mac of your own as CI's Mac runner"), a pull request that changes Mac
+code (`MAC_CODE`) waits for that Mac: its runs (`unit (macos-26)` and `macos (macos-26)`, or
 `unit (macos-26-intel)` and `macos (macos-26-intel)`) must pass, the other Mac's passing or given
-no runner; while the owner's Macs take both, both must pass. Every other job passes only by
+no runner; when the owner's Macs took both, both must pass. Every other job passes only by
 passing.
 
     ci_gate.py            reads this run's jobs from GitHub ($GITHUB_REPOSITORY, $GITHUB_RUN_ID,
                           $GITHUB_RUN_ATTEMPT, $GITHUB_EVENT_NAME, gh with GH_TOKEN), prints each
                           job's verdict, exits 1 if the run didn't pass; on a pull request also
-                          $HUDKATA_MAC_RUNNER (Apple silicon's switch, as the `ci` job reads it),
                           $MAC_RUNNER (the `tested` job's `mac`: where this run's Apple silicon
-                          jobs went, as JSON), $HUDKATA_MAC_RUNNER_INTEL and $MAC_RUNNER_INTEL
-                          (Intel's, `tested`'s `mac_intel`) and $MAC_CODE (`tested`'s `mac_code`:
-                          true, false, or empty when not known)
+                          jobs went, their runs-on as JSON), $MAC_RUNNER_INTEL (Intel's,
+                          `tested`'s `mac_intel`) and $MAC_CODE (`tested`'s `mac_code`: true,
+                          false, or empty when not known)
     ci_gate.py mac-code   reads file names, one a line, and prints `true` if any is Mac code, else
                           `false` (the `tested` job, on the pull request's changed files)
 
@@ -69,25 +67,23 @@ def is_mac_code(path):
     return any(fnmatch.fnmatchcase(path, p) for p in MAC_CODE)
 
 
-def mac_required(switch, runner, mac_code):
-    """On a pull request, whether its Mac jobs must pass on one Mac: when that Mac's switch
-    (HUDKATA_MAC_RUNNER, HUDKATA_MAC_RUNNER_INTEL) is `self-hosted`, this run's jobs for it went to
-    the owner's Mac (`runner`, the `tested` job's `mac` or `mac_intel`), and it changes Mac code
-    (`mac_code`: "true", "false", or anything else when not known, which counts as Mac code)."""
+def mac_required(runner, mac_code):
+    """On a pull request, whether its Mac jobs must pass on one Mac: when this run's jobs for it
+    went to the owner's Mac (`runner`, the `tested` job's `mac` or `mac_intel`, a runs-on as JSON
+    holding `self-hosted`), and it changes Mac code (`mac_code`: "true", "false", or anything else
+    when not known, which counts as Mac code)."""
     try:
         ours = "self-hosted" in json.loads(runner or '""')
     except ValueError:
         ours = False
-    return switch == "self-hosted" and ours and mac_code != "false"
+    return ours and mac_code != "false"
 
 
 def required_macs(env):
     """On a pull request, the Macs whose runs must pass, from the `ci` job's environment `env`."""
     code = env.get("MAC_CODE", "")
-    macs = ((APPLE_SILICON, "HUDKATA_MAC_RUNNER", "MAC_RUNNER"),
-            (INTEL, "HUDKATA_MAC_RUNNER_INTEL", "MAC_RUNNER_INTEL"))
-    return [mac for mac, switch, runner in macs
-            if mac_required(env.get(switch, ""), env.get(runner, ""), code)]
+    macs = ((APPLE_SILICON, "MAC_RUNNER"), (INTEL, "MAC_RUNNER_INTEL"))
+    return [mac for mac, runner in macs if mac_required(env.get(runner, ""), code)]
 
 
 def verdicts(jobs, either, required=()):

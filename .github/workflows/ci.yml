@@ -26,8 +26,7 @@
 # owner's take both. Mac code is scripts/ci_gate.py's MAC_CODE (the macOS driver, the app's
 # macOS-only sources and Mac tests, and the .dmg's packaging); `tested` checks the files the pull
 # request changes (the merge against its base) and answers in its `mac_code` output, which `ci`
-# passes to the gate with each Mac's switch, HUDKATA_MAC_RUNNER and HUDKATA_MAC_RUNNER_INTEL, as
-# `ci` reads them, and where this run's jobs for each Mac went (`mac`, `mac_intel`). `tested`,
+# passes to the gate with where this run's jobs for each Mac went (`mac`, `mac_intel`). `tested`,
 # first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a pull request whose tree
 # (the pull request merged into its base) a passing run of its head or of the head's parents
 # already tested, as when master is merged into a stacked pull request after the squash below it,
@@ -38,22 +37,28 @@
 # runner for that one job and no reach into the Mac's local network (mac/runner.sh, in its own
 # repository, MojoKata/build-mojo; DEVELOP.md's "A Mac of your own as CI's Mac runner"): Apple
 # silicon's (`macos-26`) to an Apple silicon Mac's Tart VMs (Softnet keeping them off its network),
-# labelled `hudkata-mac`, when the repository's variable HUDKATA_MAC_RUNNER is `self-hosted`, and
-# Intel's (`macos-26-intel`) to an Intel Mac's VMware Fusion VMs (on a host-only network the Mac's
-# own kernel NATs and filters), labelled `hudkata-mac-intel`, when HUDKATA_MAC_RUNNER_INTEL is. The
-# script's watchdog keeps a Mac's switch set while its loop of clones is healthy, and `--stop`
-# deletes it; unset, or set to anything else, that Mac's jobs run on GitHub's own runner.
-# `tested` chooses (its `mac` and `mac_intel` outputs, by one condition, `OWNERS_MACS`), from
-# MojoKata/HudKata only: a push to master, a run by hand by a login the repository's variable
-# HUDKATA_MAC_TRUSTED lists (a JSON array the script sets: the owner and his agent's account), or a
-# pull request by the owner (author association OWNER) or by a listed login from a listed login's
-# repository (the owner's come from his agent's fork). An admin's approval before a fork's pull
-# request runs is no barrier to count on: GitHub's default asks it only of a first-time contributor
-# (scripts/repo-admin.sh, of anyone outside the organization). The barrier is the runner's own
-# job-started hook, in the VM each clone starts from, which no job can change, and which refuses
-# any other job (another workflow or job, event or login), as a pull request runs its own copy of
-# this file. Their job names stay `unit (macos-26)`, `unit (macos-26-intel)`, `macos (macos-26)`
-# and `macos (macos-26-intel)`, which scripts/ci_gate.py groups.
+# labelled `hudkata-mac`, and Intel's (`macos-26-intel`) to an Intel Mac's VMware Fusion VMs (on a
+# host-only network the Mac's own kernel NATs and filters), labelled `hudkata-mac-intel`. `tested`
+# chooses where (its `mac` and `mac_intel` outputs) by build-mojo's routing action, from the
+# build-mojo submodule (build-mojo/.github/actions/mac-runner; build-mojo's README.md, "The routing
+# action"): it reads projects/hudkata.json from build-mojo's master as the run goes (the
+# submodule's copy when GitHub's API doesn't answer), and sends a Mac's jobs to the owner's Mac when
+# that file lists the Mac (`macs`) and the run is trusted, else to GitHub's own runner. Trusted,
+# from MojoKata/HudKata and this file only: a push to master, a run by hand started by logins the
+# file trusts (`trusted`: the owner and his agent's account), or a pull request by a trusted login
+# from MojoKata/HudKata or a trusted login's repository (the owner's come from his agent's fork),
+# its run's actor and triggering actor trusted too. It reads no repository variable, which a fork's
+# pull request's run doesn't get; HUDKATA_MAC_RUNNER, HUDKATA_MAC_RUNNER_INTEL and
+# HUDKATA_MAC_TRUSTED are no longer read (the owner deletes them). The routing is static: there is
+# no switch, so while a listed Mac is down (asleep, its loop stopped) its jobs wait for it, and
+# GitHub fails them after a day; taking the Mac out of the file's `macs` is the switch, for the runs
+# that start after it. An admin's approval before a fork's pull request runs is no barrier to count
+# on: GitHub's default asks it only of a first-time contributor (scripts/repo-admin.sh, of anyone
+# outside the organization). The barrier is the runner's own job-started hook, in the VM each clone
+# starts from, which no job can change, and which refuses any other job (another workflow or job,
+# event or login) by the same rule as the action's, as a pull request runs its own copy of this
+# file. Their job names stay `unit (macos-26)`, `unit (macos-26-intel)`, `macos (macos-26)` and
+# `macos (macos-26-intel)`, which scripts/ci_gate.py groups.
 # Each action is GitHub's own and pinned by its commit SHA, as the repository requires. rustup
 # installs the toolchain rust-toolchain.toml names.
 name: ci
@@ -89,56 +94,50 @@ jobs:
     permissions:
       contents: read
       actions: read
-    env:
-      # Whether the owner's Macs may take this run's Mac jobs (above), as the guard in their VMs
-      # allows them: `true` or `false`, read by both Macs' outputs below
-      OWNERS_MACS: >-
-        ${{ github.repository == 'MojoKata/HudKata'
-        && ((github.event_name == 'push' && github.ref == 'refs/heads/master')
-        || (github.event_name == 'workflow_dispatch'
-        && contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.triggering_actor))
-        || (github.event_name == 'pull_request'
-        && (github.event.pull_request.author_association == 'OWNER'
-        || (contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.event.pull_request.user.login)
-        && contains(fromJSON(vars.HUDKATA_MAC_TRUSTED || '[]'), github.event.pull_request.head.repo.owner.login))))) }}
     outputs:
       tree: ${{ steps.tested.outputs.tree }}
       tested: ${{ steps.tested.outputs.tested }}
       # on a pull request, whether it changes Mac code: true, false, or empty when not known
       mac_code: ${{ steps.mac-code.outputs.mac_code }}
-      # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26
-      mac: >-
-        ${{ env.OWNERS_MACS == 'true' && vars.HUDKATA_MAC_RUNNER == 'self-hosted'
-        && '["self-hosted","hudkata-mac"]' || '"macos-26"' }}
-      # the Intel Mac jobs' runner, as JSON: the owner's (above), or GitHub's macos-26-intel
-      mac_intel: >-
-        ${{ env.OWNERS_MACS == 'true' && vars.HUDKATA_MAC_RUNNER_INTEL == 'self-hosted'
-        && '["self-hosted","hudkata-mac-intel"]' || '"macos-26-intel"' }}
+      # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's "macos-26"
+      mac: ${{ steps.macs.outputs.apple-silicon }}
+      # the Intel Mac jobs' runner, as JSON: the owner's (above), or GitHub's "macos-26-intel"
+      mac_intel: ${{ steps.macs.outputs.intel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 3 # the merge, its parents, and the head's
-      # What OWNERS_MACS and the Macs' outputs read, as this run sees them, so a run says why its Mac
-      # jobs went where they did
+      # build-mojo alone, for its routing action, not its own submodules, which the action doesn't
+      # use
+      - name: The build-mojo submodule
+        run: git submodule update --init --depth 1 build-mojo
+      # Where each Mac's jobs go (above): build-mojo's routing action, which says why in its log
+      - name: build-mojo's routing
+        id: macs
+        uses: ./build-mojo/.github/actions/mac-runner
+        with:
+          project: hudkata
+      # The run as the action judged it, and what it decided, so a run says why its Mac jobs went
+      # where they did
       - name: Where the Mac jobs go, and why
         env:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
-          ACTOR: ${{ github.triggering_actor }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           PR_USER: ${{ github.event.pull_request.user.login }}
-          PR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
-          PR_FROM: ${{ github.event.pull_request.head.repo.owner.login }}
-          TRUSTED: ${{ vars.HUDKATA_MAC_TRUSTED }}
-          SWITCH: ${{ vars.HUDKATA_MAC_RUNNER }}
-          SWITCH_INTEL: ${{ vars.HUDKATA_MAC_RUNNER_INTEL }}
+          PR_FROM: ${{ github.event.pull_request.head.repo.full_name }}
+          APPLE_SILICON: ${{ steps.macs.outputs.apple-silicon }}
+          INTEL: ${{ steps.macs.outputs.intel }}
+          TRUSTED: ${{ steps.macs.outputs.trusted }}
+          WHY: ${{ steps.macs.outputs.why }}
         run: |
-          echo "a $EVENT in $REPO ($REF), by $ACTOR"
-          [ "$EVENT" != pull_request ] || echo "the pull request: by $PR_USER ($PR_ASSOCIATION), from $PR_FROM's repository"
-          echo "HUDKATA_MAC_TRUSTED: ${TRUSTED:-(none)}"
-          echo "HUDKATA_MAC_RUNNER: ${SWITCH:-(none)}; HUDKATA_MAC_RUNNER_INTEL: ${SWITCH_INTEL:-(none)}"
-          echo "the owner's Macs may take this run's jobs: $OWNERS_MACS"
+          echo "a $EVENT in $REPO ($REF), by $ACTOR, started by $TRIGGERING_ACTOR"
+          [ "$EVENT" != pull_request ] || echo "the pull request: by $PR_USER, from ${PR_FROM:-a deleted repository}"
+          echo "trusted with the owner's Macs: ${TRUSTED:-(none)}: ${WHY:-(none)}"
+          echo "Apple silicon's jobs: ${APPLE_SILICON:-(none)}; Intel's: ${INTEL:-(none)}"
       - name: Whether it changes Mac code
         id: mac-code
         if: github.event_name == 'pull_request'
@@ -531,11 +530,9 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           TESTED: ${{ needs.tested.result == 'success' && needs.tested.outputs.tested == 'true' }}
           GH_TOKEN: ${{ github.token }}
-          # on a pull request changing Mac code, while the owner's Mac takes a Mac's jobs, that
-          # Mac's must pass (scripts/ci_gate.py): Apple silicon's, Intel's
-          HUDKATA_MAC_RUNNER: ${{ vars.HUDKATA_MAC_RUNNER }}
+          # on a pull request changing Mac code, a Mac's runs must pass when this run's jobs for it
+          # went to the owner's Mac (scripts/ci_gate.py): Apple silicon's, Intel's
           MAC_RUNNER: ${{ needs.tested.outputs.mac }}
-          HUDKATA_MAC_RUNNER_INTEL: ${{ vars.HUDKATA_MAC_RUNNER_INTEL }}
           MAC_RUNNER_INTEL: ${{ needs.tested.outputs.mac_intel }}
           MAC_CODE: ${{ needs.tested.outputs.mac_code }}
         run: |
