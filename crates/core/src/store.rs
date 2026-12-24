@@ -1,6 +1,7 @@
 //! What HudKata keeps of its HUDs across a restart (R1.4, R2.3), as the text of its settings file:
 //! each HUD's id, edge, display and pin, its slide's duration (R4.3), whether it slides out when
-//! the focus leaves (R4.7) and whether its app is started when it isn't running (R2.4); while its
+//! the focus leaves (R4.7), whether its app is started when it isn't running (R2.4) and the way it
+//! slides, if one was chosen (R5.5); while its
 //! window lives, the window's number and its process
 //! (the pid, and when that process started, as a pid may be another's after a restart); once it has
 //! gone, its fingerprint: the app, the document, the title and its title pattern (learned, or set by
@@ -77,6 +78,10 @@ pub struct SavedHud {
     /// up in Settings with no window yet.
     #[serde(default, skip_serializing_if = "no")]
     pub start_app: bool,
+    /// The way it slides, as chosen in Settings (R5.5): "live" or "still", and none further down the
+    /// platform's ways (R5.1); none, the best the platform has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
     /// Its app's name, as the user knows it, if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_name: Option<String>,
@@ -103,6 +108,7 @@ impl Default for SavedHud {
             duration_ms: DURATION_MS,
             slide_out_when_focus_leaves: true,
             start_app: false,
+            way: None,
             app_name: None,
         }
     }
@@ -199,6 +205,7 @@ mod tests {
             duration_ms: 0,
             slide_out_when_focus_leaves: false,
             start_app: true,
+            way: Some("still".into()),
             app_name: Some("TextEdit".into()),
         }
     }
@@ -236,6 +243,8 @@ mod tests {
         assert!(huds[0].slide_out_when_focus_leaves);
         assert!(!huds[0].start_app);
         assert_eq!(huds[0].app_name, None);
+        // R5.5: the best way the platform has.
+        assert_eq!(huds[0].way, None);
         assert_eq!(
             (huds[0].pattern.as_deref(), huds[0].pattern_set),
             (None, false)

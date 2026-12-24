@@ -24,10 +24,10 @@ use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
-use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey};
+use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey, Side};
 use crate::rings;
 use crate::rolodex::Deck;
-use crate::slide::{Direction, Edge, FADE, Slide, SlideDuration};
+use crate::slide::{Direction, Edge, FADE, Slide, SlideDuration, Way};
 use crate::store::{self, OutOfSight, SavedHud};
 use crate::toggle::{Act, Impulse, State, respond, way};
 
@@ -144,6 +144,9 @@ pub struct Hud {
     pub slide_out: bool,
     /// Whether its id starts its app when the app isn't running (R2.4).
     pub start_app: bool,
+    /// The way it slides, as chosen (R5.5): the best of the platform's ways no better than this one;
+    /// none, the best.
+    pub way: Option<Way>,
     launching: Option<Launching>,
     /// Its title pattern (R2.3): learned from the titles its window shows, or set by hand; none until
     /// its window's title is seen.
@@ -202,6 +205,7 @@ impl Hud {
             duration: SlideDuration::default(),
             slide_out: true,
             start_app: false,
+            way: None,
             launching: None,
             pattern: None,
             pattern_set: false,
@@ -391,7 +395,7 @@ impl<D: Driver> Manager<D> {
     /// Takes `modifier`'s double tap as the prefix (R3.6): the platform's default, Cmd, Cmd on
     /// macOS, Ctrl, Ctrl on Linux, until the settings say otherwise.
     pub fn set_prefix(&mut self, modifier: Modifier) {
-        self.take_prefix(Some(PrefixKey::Twice(modifier)));
+        self.take_prefix(Some(PrefixKey::Twice(modifier, Side::Either)));
     }
 
     /// Takes `key` as the prefix, or none; the driver takes a single-tap key from the apps, and gives
@@ -500,6 +504,8 @@ impl<D: Driver> Manager<D> {
                     "durationMs": h.duration.get().as_millis() as u64,
                     "slideOut": h.slide_out,
                     "startApp": h.start_app,
+                    // The way it slides now (R5.5); none, at once.
+                    "way": self.way_of(h).map(Way::name),
                     "launching": h.launching.is_some(),
                     "app": h.bundle(),
                     "pattern": h.pattern,
@@ -596,6 +602,7 @@ impl<D: Driver> Manager<D> {
             hud.duration = duration_of(s.duration_ms);
             hud.slide_out = s.slide_out_when_focus_leaves;
             hud.start_app = s.start_app;
+            hud.way = s.way.as_deref().and_then(Way::from_name);
             hud.pattern = s.pattern.clone();
             hud.pattern_set = s.pattern_set;
             hud.original = s.original.as_deref().and_then(store::frame_of);
@@ -1020,7 +1027,10 @@ impl<D: Driver> Manager<D> {
                 Some(w) if self.huds[i].shown && self.in_view(i) => {
                     let scale = self.display_of(i).map(|d| d.scale).unwrap_or(1.0);
                     let frame = self.driver.window(w).map(|w| w.frame);
-                    let got = frame.and_then(|f| self.driver.picture(w, f, scale));
+                    let way = self.way_of(&self.huds[i]);
+                    let got = frame
+                        .zip(way)
+                        .and_then(|(f, way)| self.driver.picture(w, f, scale, way));
                     if let Some((p, _)) = got {
                         fresh.push(p);
                     }
@@ -1458,15 +1468,22 @@ impl<D: Driver> Manager<D> {
 
     // MARK: The slides (R4, R5)
 
+    /// The way HUD `h` slides (R5.1, R5.5): the best of the platform's ways no better than the one
+    /// chosen; none, and it shows and hides at once.
+    fn way_of(&self, h: &Hud) -> Option<Way> {
+        Way::pick(h.way, self.driver.ways())
+    }
+
     fn take_picture(&mut self, i: usize) -> Option<(PictureRef, Rect)> {
         let w = self.huds[i].window?;
+        let way = self.way_of(&self.huds[i])?;
         let scale = self.display_of(i).map(|d| d.scale).unwrap_or(1.0);
         let frame = self.huds[i].frame;
         // A capture that fails is tried once more (R5.1).
         let got = self
             .driver
-            .picture(w, frame, scale)
-            .or_else(|| self.driver.picture(w, frame, scale));
+            .picture(w, frame, scale, way)
+            .or_else(|| self.driver.picture(w, frame, scale, way));
         if let Some(got) = got {
             self.set_picture(i, Some(got));
         }
@@ -2790,6 +2807,7 @@ impl<D: Driver> Manager<D> {
             s.duration_ms = h.duration.get().as_millis() as u32;
             s.slide_out_when_focus_leaves = h.slide_out;
             s.start_app = h.start_app;
+            s.way = h.way.map(|w| w.name().into());
             s.pattern = h.pattern.clone();
             s.pattern_set = h.pattern_set;
             // Its window has gone: there is no window to take back by its number (R2.3).
@@ -2844,6 +2862,7 @@ impl<D: Driver> Manager<D> {
             duration_ms: h.duration.get().as_millis() as u32,
             slide_out_when_focus_leaves: h.slide_out,
             start_app: h.start_app,
+            way: h.way.map(|w| w.name().into()),
             app_name: old.app_name.or_else(|| self.driver.app_name(h.app)),
         };
         let h = &mut self.huds[i];
@@ -3374,6 +3393,7 @@ impl<D: Driver> Manager<D> {
                         if *on { "starts" } else { "doesn't start" }
                     ));
                 }
+                Request::Way { way, .. } => self.set_way(i, way.as_deref()),
                 Request::Duration { ms, .. } => {
                     self.huds[i].duration = duration_of(*ms);
                     self.note(format!("HUD {id}: its slide takes {} ms", ms.min(&1000)));
@@ -3420,6 +3440,32 @@ impl<D: Driver> Manager<D> {
             }
         }
         self.save_now();
+    }
+
+    /// HUD `i`'s way to slide set to `name`'s, or, none or a name it doesn't know, the best (R5.5).
+    /// Out of sight with a picture taken another way than it now slides, its picture is taken again
+    /// the new way, for its slide in: the setting takes effect at once.
+    fn set_way(&mut self, i: usize, name: Option<&str>) {
+        let before = self.way_of(&self.huds[i]);
+        self.huds[i].way = name.and_then(Way::from_name);
+        let now = self.way_of(&self.huds[i]);
+        let id = self.huds[i].id;
+        self.note(format!(
+            "HUD {id}: slides by {}",
+            match now {
+                Some(Way::Live) => "a live picture",
+                Some(Way::Still) => "a still picture",
+                None => "none: at once",
+            }
+        ));
+        let h = &self.huds[i];
+        if now != before && h.state() == State::Hidden && h.picture.is_some() {
+            if now.is_none() {
+                self.set_picture(i, None);
+            } else {
+                self.take_picture(i);
+            }
+        }
     }
 
     /// A launcher at `id` (R2.4): a HUD with no window yet, known by its app `bundle` (and its title

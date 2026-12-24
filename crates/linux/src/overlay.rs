@@ -19,8 +19,8 @@ use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::render::{self, ConnectionExt as _, CreatePictureAux, PictOp};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    ClipOrdering, Colormap, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    StackMode, Visualid, Window, WindowClass,
+    ClipOrdering, Colormap, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    CreateWindowAux, StackMode, Visualid, Window, WindowClass,
 };
 
 use crate::x::{Error, X};
@@ -91,6 +91,46 @@ pub fn hold(x: &X, top: Window) -> Result<Held, Error> {
         let _ = x.conn.flush();
     }
     held
+}
+
+/// Holds a still of `top` (R5.1, R5.4): its pixmap as it is now, copied into one of HudKata's,
+/// which the window's drawing after doesn't change; shown and let go as a live one is. The live
+/// pixmap goes either way: the copy, if made, holds the picture now.
+pub fn hold_still(x: &X, top: Window) -> Result<Held, Error> {
+    let live = hold(x, top)?;
+    let still = copy_of(x, &live);
+    let _ = release(x, live);
+    Ok(Held {
+        pixmap: still?,
+        ..live
+    })
+}
+
+/// A pixmap of HudKata's holding what `held`'s does now. The pixmap and graphics context made are
+/// freed on every path that fails, the copy kept only once made whole.
+fn copy_of(x: &X, held: &Held) -> Result<u32, Error> {
+    let (w, h) = held.size;
+    let still = x.conn.generate_id()?;
+    x.conn
+        .create_pixmap(held.depth, still, x.root, w, h)?
+        .check()?;
+    let copied = (|| -> Result<(), Error> {
+        let gc = x.conn.generate_id()?;
+        x.conn.create_gc(gc, still, &CreateGCAux::new())?.check()?;
+        let copy = (|| -> Result<(), Error> {
+            x.conn
+                .copy_area(held.pixmap, still, gc, 0, 0, 0, 0, w, h)?
+                .check()?;
+            Ok(())
+        })();
+        x.conn.free_gc(gc)?;
+        copy
+    })();
+    if copied.is_err() {
+        let _ = x.conn.free_pixmap(still);
+        let _ = x.conn.flush();
+    }
+    copied.map(|()| still)
 }
 
 /// Lets a held picture go.

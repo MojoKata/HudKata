@@ -158,7 +158,8 @@ its `ci` job is the one check the master branch requires.
   virtual display (`scripts/linux-session.sh`, with the packages of `scripts/linux-packages.txt`).
   They open KWrite and check what HudKata relies on (its frame, moving it, minimizing and showing
   it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, and made smaller on
-  the X server as the rolodex's cards are, its slide out of the top and back in HudKata's overlay,
+  the X server as the rolodex's cards are, a still of it, its pixmap copied into one of HudKata's,
+  showing what it shows (R5.4), its slide out of the top and back in HudKata's overlay,
   staying docked when moved, and in full screen: filling the display, HudKata's own window showing
   over it, another window given the focus going over it as it stays in full screen, and the focus
   back putting it on top again), and keep what KWin did and how
@@ -190,7 +191,9 @@ its `ci` job is the one check the master branch requires.
   HudKata's icon and title, and its menu lists HUD 1, Settings… and Quit HudKata, HUD 1's row sliding
   it out and in; the settings saved, the requests' file is
   taken and made once, and at the bottom its tab dragged up makes it taller, still docked; Alt, Alt
-  and then Scroll Lock, tapped once, become the prefix; with the
+  and then Scroll Lock, tapped once, become the prefix; with the right side set, the right Ctrl's
+  taps are the prefix and the left's aren't (R3.6); HUD 1 set to slide by a still picture slides
+  out and back in by it, never at once (R5.5); with the
   keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
   leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the
   HUD window's menu brings the window back, and so does SIGTERM, as at logout. Killed with SIGKILL,

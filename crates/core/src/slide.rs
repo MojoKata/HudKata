@@ -169,6 +169,44 @@ impl Default for SlideDuration {
     }
 }
 
+/// A way a HUD slides (R5.1), best first: a picture of its window in HudKata's overlay, live or
+/// still. Moving the window itself, R5.1's first way, comes with the platforms whose compositor
+/// does it (A4.2); macOS has only a still (A2.2), Linux on X11 both (A4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Way {
+    /// A live picture: the window as it is now, kept up to date by the system (R5.4).
+    Live,
+    /// A still picture: the window as it was when it last slid out (R5.4).
+    Still,
+}
+
+impl Way {
+    /// Every way, best first.
+    pub const ALL: [Way; 2] = [Way::Live, Way::Still];
+
+    /// Its name, as kept: "live" or "still".
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Live => "live",
+            Way::Still => "still",
+        }
+    }
+
+    /// The way `name` names; none if it names none.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.name() == name)
+    }
+
+    /// The way a HUD slides (R5.1, R5.5): the first of `ways` (the platform's, best first) that is
+    /// no better than `chosen`, the user's choice; none chosen, the best. None at all, and it shows
+    /// and hides at once.
+    pub fn pick(chosen: Option<Way>, ways: &[Way]) -> Option<Way> {
+        ways.iter()
+            .copied()
+            .find(|&w| chosen.is_none_or(|c| w >= c))
+    }
+}
+
 /// How long a HUD's fade takes under reduced motion (R9.1), in or out, where its window is, whatever
 /// its slide's duration (R4.3); a slide set to take no time still shows and hides it at once.
 pub const FADE: Duration = Duration::from_millis(100);
@@ -258,6 +296,32 @@ mod tests {
     }
 
     const AREA: Rect = Rect::new(0.0, 25.0, 1440.0, 875.0); // below a 25-point menu bar
+
+    /// R5.1, R5.5: a HUD slides the best way its platform has, or, chosen, the best no better than
+    /// the user's choice; with none, at once.
+    #[test]
+    fn the_way_is_the_best_the_platform_has_no_better_than_the_one_chosen() {
+        let linux = [Way::Live, Way::Still];
+        let mac = [Way::Still];
+        assert_eq!(Way::pick(None, &linux), Some(Way::Live));
+        assert_eq!(Way::pick(Some(Way::Live), &linux), Some(Way::Live));
+        assert_eq!(Way::pick(Some(Way::Still), &linux), Some(Way::Still));
+        // A live picture asked where there is none: the still, the next one down.
+        assert_eq!(Way::pick(Some(Way::Live), &mac), Some(Way::Still));
+        assert_eq!(Way::pick(None, &mac), Some(Way::Still));
+        // A still asked where there is only a live picture: none further down, at once.
+        assert_eq!(Way::pick(Some(Way::Still), &[Way::Live]), None);
+        assert_eq!(Way::pick(None, &[]), None);
+    }
+
+    /// R5.5: a way reads back from its name, as kept; an unknown name is none.
+    #[test]
+    fn a_way_reads_back_from_its_name() {
+        for w in Way::ALL {
+            assert_eq!(Way::from_name(w.name()), Some(w));
+        }
+        assert_eq!(Way::from_name("move"), None);
+    }
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9
