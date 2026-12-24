@@ -127,7 +127,8 @@ its `ci` job is the one check the master branch requires.
   requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
   The Apple silicon runs of `unit` and `macos` go to the owner's own Mac, a fresh macOS 26 VM for
   each job with the same grants, when the repository's variable `HUDKATA_MAC_RUNNER` is
-  `self-hosted` (`scripts/mac-runner.sh`; DEVELOP.md, "A Mac of your own as CI's Mac runner").
+  `self-hosted` (`mac-runner.sh`, in [MojoKata/mac-gh-builder](https://github.com/MojoKata/mac-gh-builder);
+  DEVELOP.md, "A Mac of your own as CI's Mac runner").
 - **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
   same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
   real Intel Mac shows is on #48's checklist); each packages its own `.dmg` (`-arm64`, `-x86_64`)
@@ -226,11 +227,11 @@ its `ci` job is the one check the master branch requires.
   silicon jobs went to the owner's Mac (`tested`'s `mac`), `unit (macos-26)` and
   `macos (macos-26)` must pass, Intel's passing or given no runner. Mac code is `ci_gate.py`'s
   `MAC_CODE`: `crates/macos/`, the app's macOS-only sources (`crates/app/src/mac*.rs`, the files
-  gated `#[cfg(target_os = "macos")]` whole) and its Mac tests (`crates/app/tests/huds.rs`,
-  `one_at_a_time.rs`), the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
-  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`) and `scripts/mac-runner.sh`. `tested`
-  finds the files a pull request changes (`git diff --name-only` of the merge against its base, its
-  first parent, in its checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
+  gated `#[cfg(target_os = "macos")]` whole), its Mac tests (`crates/app/tests/huds.rs`,
+  `one_at_a_time.rs`) and the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
+  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`). `tested` finds the files a pull
+  request changes (`git diff --name-only` of the merge against its base, its first parent, in its
+  checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
   which `ci` passes to the gate; when git can't say, it counts as Mac code. A run `tested` passed
   (`true`) still passes before the gate. If master's Mac job gets no runner, its run is started again by hand
   (`workflow_dispatch`), or the owner's Mac takes the Apple silicon jobs (above). On a pull

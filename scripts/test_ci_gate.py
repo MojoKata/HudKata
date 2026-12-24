@@ -108,8 +108,7 @@ class MacCode(unittest.TestCase):
                      "crates/macos/Cargo.toml", "crates/app/src/mac.rs",
                      "crates/app/tests/huds.rs", "crates/app/tests/one_at_a_time.rs",
                      "packaging/package.sh", "packaging/Info.plist", "packaging/dmg_art.py",
-                     "packaging/dmg_settings.py", "packaging/fix-mac-wont-open.txt",
-                     "scripts/mac-runner.sh"):
+                     "packaging/dmg_settings.py", "packaging/fix-mac-wont-open.txt"):
             self.assertTrue(ci_gate.is_mac_code(path), path)
 
     def test_shared_and_linux_code_is_not(self):

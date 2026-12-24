@@ -36,7 +36,7 @@ NOT_RUN = {"cancelled", "skipped"}
 APPLE_SILICON = "macos-26"
 # Mac code: what only the Mac jobs build or run (`*` crosses folders). The macOS driver; the app's
 # macOS-only sources, gated `#[cfg(target_os = "macos")]` as whole files (`mod mac;`), and its
-# end-to-end tests on the Mac; the .dmg's packaging; and the owner's Mac runner.
+# end-to-end tests on the Mac; and the .dmg's packaging.
 MAC_CODE = (
     "crates/macos/*",
     "crates/app/src/mac*.rs",
@@ -48,7 +48,6 @@ MAC_CODE = (
     "packaging/dmg_art.py",
     "packaging/dmg_settings.py",
     "packaging/fix-mac-wont-open.txt",
-    "scripts/mac-runner.sh",
 )
 
 

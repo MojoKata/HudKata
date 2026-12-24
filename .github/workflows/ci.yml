@@ -5,7 +5,7 @@
 # request's changed lines no test reaches) and the built requirement items no test names
 # (scripts/requirements.py, a report). `macos`: the end-to-end tests on an Apple silicon runner,
 # whose image grants Accessibility and Screen Recording to /bin/bash and the runner's agent (the
-# owner's VMs: as scripts/mac-runner.sh writes them, below), so each is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
+# owner's VMs: as MojoKata/mac-gh-builder's mac-runner.sh writes them, below), so each is started straight from a step; the three calls of A1.1 (crates/macos/tests), HudKata's one at a
 # time beside HudKata-POC and its HUDs end to end (crates/app/tests), what they measured kept as the
 # run's `macos-results`; then HudKata's .dmg (packaging/package.sh), kept as `hudkata-dmg`. `dev`,
 # on a push to master with the Rust app changed since the draft's own commit: that .dmg as the draft pre-release `dev`
@@ -21,9 +21,9 @@
 # either failing it (the owner, Dec 22), unless it changes Mac code while the owner's Mac takes the
 # Apple silicon jobs (below): then it waits for `unit (macos-26)` and `macos (macos-26)` to pass.
 # Mac code is scripts/ci_gate.py's MAC_CODE (the macOS driver, the app's macOS-only sources and Mac
-# tests, the .dmg's packaging, scripts/mac-runner.sh); `tested` checks the files the pull request
-# changes (the merge against its base) and answers in its `mac_code` output, which `ci` passes to
-# the gate with the switch, HUDKATA_MAC_RUNNER, as `ci` reads it, and where this run's Apple
+# tests, and the .dmg's packaging); `tested` checks the files the pull request changes (the merge
+# against its base) and answers in its `mac_code` output, which `ci` passes to the gate with the
+# switch, HUDKATA_MAC_RUNNER, as `ci` reads it, and where this run's Apple
 # silicon jobs went (`mac`). `tested`, first, is the pr-stack skill's CI shortcut (agents/skills/pr-stack): on a
 # pull request whose tree (the pull request merged into its base) a passing run of its head or of the
 # head's parents already tested, as when master is merged into a stacked pull request after the squash
@@ -32,10 +32,10 @@
 # The Apple silicon Mac's runs of `unit` and `macos` (`macos-26`) go to the owner's own Mac, each to
 # a fresh macOS 26 VM there, cloned for the job from one no job runs in and deleted after it, with
 # a just-in-time runner for that one job and no reach into the Mac's local network (Tart's Softnet;
-# scripts/mac-runner.sh, DEVELOP.md's "A Mac of your own as CI's Mac runner"), when the
-# repository's variable HUDKATA_MAC_RUNNER is `self-hosted`, which that script's watchdog keeps set
-# while its loop of clones is healthy and `--stop` deletes; unset, or set to anything else, they run
-# on GitHub's `macos-26`.
+# mac-runner.sh, in its own repository, MojoKata/mac-gh-builder; DEVELOP.md's "A Mac of your own
+# as CI's Mac runner"), when the repository's variable HUDKATA_MAC_RUNNER is `self-hosted`, which
+# that script's watchdog keeps set while its loop of clones is healthy and `--stop` deletes; unset,
+# or set to anything else, they run on GitHub's `macos-26`.
 # `tested` chooses (its `mac` output), from MojoKata/HudKata only: a push to master, a run by hand by
 # a login the repository's variable HUDKATA_MAC_TRUSTED lists (a JSON array the script sets: the
 # owner and his agent's account), or a pull request by the owner (author association OWNER) or by a
