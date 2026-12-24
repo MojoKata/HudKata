@@ -154,10 +154,10 @@ run. A Mac of the owner's takes those jobs instead: the Apple silicon runs of `u
 (`unit (macos-26)`, `macos (macos-26)`, the names `scripts/ci_gate.py` groups), each in a fresh
 macOS 26 VM cloned for that job and deleted after it, with a just-in-time runner for that one job
 and no reach into the Mac's local network; the Intel runs and every other job stay on GitHub. The
-script that does it, `mac-runner.sh`, lives in its own repository,
-[MojoKata/mac-gh-builder](https://github.com/MojoKata/mac-gh-builder), whose README says how to
+script that does it, `mac/runner.sh`, lives in its own repository,
+[MojoKata/build-mojo](https://github.com/MojoKata/build-mojo), whose `mac/README.md` says how to
 set up an Apple silicon Mac (Tart) or an Intel Mac (VMware Fusion), what each step does, and its
-`--probe`, `--status`, `--stop` and `--remove`. It serves MojoKata/HudKata (its `MAC_RUNNER_REPO`,
+`--probe`, `--status`, `--stop` and `--remove`. It serves MojoKata/HudKata (its `BUILD_MOJO_REPO`,
 by default).
 
 HudKata's CI uses it through two of the repository's variables, which the script sets and

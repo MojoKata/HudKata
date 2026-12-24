@@ -127,7 +127,7 @@ its `ci` job is the one check the master branch requires.
   requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
   The Apple silicon runs of `unit` and `macos` go to the owner's own Mac, a fresh macOS 26 VM for
   each job with the same grants, when the repository's variable `HUDKATA_MAC_RUNNER` is
-  `self-hosted` (`mac-runner.sh`, in [MojoKata/mac-gh-builder](https://github.com/MojoKata/mac-gh-builder);
+  `self-hosted` (`mac/runner.sh`, in [MojoKata/build-mojo](https://github.com/MojoKata/build-mojo);
   DEVELOP.md, "A Mac of your own as CI's Mac runner").
 - **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
   same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
