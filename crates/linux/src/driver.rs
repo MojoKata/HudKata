@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Cover, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
-    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, DockSeen, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen,
+    PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window,
+    WindowRef,
 };
 use hudkata_core::frame as framing;
 use hudkata_core::geometry::Rect;
@@ -1326,8 +1327,8 @@ impl Driver for LinuxDriver {
     fn displays(&self) -> Vec<Display> {
         displays(&self.x)
     }
-    fn dock(&self) -> Option<Rect> {
-        None
+    fn dock(&self) -> DockSeen {
+        DockSeen::Hidden
     }
 
     fn our_app(&self) -> Pid {

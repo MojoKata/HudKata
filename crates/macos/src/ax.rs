@@ -219,15 +219,20 @@ pub fn run_until(seconds: f64, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// The frames of `pid`'s children with `role` (the Dock's bar is its AXList).
-pub fn children_frames(pid: libc::pid_t, role: &'static str) -> Vec<Rect> {
+/// The frames of `pid`'s children with `role` (the Dock's bar is its AXList); an error if its
+/// children, or the frame of one with `role`, can't be read. Asked on the main thread, each call
+/// waits half a second at most: an app that doesn't answer mustn't hang HudKata.
+pub fn children_frames(pid: libc::pid_t, role: &'static str) -> Result<Vec<Rect>, AxFailed> {
     // SAFETY: any pid makes an element.
     let app = unsafe { AXUIElement::new_application(pid) };
-    let Ok(children) = attribute(&app, "AXChildren") else {
-        return Vec::new();
-    };
+    // SAFETY: a timeout on this element only.
+    unsafe { app.set_messaging_timeout(0.5) };
+    let children = attribute(&app, "AXChildren")?;
     let Ok(children) = children.downcast::<objc2_core_foundation::CFArray>() else {
-        return Vec::new();
+        return Err(AxFailed {
+            call: "AXChildren",
+            error: 0,
+        });
     };
     // SAFETY: AXChildren is an array of elements.
     let children: CFRetained<objc2_core_foundation::CFArray<AXUIElement>> =
@@ -241,16 +246,11 @@ pub fn children_frames(pid: libc::pid_t, role: &'static str) -> Vec<Rect> {
         if !is {
             continue;
         }
-        let (Ok(p), Ok(s)) = (attribute(&child, "AXPosition"), attribute(&child, "AXSize")) else {
-            continue;
-        };
-        let (Ok(origin), Ok(size)) = (
-            value::<CGPoint>(&p, AXValueType::CGPoint),
-            value::<CGSize>(&s, AXValueType::CGSize),
-        ) else {
-            continue;
-        };
+        let p = attribute(&child, "AXPosition")?;
+        let s = attribute(&child, "AXSize")?;
+        let origin = value::<CGPoint>(&p, AXValueType::CGPoint)?;
+        let size = value::<CGSize>(&s, AXValueType::CGSize)?;
         out.push(convert::rect(CGRect { origin, size }));
     }
-    out
+    Ok(out)
 }

@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::driver::{
-    Cover, Driver, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
-    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, DockSeen, Driver, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen,
+    PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window,
+    WindowRef,
 };
 use crate::geometry::Rect;
 use crate::id::HudId;
@@ -67,7 +68,7 @@ pub struct Fake {
     /// The displays, the main first.
     pub displays: Vec<Display>,
     /// The Dock.
-    pub dock: Option<Rect>,
+    pub dock: DockSeen,
     /// The apps.
     pub apps: BTreeMap<Pid, App>,
     /// The windows, front to back.
@@ -344,7 +345,7 @@ impl Driver for Fake {
     fn displays(&self) -> Vec<Display> {
         self.displays.clone()
     }
-    fn dock(&self) -> Option<Rect> {
+    fn dock(&self) -> DockSeen {
         self.dock
     }
     fn our_app(&self) -> Pid {

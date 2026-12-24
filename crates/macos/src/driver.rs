@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hudkata_core::driver::{
-    Cover, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen, PickerView,
-    PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window, WindowRef,
+    Cover, DockSeen, Driver, Event, FrameView, FullScreen, LayerRef, MenuEntry, OverFullScreen,
+    PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView, Start, Timer, Window,
+    WindowRef,
 };
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
@@ -156,7 +157,7 @@ impl Driver for MacDriver {
     fn displays(&self) -> Vec<Display> {
         displays::displays(self.mtm)
     }
-    fn dock(&self) -> Option<Rect> {
+    fn dock(&self) -> DockSeen {
         displays::dock(self.mtm)
     }
 
