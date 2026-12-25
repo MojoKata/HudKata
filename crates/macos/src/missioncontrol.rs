@@ -270,31 +270,34 @@ pub fn add(trace: &mut Trace) -> Result<usize, &'static str> {
     closed.map(|()| n)
 }
 
-/// Mission Control's + pressed until it takes the press, a second apart (the Dock, busy, refuses
-/// one), never again once it has (it would add another); then the Spaces, more than `had`, waited
-/// for until they hold.
+/// Mission Control's + pressed, and again only if the Spaces haven't grown [`PRESS_AGAIN`] after,
+/// whatever Accessibility answered: a press it answers with an error can still be done (the Intel
+/// VM, Dec 25: + pressed again a second after each error made three Spaces, the Dock drawing each
+/// one's wallpaper a second or more apart). Then the Spaces, more than `had`, waited for until they
+/// hold.
 fn more_than(had: usize, trace: &mut Trace) -> Result<usize, &'static str> {
+    let count = || list().map(|l| children(&l).len());
     let mut last: Option<Instant> = None;
     wait_for(|| {
-        if last.is_some_and(|t| t.elapsed() < HOLD) {
-            return None;
+        if count().is_some_and(|n| n > had) {
+            return Some(());
         }
-        last = Some(Instant::now());
-        let Some(plus) = control("mc.spaces.add") else {
-            trace.note("no +".into());
-            return None;
-        };
-        let e = press(&plus);
-        trace.note(format!("pressed {}: {e:?}", describe(&plus)));
-        (e == AXError::Success).then_some(())
+        if last.is_none_or(|t| t.elapsed() >= PRESS_AGAIN) {
+            last = Some(Instant::now());
+            match control("mc.spaces.add") {
+                Some(plus) => {
+                    let e = press(&plus);
+                    trace.note(format!("pressed {}: {e:?}", describe(&plus)));
+                }
+                None => trace.note("no +".into()),
+            }
+        }
+        None
     })
-    .ok_or("Mission Control's + didn't take a press")?;
-    held(
-        || list().map(|l| children(&l).len()),
-        |n| n.is_some_and(|n| n > had),
-    )
-    .flatten()
-    .ok_or("Mission Control's Spaces didn't grow")
+    .ok_or("Mission Control's Spaces didn't grow, + pressed")?;
+    held(count, |n| n.is_some_and(|n| n > had))
+        .flatten()
+        .ok_or("Mission Control's Spaces, grown, didn't hold")
 }
 
 /// How [`go`] saw that the user is on another Space.
