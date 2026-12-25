@@ -177,7 +177,10 @@ jobs:
           fetch-depth: 0 # the pull request's base, for its changed lines
       - name: The toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # not on the owner's Macs: a build there from nothing takes about 3 minutes, less than its
+      # cache's 640 MB each way, whose save stalled from a clone (Dec 24)
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.environment != 'self-hosted'
         with:
           path: |
             ~/.cargo/registry
@@ -241,7 +244,9 @@ jobs:
           persist-credentials: false
       - name: The toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # not on the owner's Macs, as in `unit`
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.environment != 'self-hosted'
         with:
           path: |
             ~/.cargo/registry
