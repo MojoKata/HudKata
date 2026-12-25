@@ -87,10 +87,30 @@ impl VirtualDisplay {
         }
     }
 
-    /// Lets it go: unplugged.
+    /// Lets it go: unplugged, once the system no longer lists it, then a second for its reconfiguration
+    /// to settle (at most 10 seconds in all). WindowServer destroys a display after it's let go, and
+    /// one made before that is done can get the same id: in a VMware Fusion guest (Dec 25), that
+    /// crashed WindowServer, ending the session. A display unplugged by hand is gone before the next
+    /// is plugged in, as this has it.
     pub fn unplug(self) {
+        let id = self.id;
         drop(self.display);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(9);
+        while online().contains(&id) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
+}
+
+/// The online displays' ids, active or not.
+fn online() -> Vec<u32> {
+    use objc2_core_graphics::CGGetOnlineDisplayList;
+    let mut ids = [0u32; 16];
+    let mut n = 0u32;
+    // SAFETY: room for 16 ids, and the count.
+    unsafe { CGGetOnlineDisplayList(16, ids.as_mut_ptr(), &mut n) };
+    ids[..n as usize].to_vec()
 }
 
 /// The active displays' frames, as CoreGraphics has them (points from the main display's top left),
