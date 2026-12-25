@@ -274,6 +274,29 @@ mod mac {
             self.until(|r| r.shown(&n.to_string()) == Some(shown))
         }
 
+        /// HUD 1 given back by ⌫ (R2.5), checked as `what`. ⌫ gives back the HUD of the window that
+        /// had the keyboard as HUD mode opened, so TextEdit is activated first and its having the
+        /// keyboard waited for; ⌫ isn't sent if it doesn't get it (in the Intel VM, Dec 25, the
+        /// keyboard was elsewhere after Mission Control, HudKata saw no prefix, and ⌫ did nothing).
+        fn give_back(&mut self, what: &str, text: i32) -> bool {
+            activate("TextEdit");
+            let focused = self.until(|_| windows::keyboard_app() == Some(text));
+            let given = focused && {
+                synth::prefix();
+                synth::key(code::DELETE, NONE);
+                self.until(|r| r.hud("1").is_null())
+            };
+            let detail = json!({
+                "textEditHasTheKeyboard": focused,
+                "hud": self.hud("1"),
+                "keyboardApp": windows::keyboard_app(),
+                "textEdit": text,
+                "events": self.state()["events"],
+            });
+            self.check(what, given, detail);
+            given
+        }
+
         /// The focused window bound by `arrow` as HUD `id`, the picker closed.
         fn bind(&self, arrow: u16, id: &str) -> bool {
             synth::prefix();
@@ -846,7 +869,16 @@ mod mac {
                 run.skip(what, "no second Space");
             }
         } else {
+            // HudKata's own word of a Space changed (AppKit's notice of it), for the details.
+            let spaces_noted = |r: &Run| {
+                r.state()["events"].as_array().map_or(0, |e| {
+                    e.iter()
+                        .filter(|e| e.as_str() == Some("another Space"))
+                        .count()
+                })
+            };
             let first = hudkata_macos::missioncontrol::active_space();
+            let noted = spaces_noted(&run);
             let went = hudkata_macos::missioncontrol::go(1);
             run.check(
                 WENT,
@@ -855,8 +887,11 @@ mod mac {
                     "went": format!("{went:?}"),
                     "from": first,
                     "now": hudkata_macos::missioncontrol::active_space(),
+                    "hudKataNoted": { "before": noted, "after": spaces_noted(&run) },
                 }),
             );
+            // Back on HUD 1's Space as the window server has it, if that is how the change was seen.
+            let by_id = went.is_ok_and(|w| w.by_space_id);
             let away = went.is_ok() && run.until(|r| r.shown("1") == Some(false));
             if went.is_err() {
                 run.skip(AWAY, "Mission Control didn't go to the second Space");
@@ -878,7 +913,8 @@ mod mac {
                 let back = opened
                     && run.until(|r| r.shown("1") == Some(true))
                     && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0))
-                    && run.until(|_| hudkata_macos::missioncontrol::active_space() == first);
+                    && (!by_id
+                        || run.until(|_| hudkata_macos::missioncontrol::active_space() == first));
                 run.check(
                     SECTOR,
                     back,
@@ -944,20 +980,7 @@ mod mac {
                     json!({ "corner": [corner.0, corner.1], "hudWindow": run.state()["hudWindow"] }),
                 );
                 // R2.5: HUD 1 given back, so the window binds afresh on the second display.
-                synth::prefix();
-                synth::key(code::DELETE, NONE);
-                let given = run.until(|r| r.hud("1").is_null());
-                run.check(
-                    "⌫ gives HUD 1 back, for the second display",
-                    given,
-                    json!({
-                        "hud": run.hud("1"),
-                        "keyboardApp": windows::keyboard_app(),
-                        "textEdit": text,
-                        "events": run.state()["events"],
-                    }),
-                );
-                activate("TextEdit");
+                let given = run.give_back("⌫ gives HUD 1 back, for the second display", text);
                 if let Ok(w) = ax::Window::focused(text) {
                     let _ = w.set_position(sd.x + 100.0, sd.y + 100.0);
                 }
@@ -1067,18 +1090,7 @@ mod mac {
                 }
                 // R2.5: HUD 1 given back, for the steps after, which bind it afresh.
                 if !run.hud("1").is_null() {
-                    synth::prefix();
-                    synth::key(code::DELETE, NONE);
-                    let given = run.until(|r| r.hud("1").is_null());
-                    run.check(
-                        "⌫ gives HUD 1 back, after the second display",
-                        given,
-                        json!({
-                            "hud": run.hud("1"),
-                            "keyboardApp": windows::keyboard_app(),
-                            "textEdit": text,
-                        }),
-                    );
+                    run.give_back("⌫ gives HUD 1 back, after the second display", text);
                 }
             } else {
                 vd.unplug();
