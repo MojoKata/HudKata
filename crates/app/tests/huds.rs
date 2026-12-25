@@ -128,6 +128,25 @@ mod mac {
         sleep(600);
     }
 
+    /// Who process `pid` is: its app's bundle id and name, as AppKit has them, and its process name
+    /// (`proc_name`), for a check's details where a pid alone says nothing.
+    fn who(pid: Option<i32>) -> Value {
+        let Some(pid) = pid else {
+            return Value::Null;
+        };
+        let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
+        let mut name = [0u8; 256];
+        // SAFETY: room for the name, and its size.
+        let n = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+        let process = (n > 0).then(|| String::from_utf8_lossy(&name[..n as usize]).to_string());
+        json!({
+            "pid": pid,
+            "bundle": app.as_ref().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()),
+            "app": app.as_ref().and_then(|a| a.localizedName()).map(|b| b.to_string()),
+            "process": process,
+        })
+    }
+
     fn frame(pid: i32) -> Option<Rect> {
         ax::Window::focused(pid).ok()?.frame().ok()
     }
@@ -279,6 +298,7 @@ mod mac {
         /// keyboard waited for; ⌫ isn't sent if it doesn't get it (in the Intel VM, Dec 25, the
         /// keyboard was elsewhere after Mission Control, HudKata saw no prefix, and ⌫ did nothing).
         fn give_back(&mut self, what: &str, text: i32) -> bool {
+            let before = who(windows::keyboard_app());
             activate("TextEdit");
             let focused = self.until(|_| windows::keyboard_app() == Some(text));
             let given = focused && {
@@ -289,7 +309,8 @@ mod mac {
             let detail = json!({
                 "textEditHasTheKeyboard": focused,
                 "hud": self.hud("1"),
-                "keyboardApp": windows::keyboard_app(),
+                "keyboardAppBefore": before,
+                "keyboardApp": who(windows::keyboard_app()),
                 "textEdit": text,
                 "events": self.state()["events"],
             });
@@ -823,7 +844,7 @@ mod mac {
                 "events": run.state()["events"],
                 "keys": run.state()["keys"],
                 "secureInput": secure_input(),
-                "keyboardApp": windows::keyboard_app(),
+                "keyboardApp": who(windows::keyboard_app()),
                 "textEdit": text,
             }),
         );
@@ -854,12 +875,13 @@ mod mac {
             bound,
             json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
         );
-        let spaces = hudkata_macos::missioncontrol::add();
+        let mut trace = hudkata_macos::missioncontrol::Trace::default();
+        let spaces = hudkata_macos::missioncontrol::add(&mut trace);
         let two = spaces.is_ok_and(|n| n >= 2);
         run.check(
             "a second Space, made through Mission Control",
             two,
-            json!(format!("{spaces:?}")),
+            json!({ "spaces": format!("{spaces:?}"), "seen": trace.seen }),
         );
         const WENT: &str = "Mission Control goes to the second Space";
         const AWAY: &str = "on the second Space, HUD 1 is put away";
@@ -879,7 +901,8 @@ mod mac {
             };
             let first = hudkata_macos::missioncontrol::active_space();
             let noted = spaces_noted(&run);
-            let went = hudkata_macos::missioncontrol::go(1);
+            let mut trace = hudkata_macos::missioncontrol::Trace::default();
+            let went = hudkata_macos::missioncontrol::go(1, &mut trace);
             run.check(
                 WENT,
                 went.is_ok(),
@@ -888,6 +911,8 @@ mod mac {
                     "from": first,
                     "now": hudkata_macos::missioncontrol::active_space(),
                     "hudKataNoted": { "before": noted, "after": spaces_noted(&run) },
+                    "keyboardApp": who(windows::keyboard_app()),
+                    "seen": trace.seen,
                 }),
             );
             // Back on HUD 1's Space as the window server has it, if that is how the change was seen.

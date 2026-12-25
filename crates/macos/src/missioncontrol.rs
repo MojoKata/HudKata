@@ -13,7 +13,7 @@
 use std::time::{Duration, Instant};
 
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use objc2_application_services::{AXUIElement, AXValueType};
+use objc2_application_services::{AXError, AXUIElement, AXValueType};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CGPoint, CGSize, Type};
 use objc2_foundation::{NSString, NSURL};
 
@@ -166,10 +166,76 @@ fn closed() -> Result<(), &'static str> {
         .ok_or("Mission Control didn't close")
 }
 
-fn press(e: &AXUIElement) -> bool {
+/// AXPress on `e`, a button: the Accessibility result.
+fn press(e: &AXUIElement) -> AXError {
     // SAFETY: AXPress is a button's action.
-    let e = unsafe { e.perform_action(&CFString::from_static_str("AXPress")) };
-    e == objc2_application_services::AXError::Success
+    unsafe { e.perform_action(&CFString::from_static_str("AXPress")) }
+}
+
+/// What a step saw, in order, each line from when it started: Mission Control's state as it acted,
+/// what it pressed and what Accessibility answered, for a check's details.
+#[derive(Debug, Clone)]
+pub struct Trace {
+    start: Instant,
+    /// The lines.
+    pub seen: Vec<String>,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Self {
+            start: Instant::now(),
+            seen: Vec::new(),
+        }
+    }
+}
+
+impl Trace {
+    fn note(&mut self, what: String) {
+        let at = self.start.elapsed().as_secs_f64();
+        self.seen.push(format!("{at:.1} s: {what}"));
+    }
+
+    /// The Dock's process and Mission Control's Spaces, as they are now.
+    fn look(&mut self, when: &str) {
+        let dock = dock_pid().map_or("no Dock".to_string(), |p| format!("Dock pid {p}"));
+        let spaces = match list() {
+            Some(l) => {
+                let all: Vec<String> = children(&l).iter().map(|s| describe(s)).collect();
+                format!("{} Spaces: {}", all.len(), all.join(", "))
+            }
+            None => "no Spaces' list (Mission Control closed)".to_string(),
+        };
+        let space = active_space().map_or("unread".to_string(), |s| s.to_string());
+        self.note(format!("{when}: {dock}; active Space {space}; {spaces}"));
+    }
+}
+
+fn text(e: &AXUIElement, name: &'static str) -> Option<String> {
+    attribute(e, name)
+        .ok()
+        .and_then(|v| v.downcast::<CFString>().ok())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// An element as Accessibility names it: its role, identifier, title or description, and frame.
+fn describe(e: &AXUIElement) -> String {
+    let name = text(e, "AXTitle").or_else(|| text(e, "AXDescription"));
+    format!(
+        "{} {} {:?} at {:?}",
+        text(e, "AXRole").unwrap_or_default(),
+        text(e, "AXIdentifier").unwrap_or_default(),
+        name.unwrap_or_default(),
+        frame(e),
+    )
+}
+
+fn dock_pid() -> Option<i32> {
+    let dock = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
+        "com.apple.dock",
+    ));
+    dock.iter().next().map(|a| a.processIdentifier())
 }
 
 /// The Space the user is on, as the window server has it (its private `CGSGetActiveSpace`, on this
@@ -190,10 +256,16 @@ pub fn active_space() -> Option<u64> {
 }
 
 /// One more Space, by Mission Control's +: how many there are then; or what didn't come, waited for.
-pub fn add() -> Result<usize, &'static str> {
-    let had = open()?.len();
-    let added = more_than(had);
+/// What it saw goes to `trace`.
+pub fn add(trace: &mut Trace) -> Result<usize, &'static str> {
+    trace.look("before");
+    let opened = open();
+    trace.look("opened");
+    let had = opened?.len();
+    let added = more_than(had, trace);
+    trace.look("grown");
     let closed = close();
+    trace.look("closed");
     let n = added?;
     closed.map(|()| n)
 }
@@ -201,15 +273,20 @@ pub fn add() -> Result<usize, &'static str> {
 /// Mission Control's + pressed until it takes the press, a second apart (the Dock, busy, refuses
 /// one), never again once it has (it would add another); then the Spaces, more than `had`, waited
 /// for until they hold.
-fn more_than(had: usize) -> Result<usize, &'static str> {
+fn more_than(had: usize, trace: &mut Trace) -> Result<usize, &'static str> {
     let mut last: Option<Instant> = None;
     wait_for(|| {
         if last.is_some_and(|t| t.elapsed() < HOLD) {
             return None;
         }
         last = Some(Instant::now());
-        let plus = control("mc.spaces.add")?;
-        press(&plus).then_some(())
+        let Some(plus) = control("mc.spaces.add") else {
+            trace.note("no +".into());
+            return None;
+        };
+        let e = press(&plus);
+        trace.note(format!("pressed {}: {e:?}", describe(&plus)));
+        (e == AXError::Success).then_some(())
     })
     .ok_or("Mission Control's + didn't take a press")?;
     held(
@@ -241,11 +318,16 @@ fn ordinary_on_screen() -> Vec<(u32, i32)> {
 
 /// To Space `i`, from 0, from another Space, as a click on it in Mission Control. Done once
 /// Mission Control has closed (a Space pressed closes it) and the user is seen on another Space, by
-/// either of two signals (see [`Went`]); or what didn't come, waited for.
-pub fn go(i: usize) -> Result<Went, &'static str> {
+/// either of two signals (see [`Went`]); or what didn't come, waited for. What it saw goes to
+/// `trace`.
+pub fn go(i: usize, trace: &mut Trace) -> Result<Went, &'static str> {
     let from = active_space();
     let before = ordinary_on_screen();
-    if open()?.len() <= i {
+    trace.look("before");
+    trace.note(format!("{} ordinary windows on the screen", before.len()));
+    let opened = open();
+    trace.look("opened");
+    if opened?.len() <= i {
         let _ = close();
         return Err("Mission Control has no such Space");
     }
@@ -255,31 +337,50 @@ pub fn go(i: usize) -> Result<Went, &'static str> {
     let mut last: Option<Instant> = None;
     while is_open() {
         if last.is_none_or(|t| t.elapsed() >= PRESS_AGAIN) {
-            if let Some(space) = list().and_then(|l| children(&l).into_iter().nth(i)) {
-                press(&space);
+            match list().and_then(|l| children(&l).into_iter().nth(i)) {
+                Some(space) => {
+                    let what = describe(&space);
+                    let e = press(&space);
+                    trace.note(format!("pressed Space {i}, {what}: {e:?}"));
+                }
+                None => trace.note(format!("no Space {i} to press")),
             }
             last = Some(Instant::now());
         }
         if Instant::now() >= end {
+            trace.look("still open");
             return Err("Mission Control stayed open, its Space pressed");
         }
         std::thread::sleep(POLL);
     }
-    closed()?;
-    wait_for(|| {
+    trace.look("seen closed");
+    let closed = closed();
+    trace.look("closed, held");
+    closed?;
+    let mut last_seen = String::new();
+    let went = wait_for(|| {
         let now = active_space();
         let by_space_id = from.is_some() && now.is_some() && now != from;
         let on = ordinary_on_screen();
         let all: Vec<u32> = cg::all().into_iter().map(|l| l.number).collect();
+        let left: Vec<u32> = before
+            .iter()
+            .filter(|(n, _)| !on.iter().any(|(m, _)| m == n))
+            .map(|(n, _)| *n)
+            .collect();
         let by_windows = before.iter().any(|(n, owner)| {
-            !on.iter().any(|(m, _)| m == n)
-                && all.contains(n)
-                && !crate::windows::app_hidden(*owner)
+            left.contains(n) && all.contains(n) && !crate::windows::app_hidden(*owner)
         });
+        last_seen = format!(
+            "active Space {now:?}; of {} ordinary windows, off the screen now: {left:?}",
+            before.len()
+        );
         (by_space_id || by_windows).then_some(Went {
             by_space_id,
             by_windows,
         })
-    })
-    .ok_or("neither the active Space nor the windows on the screen changed")
+    });
+    trace.note(last_seen);
+    trace.look("after");
+    went.ok_or("neither the active Space nor the windows on the screen changed")
 }
