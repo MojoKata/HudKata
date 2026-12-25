@@ -926,36 +926,73 @@ mod mac {
                     .first()
                     .map(|(_, f)| *f)
             };
-            let seen = run.within(10.0, |_| find().is_some());
+            let seen = run.until(|_| find().is_some());
             let sd = find();
             run.check("the second display is there", seen, json!({ "placed": placed, "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()) }));
             if let Some(sd) = sd {
-                sleep(2000);
+                // HudKata has the displays as they are once its HUD window is in the new corner, the
+                // second display's bottom right (it is right of the main one).
+                let corner = (sd.x + sd.w, sd.y + sd.h);
+                let seen_by_hudkata = run.until(|r| {
+                    rect(&r.state()["hudWindow"]).is_some_and(|h| {
+                        (h.x + h.w - corner.0).abs() < 1.0 && (h.y + h.h - corner.1).abs() < 1.0
+                    })
+                });
+                run.check(
+                    "HudKata sees it: the HUD window is in its corner",
+                    seen_by_hudkata,
+                    json!({ "corner": [corner.0, corner.1], "hudWindow": run.state()["hudWindow"] }),
+                );
+                // R2.5: HUD 1 given back, so the window binds afresh on the second display.
                 synth::prefix();
                 synth::key(code::DELETE, NONE);
-                run.until(|r| r.hud("1").is_null());
+                let given = run.until(|r| r.hud("1").is_null());
+                run.check(
+                    "⌫ gives HUD 1 back, for the second display",
+                    given,
+                    json!({
+                        "hud": run.hud("1"),
+                        "keyboardApp": windows::keyboard_app(),
+                        "textEdit": text,
+                        "events": run.state()["events"],
+                    }),
+                );
                 activate("TextEdit");
                 if let Ok(w) = ax::Window::focused(text) {
                     let _ = w.set_position(sd.x + 100.0, sd.y + 100.0);
                 }
-                sleep(600);
-                let there = frame(text).is_some_and(|f| sd.intersects(f));
-                run.bind(code::UP, "1");
-                let on_second = run.hud("1")["display"] == "3456-1234-7";
+                let there = run.until(|_| frame(text).is_some_and(|f| sd.intersects(f)));
+                // Bound only from no HUD 1: one still there, ↑ would move it to the top, not bind.
+                let on_second = given && {
+                    run.bind(code::UP, "1");
+                    run.hud("1")["display"] == "3456-1234-7"
+                };
                 let f = frame(text);
-                run.check(
-                    "bound on the second display, it docks there",
-                    there && on_second && f.is_some_and(|f| f.x >= sd.x && f.y <= sd.y + 60.0),
-                    json!({ "second": format!("{sd:?}"), "hud": run.hud("1"), "window": format!("{f:?}") }),
-                );
-                let out = run.press_id(1, false);
-                let in_ = run.press_id(1, true)
-                    && run.until(|_| frame(text).is_some_and(|f| f.x >= sd.x));
-                run.check(
-                    "out and in, on the second display",
-                    out && in_,
-                    run.hud("1"),
-                );
+                let docked_there =
+                    there && on_second && f.is_some_and(|f| f.x >= sd.x && f.y <= sd.y + 60.0);
+                const BOUND: &str = "bound on the second display, it docks there";
+                if given {
+                    run.check(
+                        BOUND,
+                        docked_there,
+                        json!({ "second": format!("{sd:?}"), "moved": there, "hud": run.hud("1"), "window": format!("{f:?}") }),
+                    );
+                } else {
+                    run.check(
+                        BOUND,
+                        false,
+                        json!({ "why": "HUD 1 is still bound: ⌫ didn't give it back", "hud": run.hud("1") }),
+                    );
+                }
+                const OUT_IN: &str = "out and in, on the second display";
+                if docked_there {
+                    let out = run.press_id(1, false);
+                    let in_ = run.press_id(1, true)
+                        && run.until(|_| frame(text).is_some_and(|f| f.x >= sd.x));
+                    run.check(OUT_IN, out && in_, run.hud("1"));
+                } else {
+                    run.skip(OUT_IN, "HUD 1 isn't docked on the second display");
+                }
                 vd.unplug();
                 let moved = run.until(|_| match (frame(text), main_now()) {
                     (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
