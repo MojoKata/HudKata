@@ -900,8 +900,8 @@ mod mac {
             }
         }
 
-        // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display unplugged, the HUD docks on
-        // the main one; plugged back, it goes back.
+        // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display turned off, the HUD docks on
+        // the main one; on again, it goes back; let go at last, the HUD docks on the main one.
         let main = hudkata_macos::virtualdisplay::frames()
             .first()
             .map(|(_, f)| *f);
@@ -993,36 +993,93 @@ mod mac {
                 } else {
                     run.skip(OUT_IN, "HUD 1 isn't docked on the second display");
                 }
+                // Docked at the top of display `d`: on it, side to side, and at its top.
+                let at_top_of = |d: Option<Rect>| {
+                    matches!((frame(text), d), (Some(f), Some(d))
+                        if f.x >= d.x && f.x + f.w <= d.x + d.w + 1.0 && f.y <= d.y + 60.0)
+                };
+                // R6.5: the display turned off, as one unplugged is to the apps, and on again; let go
+                // only last, as nothing makes a display after it (`VirtualDisplay::disconnect`).
+                const OFF: &str = "its display turned off, it docks at the top of the main one";
+                const ON: &str = "plugged back, it goes back to it";
+                let off = if docked_there {
+                    let off = vd.disconnect();
+                    let moved = off.is_ok()
+                        && run.until(|r| r.hud("1")["edge"] == "top" && at_top_of(main_now()));
+                    run.check(
+                        OFF,
+                        off.is_ok() && moved,
+                        json!({
+                            "off": format!("{off:?}"),
+                            "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()),
+                            "hud": run.hud("1"),
+                            "window": format!("{:?}", frame(text)),
+                        }),
+                    );
+                    Some((off, moved))
+                } else {
+                    run.skip(OFF, "HUD 1 isn't docked on the second display");
+                    None
+                };
+                match off {
+                    // Turned off: on again, so it is let go on, as a display unplugged is; checked
+                    // only if HUD 1 left it.
+                    Some((Ok(()), moved)) => {
+                        let on = vd.reconnect();
+                        if moved {
+                            let back = on.is_ok()
+                                && run.until(|r| r.hud("1")["edge"] == "top" && at_top_of(find()));
+                            run.check(
+                                ON,
+                                back,
+                                json!({
+                                    "on": format!("{on:?}"),
+                                    "second": format!("{:?}", find()),
+                                    "hud": run.hud("1"),
+                                    "window": format!("{:?}", frame(text)),
+                                }),
+                            );
+                        } else {
+                            run.skip(ON, "HUD 1 didn't leave it when it was turned off");
+                        }
+                    }
+                    Some((Err(_), _)) => run.skip(ON, "it wasn't turned off: it is still active"),
+                    None => run.skip(ON, "HUD 1 isn't docked on the second display"),
+                }
+                const UNPLUGGED: &str = "its display unplugged, it docks on the main one";
+                let from_second = docked_there && at_top_of(find());
                 vd.unplug();
-                let moved = run.until(|_| match (frame(text), main_now()) {
-                    (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
-                    _ => false,
-                });
-                run.check(
-                    "its display unplugged, it docks on the main one",
-                    moved,
-                    json!(format!("{:?}", frame(text))),
-                );
-                if let Some(again) =
-                    hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7)
-                {
-                    let m = main_now().unwrap_or(main);
-                    again.place(m.w as i32, 0);
-                    let back = run.until(|_| match (frame(text), find()) {
-                        (Some(f), Some(sd)) => f.x >= sd.x,
+                if from_second {
+                    let moved = run.until(|_| match (frame(text), main_now()) {
+                        (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
                         _ => false,
                     });
                     run.check(
-                        "plugged back, it goes back to it",
-                        back,
-                        json!(format!("{:?}", frame(text))),
+                        UNPLUGGED,
+                        moved,
+                        json!({
+                            "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()),
+                            "window": format!("{:?}", frame(text)),
+                        }),
                     );
-                    again.unplug();
-                    sleep(3000);
+                } else {
+                    run.skip(UNPLUGGED, "HUD 1 isn't docked on the second display");
                 }
-                synth::prefix();
-                synth::key(code::DELETE, NONE);
-                run.until(|r| r.hud("1").is_null());
+                // R2.5: HUD 1 given back, for the steps after, which bind it afresh.
+                if !run.hud("1").is_null() {
+                    synth::prefix();
+                    synth::key(code::DELETE, NONE);
+                    let given = run.until(|r| r.hud("1").is_null());
+                    run.check(
+                        "⌫ gives HUD 1 back, after the second display",
+                        given,
+                        json!({
+                            "hud": run.hud("1"),
+                            "keyboardApp": windows::keyboard_app(),
+                            "textEdit": text,
+                        }),
+                    );
+                }
             } else {
                 vd.unplug();
             }

@@ -2,16 +2,19 @@
 //! private `CGVirtualDisplay`, which HudKata itself never uses), and where it sits.
 
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::{
-    CGBeginDisplayConfiguration, CGCompleteDisplayConfiguration, CGConfigureDisplayOrigin,
-    CGConfigureOption, CGDisplayConfigRef,
+    CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
+    CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayConfigRef,
 };
 use objc2_foundation::{NSArray, NSString};
+
+use crate::private::symbol;
 
 unsafe extern "C" {
     static _dispatch_main_q: c_void;
@@ -87,30 +90,83 @@ impl VirtualDisplay {
         }
     }
 
-    /// Lets it go: unplugged, once the system no longer lists it, then a second for its reconfiguration
-    /// to settle (at most 10 seconds in all). WindowServer destroys a display after it's let go, and
-    /// one made before that is done can get the same id: in a VMware Fusion guest (Dec 25), that
-    /// crashed WindowServer, ending the session. A display unplugged by hand is gone before the next
-    /// is plugged in, as this has it.
-    pub fn unplug(self) {
-        let id = self.id;
-        drop(self.display);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(9);
-        while online().contains(&id) && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+    /// Turned off, as a display unplugged is gone to the apps, though it is still made: once it has
+    /// left the active displays; or why not, after [`DEADLINE`]. Unplugged and plugged back is this
+    /// and [`Self::reconnect`], not a display let go and another made: WindowServer's teardown of
+    /// one let go waits for the next change of displays, and a display made then (the same id, as
+    /// it is made the same) is hit by it, which in a VMware Fusion guest (Dec 25) crashed
+    /// WindowServer, ending the session.
+    pub fn disconnect(&self) -> Result<(), String> {
+        self.enable(false)?;
+        wait_for(|| !active(self.id))
+            .then_some(())
+            .ok_or_else(|| format!("display {:#x} still active after {DEADLINE:?}", self.id))
+    }
+
+    /// Turned on again after [`Self::disconnect`]: once it is among the active displays again; or
+    /// why not, after [`DEADLINE`].
+    pub fn reconnect(&self) -> Result<(), String> {
+        self.enable(true)?;
+        wait_for(|| active(self.id))
+            .then_some(())
+            .ok_or_else(|| format!("display {:#x} not active after {DEADLINE:?}", self.id))
+    }
+
+    /// On or off, by the window server's private `CGSConfigureDisplayEnabled`, in a configuration
+    /// for this session (looked up at run time, like the other private calls of this crate).
+    fn enable(&self, on: bool) -> Result<(), String> {
+        type Enable = unsafe extern "C" fn(CGDisplayConfigRef, u32, bool) -> i32;
+        let call = symbol(c"CGSConfigureDisplayEnabled")
+            .ok_or("CGSConfigureDisplayEnabled isn't in this macOS")?;
+        // SAFETY: its signature, `CGError CGSConfigureDisplayEnabled(CGDisplayConfigRef,
+        // CGDirectDisplayID, bool)`, as the window server has had it for years.
+        let call = unsafe { std::mem::transmute::<*mut c_void, Enable>(call) };
+        let mut config: CGDisplayConfigRef = std::ptr::null_mut();
+        // SAFETY: a configuration begun, changed and completed, or cancelled.
+        let e = unsafe {
+            let e = CGBeginDisplayConfiguration(&mut config);
+            if e.0 != 0 {
+                return Err(format!("CGBeginDisplayConfiguration: {}", e.0));
+            }
+            let e = call(config, self.id, on);
+            if e != 0 {
+                CGCancelDisplayConfiguration(config);
+                return Err(format!("CGSConfigureDisplayEnabled: {e}"));
+            }
+            CGCompleteDisplayConfiguration(config, CGConfigureOption::ForSession).0
+        };
+        if e == 0 {
+            Ok(())
+        } else {
+            Err(format!("CGCompleteDisplayConfiguration: {e}"))
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+
+    /// Lets it go: unplugged. The last a test does with displays: see [`Self::disconnect`].
+    pub fn unplug(self) {
+        drop(self.display);
     }
 }
 
-/// The online displays' ids, active or not.
-fn online() -> Vec<u32> {
-    use objc2_core_graphics::CGGetOnlineDisplayList;
-    let mut ids = [0u32; 16];
-    let mut n = 0u32;
-    // SAFETY: room for 16 ids, and the count.
-    unsafe { CGGetOnlineDisplayList(16, ids.as_mut_ptr(), &mut n) };
-    ids[..n as usize].to_vec()
+/// The longest a display is waited for, on or off: far past the second or two it takes, so only a
+/// failure reaches it.
+pub const DEADLINE: Duration = Duration::from_secs(30);
+
+/// Whether `done` came, polled, up to [`DEADLINE`].
+fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + DEADLINE;
+    while !done() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Whether display `id` is among the active displays.
+fn active(id: u32) -> bool {
+    frames().iter().any(|(d, _)| *d == id)
 }
 
 /// The active displays' frames, as CoreGraphics has them (points from the main display's top left),
