@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement, AXValueType};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CGPoint, CGSize, Type};
+use objc2_core_graphics::CGEventFlags;
 use objc2_foundation::{NSString, NSURL};
 
 use crate::ax::{attribute, value};
@@ -308,6 +309,18 @@ pub struct Went {
     /// A window that was on the screen, at an app's own level, is off it, though it is still there
     /// and its app isn't hidden: on the Space left.
     pub by_windows: bool,
+    /// Ctrl+→ took the user there, the Space pressed in Mission Control having closed it without
+    /// going there (see [`go`]).
+    pub by_keys: bool,
+}
+
+/// Ctrl+→, "Move right a space" in the Keyboard settings' shortcuts, on by default: as the system
+/// keeps it, with the function flag an arrow key's event carries.
+fn move_right_a_space() {
+    crate::synth::key(
+        crate::synth::code::RIGHT,
+        CGEventFlags::MaskControl | CGEventFlags::MaskSecondaryFn,
+    );
 }
 
 /// The ordinary windows on the screen: their numbers and owners.
@@ -319,10 +332,14 @@ fn ordinary_on_screen() -> Vec<(u32, i32)> {
         .collect()
 }
 
-/// To Space `i`, from 0, from another Space, as a click on it in Mission Control. Done once
-/// Mission Control has closed (a Space pressed closes it) and the user is seen on another Space, by
-/// either of two signals (see [`Went`]); or what didn't come, waited for. What it saw goes to
-/// `trace`.
+/// To Space `i`, from the first, as a click on it in Mission Control. Done once Mission Control has
+/// closed (a Space pressed closes it) and the user is seen on another Space, by either of two
+/// signals (see [`Went`]); or what didn't come, waited for. What it saw goes to `trace`.
+///
+/// In the Intel VM (VMware Fusion, Dec 25) the press is taken (Accessibility's answer is success)
+/// and Mission Control closes, but the Space stays as it was, for no reason the Dock's log or the
+/// trace gives. Not there after the wait, Ctrl+→ is pressed `i` times, and the change waited for
+/// again; [`Went::by_keys`] says it was that.
 pub fn go(i: usize, trace: &mut Trace) -> Result<Went, &'static str> {
     let from = active_space();
     let before = ordinary_on_screen();
@@ -360,8 +377,8 @@ pub fn go(i: usize, trace: &mut Trace) -> Result<Went, &'static str> {
     let closed = closed();
     trace.look("closed, held");
     closed?;
-    let mut last_seen = String::new();
-    let went = wait_for(|| {
+    // Whether the user is on another Space, and what was seen, in words.
+    let look = || {
         let now = active_space();
         let by_space_id = from.is_some() && now.is_some() && now != from;
         let on = ordinary_on_screen();
@@ -374,16 +391,39 @@ pub fn go(i: usize, trace: &mut Trace) -> Result<Went, &'static str> {
         let by_windows = before.iter().any(|(n, owner)| {
             left.contains(n) && all.contains(n) && !crate::windows::app_hidden(*owner)
         });
-        last_seen = format!(
+        let seen = format!(
             "active Space {now:?}; of {} ordinary windows, off the screen now: {left:?}",
             before.len()
         );
-        (by_space_id || by_windows).then_some(Went {
+        let went = (by_space_id || by_windows).then_some(Went {
             by_space_id,
             by_windows,
-        })
+            by_keys: false,
+        });
+        (went, seen)
+    };
+    let mut last_seen = String::new();
+    let mut went = wait_for(|| {
+        let (went, seen) = look();
+        last_seen = seen;
+        went
     });
+    if went.is_none() {
+        trace.note(format!(
+            "the press didn't go there: {last_seen}; Ctrl+→ × {i}"
+        ));
+        for _ in 0..i {
+            move_right_a_space();
+        }
+        went = wait_for(|| {
+            let (went, seen) = look();
+            last_seen = seen;
+            went.map(|w| Went { by_keys: true, ..w })
+        });
+    }
     trace.note(last_seen);
     trace.look("after");
-    went.ok_or("neither the active Space nor the windows on the screen changed")
+    went.ok_or(
+        "neither the active Space nor the windows on the screen changed, by the press or Ctrl+→",
+    )
 }
