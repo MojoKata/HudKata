@@ -65,6 +65,63 @@ mod mac {
         let _ = Command::new("osascript").args(["-e", script]).status();
     }
 
+    /// What `script` printed, trimmed; none if it failed.
+    fn osascript_out(script: &str) -> Option<String> {
+        let out = Command::new("osascript")
+            .args(["-e", script])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    /// The Dock's edge and size as they were before the test changed them, put back once: by
+    /// [`DockAsWas::restore`], or as it is dropped, a check failing or the test panicking.
+    struct DockAsWas {
+        edge: String,
+        size: f64,
+        restored: bool,
+    }
+
+    impl DockAsWas {
+        const PREFS: &str = "tell application \"System Events\" to tell dock preferences to";
+
+        /// The Dock as it is now; none if System Events doesn't say.
+        fn read() -> Option<Self> {
+            let edge = osascript_out(&format!("{} get screen edge", Self::PREFS))?;
+            let size = osascript_out(&format!("{} get dock size", Self::PREFS))?
+                .replace(',', ".")
+                .parse()
+                .ok()?;
+            ["bottom", "left", "right"]
+                .contains(&edge.as_str())
+                .then_some(Self {
+                    edge,
+                    size,
+                    restored: false,
+                })
+        }
+
+        fn set(edge: &str, size: f64) {
+            osascript(&format!("{} set dock size to {size}", Self::PREFS));
+            osascript(&format!("{} set screen edge to {edge}", Self::PREFS));
+        }
+
+        fn restore(&mut self) {
+            if !self.restored {
+                Self::set(&self.edge, self.size);
+                self.restored = true;
+            }
+        }
+    }
+
+    impl Drop for DockAsWas {
+        fn drop(&mut self) {
+            self.restore();
+        }
+    }
+
     fn activate(app: &str) {
         osascript(&format!("tell application \"{app}\" to activate"));
         sleep(600);
@@ -640,22 +697,62 @@ mod mac {
             run.hud("1"),
         );
 
-        // R10.1: the HUD window follows the Dock.
+        // R10.1: the HUD window follows the Dock: on the right at its largest, so its bar reaches the
+        // corner on any display (centred at its size, it doesn't on 1920 x 1080), the HUD window is
+        // where `hud_window_spot` puts it for the Dock HudKata read, beside it; the Dock as it was,
+        // the HUD window is back.
         let before = rect(&run.state()["hudWindow"]);
-        osascript(
-            "tell application \"System Events\" to tell dock preferences to set screen edge to right",
-        );
-        let moved = run.within(10.0, |r| rect(&r.state()["hudWindow"]) != before);
-        let beside = rect(&run.state()["hudWindow"]);
-        osascript(
-            "tell application \"System Events\" to tell dock preferences to set screen edge to bottom",
-        );
-        let back = run.within(10.0, |r| rect(&r.state()["hudWindow"]) == before);
-        run.check(
-            "the HUD window follows the Dock, and back",
-            moved && back,
-            json!({ "before": format!("{before:?}"), "beside": format!("{beside:?}") }),
-        );
+        let main = hudkata_macos::virtualdisplay::frames()
+            .first()
+            .map(|(_, f)| *f);
+        let was = DockAsWas::read();
+        if let (Some(before), Some(main), Some(mut was)) = (before, main, was) {
+            let displays = [hudkata_core::places::Display {
+                key: "main".into(),
+                name: "main".into(),
+                frame: main,
+                usable: main,
+                scale: 1.0,
+            }];
+            // Where the HUD window should be for the Dock HudKata read: beside it, on the right.
+            let beside_it = |r: &Run| {
+                let dock = rect(&r.state()["dock"])?;
+                let (spot, flush) = hudkata_core::places::hud_window_spot(&displays, Some(dock));
+                (dock.h > dock.w && dock.x > main.x + main.w / 2.0 && !flush).then_some(spot)
+            };
+            DockAsWas::set("right", 1.0);
+            let moved = run.until(|r| {
+                matches!((beside_it(r), rect(&r.state()["hudWindow"])), (Some(e), Some(h)) if near(e, h))
+            });
+            let beside = json!({
+                "hudWindow": run.state()["hudWindow"],
+                "dock": run.state()["dock"],
+                "expected": format!("{:?}", beside_it(&run)),
+            });
+            was.restore();
+            let back =
+                run.until(|r| rect(&r.state()["hudWindow"]).is_some_and(|h| near(h, before)));
+            run.check(
+                "the HUD window follows the Dock, and back",
+                moved && back,
+                json!({
+                    "before": format!("{before:?}"),
+                    "dockWas": { "edge": was.edge, "size": was.size },
+                    "beside": beside,
+                    "after": { "hudWindow": run.state()["hudWindow"], "dock": run.state()["dock"] },
+                }),
+            );
+        } else {
+            run.check(
+                "the HUD window follows the Dock, and back",
+                false,
+                json!({
+                    "why": "the HUD window's spot, the main display or the Dock's edge and size unread",
+                    "hudWindow": run.state()["hudWindow"],
+                    "main": format!("{main:?}"),
+                }),
+            );
+        }
 
         // R4.9, R2.8: HUD 2 pinned by its tab stays shown across the restart.
         if run.shown("2") != Some(true) {

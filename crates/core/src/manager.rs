@@ -542,6 +542,8 @@ impl<D: Driver> Manager<D> {
         let from = self.events.len().saturating_sub(200);
         serde_json::json!({
             "hudWindow": self.spot.map(|(r, _)| store::kept(r)),
+            // The Dock's bar the HUD window's spot was last worked out from (R10.1); none, no Dock.
+            "dock": self.dock_seen.map(store::kept),
             "modeOpen": self.mode_open,
             "modeWaits": self.mode_open && self.mode_waits,
             "hovered": self.hovered.map(|h| h.to_string()),

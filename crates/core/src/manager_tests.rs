@@ -980,6 +980,15 @@ fn the_hud_window_follows_the_dock() {
         m.driver().hud_window,
         Some((Rect::new(1376.0, 722.0, 64.0, 108.0), false))
     );
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(
+        (r["hudWindow"].clone(), r["dock"].clone()),
+        (
+            serde_json::json!([1376.0, 722.0, 64.0, 108.0]),
+            serde_json::json!([100.0, 830.0, 1340.0, 70.0])
+        ),
+        "the report has the spot and the Dock it was worked out from"
+    );
 }
 
 /// The Dock along the bottom of the fake's display, and the room it keeps there.
