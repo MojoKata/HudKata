@@ -2,8 +2,9 @@
 //! the app, TextEdit and Finder as the apps whose windows become HUDs, and the keys and mouse pressed
 //! as a person would (synthetic events through the HID event tap). What came of each step is read
 //! from the windows themselves, through Accessibility, and from the state HudKata writes for the
-//! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
-//! folder given (or `results`), as `huds.json`. Exits with 1 if a check failed.
+//! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`, or `skip` and why for one not run, a
+//! check before it having failed; what was seen goes to the results folder given (or `results`), as
+//! `huds.json`. Exits with 1 if a check failed.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -175,6 +176,13 @@ mod mac {
             self.passed &= passed;
             self.seen
                 .push(json!({ "check": what, "passed": passed, "seen": detail }));
+        }
+
+        /// A check not run, as the one before it failed and left it nothing to start from: why.
+        fn skip(&mut self, what: &str, why: &str) {
+            println!("skip {what}: {why}");
+            self.seen
+                .push(json!({ "check": what, "passed": Value::Null, "skipped": why }));
         }
 
         fn state(&self) -> Value {
@@ -810,37 +818,84 @@ mod mac {
         );
 
         // R6.3: on another Space, a HUD left in view there is put away; its sector clicked here slides it
-        // in and takes the user to its Space (R6.3.1, R6.3.2).
+        // in and takes the user to its Space (R6.3.1, R6.3.2). Each step runs only from the state the
+        // one before it left: a click on HUD 1's sector while it is in view slides it out, hiding
+        // TextEdit for the steps after.
         activate("TextEdit");
-        run.bind(code::UP, "1");
-        sleep(800);
+        let bound = run.bind(code::UP, "1")
+            && run.until(|r| {
+                matches!((frame(text), rect(&r.hud("1")["frame"])), (Some(f), Some(k)) if near(f, k))
+            });
+        run.check(
+            "↑ binds it again as HUD 1, docked",
+            bound,
+            json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+        );
         let spaces = hudkata_macos::missioncontrol::add();
+        let two = spaces.is_ok_and(|n| n >= 2);
         run.check(
             "a second Space, made through Mission Control",
-            spaces.is_some_and(|n| n >= 2),
-            json!(spaces),
+            two,
+            json!(format!("{spaces:?}")),
         );
-        if spaces.is_some_and(|n| n >= 2) {
+        const WENT: &str = "Mission Control goes to the second Space";
+        const AWAY: &str = "on the second Space, HUD 1 is put away";
+        const SECTOR: &str = "its sector slides it in, on its Space";
+        if !two {
+            for what in [WENT, AWAY, SECTOR] {
+                run.skip(what, "no second Space");
+            }
+        } else {
+            let first = hudkata_macos::missioncontrol::active_space();
             let went = hudkata_macos::missioncontrol::go(1);
-            let away = run.until(|r| r.shown("1") == Some(false));
             run.check(
-                "on the second Space, HUD 1 is put away",
-                went && away,
-                run.hud("1"),
+                WENT,
+                went.is_ok(),
+                json!({
+                    "went": format!("{went:?}"),
+                    "from": first,
+                    "now": hudkata_macos::missioncontrol::active_space(),
+                }),
             );
-            if let Some(spot) = rect(&run.state()["hudWindow"]) {
+            let away = went.is_ok() && run.until(|r| r.shown("1") == Some(false));
+            if went.is_err() {
+                run.skip(AWAY, "Mission Control didn't go to the second Space");
+                run.skip(SECTOR, "not on the second Space");
+            } else if !away {
+                run.check(AWAY, false, run.hud("1"));
+                run.skip(
+                    SECTOR,
+                    "HUD 1 wasn't put away: a click on its sector would slide it out",
+                );
+            } else if let Some(spot) = rect(&run.state()["hudWindow"]) {
+                run.check(AWAY, true, run.hud("1"));
                 synth::click(mid(spot));
-                run.until(|r| r.state()["modeOpen"] == true);
+                let opened = run.until(|r| r.state()["modeOpen"] == true);
                 let corner = (spot.x + spot.w, spot.y + spot.h);
                 let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
                 let (rm, am) = rings::layout(count)[0].middle();
                 synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
-                let back = run.until(|r| r.shown("1") == Some(true))
-                    && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+                let back = opened
+                    && run.until(|r| r.shown("1") == Some(true))
+                    && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0))
+                    && run.until(|_| hudkata_macos::missioncontrol::active_space() == first);
                 run.check(
-                    "its sector slides it in, on its Space",
+                    SECTOR,
                     back,
-                    json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+                    json!({
+                        "modeOpened": opened,
+                        "hud": run.hud("1"),
+                        "window": format!("{:?}", frame(text)),
+                        "space": hudkata_macos::missioncontrol::active_space(),
+                        "itsSpace": first,
+                    }),
+                );
+            } else {
+                run.check(AWAY, true, run.hud("1"));
+                run.check(
+                    SECTOR,
+                    false,
+                    json!({ "why": "no HUD window", "state": run.state() }),
                 );
             }
         }
