@@ -205,6 +205,26 @@ fn the_picker_stays_for_the_mouse() {
     assert!(m.driver().picker.is_none() && m.picking().is_none());
 }
 
+/// R10.6: "As it closes, the focus goes back to the HUD's window, if the HUD is shown": closed by
+/// Enter, the picker hands the keyboard back to the HUD's app, after it has closed. (That HudKata
+/// keeps none of it then is the macOS driver's part, which only the end-to-end test sees.)
+#[test]
+fn the_picker_closed_gives_the_keyboard_back_to_the_huds_window() {
+    let (mut m, note, _) = setup();
+    press(&mut m, Key::Up);
+    assert_eq!(m.driver().keyboard_app(), Some(US), "the picker has it");
+    let from = m.driver().calls.len();
+    m.handle(Event::PickerKey(KeyPress::plain(Key::Return)));
+    let calls = &m.driver().calls[from..];
+    assert!(m.driver().picker.is_none(), "closed");
+    assert!(
+        calls.iter().any(|c| *c == format!("activate {TEXT}")),
+        "TextEdit activated: {calls:?}"
+    );
+    assert_eq!(m.driver().keyboard_app(), Some(TEXT));
+    assert_eq!(m.driver().focused_window(TEXT), Some(note));
+}
+
 /// R10.6: an id's key or click gives the HUD that id; a taken one can't be picked.
 #[test]
 fn the_picker_changes_the_id() {

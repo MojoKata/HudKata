@@ -454,6 +454,15 @@ mod mac {
             closed,
             run.state()["picking"].clone(),
         );
+        // R10.6: "As it closes, the focus goes back to the HUD's window, if the HUD is shown": the
+        // keyboard too, none of it kept by HudKata (in the Intel VM, Dec 25, it kept it until HUD
+        // mode next closed).
+        let back = run.until(|_| windows::keyboard_app() == Some(text));
+        run.check(
+            "Return closes the picker; the keyboard is back with TextEdit",
+            back,
+            json!({ "keyboardApp": who(windows::keyboard_app()), "textEdit": text }),
+        );
 
         // R3.2: its id slides it out (its app hidden, its only window) and in again.
         let out = run.press_id(1, false) && run.until(|_| windows::app_hidden(text));
