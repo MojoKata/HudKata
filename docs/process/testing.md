@@ -125,14 +125,22 @@ its `ci` job is the one check the master branch requires.
 - **`unit`,** on Linux and macOS: the format (`cargo fmt --check`), the lints (`cargo clippy`, its
   warnings failing) and the unit tests; on Linux, the coverage, the scripts' own tests and the
   requirements' report above. Its Mac runs are on macOS 26, Apple silicon and Intel (see `ci`).
-  The Apple silicon runs of `unit` and `macos` go to the owner's own Mac, a fresh macOS 26 VM for
-  each job with the same grants, when the repository's variable `HUDKATA_MAC_RUNNER` is
-  `self-hosted` (`scripts/mac-runner.sh`; DEVELOP.md, "A Mac of your own as CI's Mac runner").
-- **`macos`,** the end-to-end tests on macOS 26 on an Apple silicon runner, and on an Intel one the
-  same job without them, as GitHub's Intel image doesn't grant Accessibility (Dec 22; what only a
-  real Intel Mac shows is on #48's checklist); each packages its own `.dmg` (`-arm64`, `-x86_64`)
-  for the `dev` draft. The Apple silicon image grants Accessibility and
-  Screen Recording to `/bin/bash` and the runner's agent, so each is started straight from a step.
+  Each Mac's runs of `unit` and `macos` go to a Mac of the owner's own, a fresh macOS 26 VM for
+  each job with the same grants, when build-mojo's routing action, which `tested` runs from the
+  `build-mojo/` submodule, sends them there (`tested`'s `mac` and `mac_intel`): on a trusted run,
+  for each Mac that HudKata's projects file in
+  [MojoKata/build-mojo](https://github.com/MojoKata/build-mojo), `projects/hudkata.json`, lists,
+  read from build-mojo's master as the run goes. The routing is static, with no switch: while a
+  listed Mac is down its jobs wait for it, until it's taken out of the file's `macs`. The
+  repository's variables `HUDKATA_MAC_RUNNER`, `HUDKATA_MAC_RUNNER_INTEL` and `HUDKATA_MAC_TRUSTED`
+  are no longer read (`mac/runner.sh`, in build-mojo; DEVELOP.md, "A Mac of your own as CI's Mac
+  runner").
+- **`macos`,** the end-to-end tests on macOS 26, on Apple silicon and on Intel, where the Mac grants
+  Accessibility and Screen Recording: GitHub's Apple silicon image and the owner's VMs on either
+  Mac do, GitHub's Intel image doesn't, so there the same job runs without them (Dec 22; what only a
+  real Intel Mac shows is on #48's checklist). Each packages its own `.dmg` (`-arm64`, `-x86_64`)
+  for the `dev` draft. Those Macs grant Accessibility and Screen Recording to `/bin/bash` and the
+  runner's agent, so each is started straight from a step.
   They check what came of what they did (the window moved, the still's size, HudKata refusing
   to start beside HudKata-POC and stepping aside when it starts); what they measured
   (times, pixels) is kept as the run's `macos-results` and fails nothing, as it varies with the
@@ -221,19 +229,21 @@ its `ci` job is the one check the master branch requires.
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
-  Dec 22). But while the owner's Mac takes the Apple silicon jobs, a pull request that changes Mac
-  code waits for them: when `HUDKATA_MAC_RUNNER` is `self-hosted` as `ci` runs and this run's Apple
-  silicon jobs went to the owner's Mac (`tested`'s `mac`), `unit (macos-26)` and
-  `macos (macos-26)` must pass, Intel's passing or given no runner. Mac code is `ci_gate.py`'s
-  `MAC_CODE`: `crates/macos/`, the app's macOS-only sources (`crates/app/src/mac*.rs`, the files
-  gated `#[cfg(target_os = "macos")]` whole) and its Mac tests (`crates/app/tests/huds.rs`,
-  `one_at_a_time.rs`), the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
-  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`) and `scripts/mac-runner.sh`. `tested`
-  finds the files a pull request changes (`git diff --name-only` of the merge against its base, its
-  first parent, in its checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
+  Dec 22). But when the owner's Mac took one Mac's jobs, a pull request that changes Mac code
+  waits for them: when this run's Apple silicon jobs went to the owner's Mac (`tested`'s `mac`,
+  their runs-on holding `self-hosted`), `unit (macos-26)` and `macos (macos-26)` must pass, Intel's
+  passing or given no runner, and cancelled ones fail it; and the same for Intel, by `tested`'s
+  `mac_intel`, `unit (macos-26-intel)` and `macos (macos-26-intel)` passing. When the owner's Macs
+  took both, both must pass. Mac code is
+  `ci_gate.py`'s `MAC_CODE`: `crates/macos/`, the app's macOS-only sources
+  (`crates/app/src/mac*.rs`, the files gated `#[cfg(target_os = "macos")]` whole), its Mac tests
+  (`crates/app/tests/huds.rs`, `one_at_a_time.rs`) and the `.dmg`'s packaging (`packaging/package.sh`, `Info.plist`,
+  `dmg_art.py`, `dmg_settings.py`, `fix-mac-wont-open.txt`). `tested` finds the files a pull
+  request changes (`git diff --name-only` of the merge against its base, its first parent, in its
+  checkout) and answers in its output `mac_code` (`ci_gate.py mac-code`),
   which `ci` passes to the gate; when git can't say, it counts as Mac code. A run `tested` passed
   (`true`) still passes before the gate. If master's Mac job gets no runner, its run is started again by hand
-  (`workflow_dispatch`), or the owner's Mac takes the Apple silicon jobs (above). On a pull
+  (`workflow_dispatch`), or the owner's Macs take its jobs (above). On a pull
   request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
   failed run keeps none, so the run after it runs in full.
 

@@ -119,6 +119,22 @@ impl MacDriver {
         NSRunningApplication::runningApplicationWithProcessIdentifier(app)
     }
 
+    /// HudKata's hold on the keyboard let go, as the focus goes to another app: every hand-back of
+    /// the focus activates that app (R10.6, R10.5, R4.10). A panel of HudKata's left key keeps the
+    /// keys from the app activated, though that app is in front: AppKit makes another panel key as
+    /// one is ordered out (the id picker closing on Enter, say), and activating an app already in
+    /// front doesn't end it (in the Intel VM, Dec 25, it held the keyboard 107 seconds, until HUD
+    /// mode next closed). Not while HUD mode, the id picker or the rolodex is open: each holds the
+    /// keyboard while it is (R10.2, R10.6, R10.7).
+    fn resign_keyboard(&self) {
+        if self.hud_window.is_open() || self.picker.is_open() || self.rolodex.is_open() {
+            return;
+        }
+        if let Some(w) = NSApplication::sharedApplication(self.mtm).keyWindow() {
+            w.resignKeyWindow();
+        }
+    }
+
     /// `w`'s entry in the window server's list of windows on the screen: by the number it had, or, if
     /// that one isn't there (an app may show another for it), by its frame.
     fn listed(&self, w: WindowRef) -> Option<Listed> {
@@ -173,6 +189,7 @@ impl Driver for MacDriver {
             .map(|a| a.processIdentifier())
     }
     fn activate(&mut self, app: Pid) {
+        self.resign_keyboard();
         if let Some(a) = Self::running(app) {
             a.activateWithOptions(NSApplicationActivationOptions::empty());
         }

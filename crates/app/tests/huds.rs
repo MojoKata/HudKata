@@ -2,8 +2,9 @@
 //! the app, TextEdit and Finder as the apps whose windows become HUDs, and the keys and mouse pressed
 //! as a person would (synthetic events through the HID event tap). What came of each step is read
 //! from the windows themselves, through Accessibility, and from the state HudKata writes for the
-//! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
-//! folder given (or `results`), as `huds.json`. Exits with 1 if a check failed.
+//! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`, or `skip` and why for one not run, a
+//! check before it having failed; what was seen goes to the results folder given (or `results`), as
+//! `huds.json`. Exits with 1 if a check failed.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -65,9 +66,85 @@ mod mac {
         let _ = Command::new("osascript").args(["-e", script]).status();
     }
 
+    /// What `script` printed, trimmed; none if it failed.
+    fn osascript_out(script: &str) -> Option<String> {
+        let out = Command::new("osascript")
+            .args(["-e", script])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    /// The Dock's edge and size as they were before the test changed them, put back once: by
+    /// [`DockAsWas::restore`], or as it is dropped, a check failing or the test panicking.
+    struct DockAsWas {
+        edge: String,
+        size: f64,
+        restored: bool,
+    }
+
+    impl DockAsWas {
+        const PREFS: &str = "tell application \"System Events\" to tell dock preferences to";
+
+        /// The Dock as it is now; none if System Events doesn't say.
+        fn read() -> Option<Self> {
+            let edge = osascript_out(&format!("{} get screen edge", Self::PREFS))?;
+            let size = osascript_out(&format!("{} get dock size", Self::PREFS))?
+                .replace(',', ".")
+                .parse()
+                .ok()?;
+            ["bottom", "left", "right"]
+                .contains(&edge.as_str())
+                .then_some(Self {
+                    edge,
+                    size,
+                    restored: false,
+                })
+        }
+
+        fn set(edge: &str, size: f64) {
+            osascript(&format!("{} set dock size to {size}", Self::PREFS));
+            osascript(&format!("{} set screen edge to {edge}", Self::PREFS));
+        }
+
+        fn restore(&mut self) {
+            if !self.restored {
+                Self::set(&self.edge, self.size);
+                self.restored = true;
+            }
+        }
+    }
+
+    impl Drop for DockAsWas {
+        fn drop(&mut self) {
+            self.restore();
+        }
+    }
+
     fn activate(app: &str) {
         osascript(&format!("tell application \"{app}\" to activate"));
         sleep(600);
+    }
+
+    /// Who process `pid` is: its app's bundle id and name, as AppKit has them, and its process name
+    /// (`proc_name`), for a check's details where a pid alone says nothing.
+    fn who(pid: Option<i32>) -> Value {
+        let Some(pid) = pid else {
+            return Value::Null;
+        };
+        let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
+        let mut name = [0u8; 256];
+        // SAFETY: room for the name, and its size.
+        let n = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+        let process = (n > 0).then(|| String::from_utf8_lossy(&name[..n as usize]).to_string());
+        json!({
+            "pid": pid,
+            "bundle": app.as_ref().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()),
+            "app": app.as_ref().and_then(|a| a.localizedName()).map(|b| b.to_string()),
+            "process": process,
+        })
     }
 
     fn frame(pid: i32) -> Option<Rect> {
@@ -118,6 +195,13 @@ mod mac {
             self.passed &= passed;
             self.seen
                 .push(json!({ "check": what, "passed": passed, "seen": detail }));
+        }
+
+        /// A check not run, as the one before it failed and left it nothing to start from: why.
+        fn skip(&mut self, what: &str, why: &str) {
+            println!("skip {what}: {why}");
+            self.seen
+                .push(json!({ "check": what, "passed": Value::Null, "skipped": why }));
         }
 
         fn state(&self) -> Value {
@@ -207,6 +291,31 @@ mod mac {
             synth::prefix();
             id_key(n);
             self.until(|r| r.shown(&n.to_string()) == Some(shown))
+        }
+
+        /// HUD 1 given back by ⌫ (R2.5), checked as `what`. ⌫ gives back the HUD of the window that
+        /// had the keyboard as HUD mode opened, so TextEdit is activated first and its having the
+        /// keyboard waited for; ⌫ isn't sent if it doesn't get it (in the Intel VM, Dec 25, the
+        /// keyboard was elsewhere after Mission Control, HudKata saw no prefix, and ⌫ did nothing).
+        fn give_back(&mut self, what: &str, text: i32) -> bool {
+            let before = who(windows::keyboard_app());
+            activate("TextEdit");
+            let focused = self.until(|_| windows::keyboard_app() == Some(text));
+            let given = focused && {
+                synth::prefix();
+                synth::key(code::DELETE, NONE);
+                self.until(|r| r.hud("1").is_null())
+            };
+            let detail = json!({
+                "textEditHasTheKeyboard": focused,
+                "hud": self.hud("1"),
+                "keyboardAppBefore": before,
+                "keyboardApp": who(windows::keyboard_app()),
+                "textEdit": text,
+                "events": self.state()["events"],
+            });
+            self.check(what, given, detail);
+            given
         }
 
         /// The focused window bound by `arrow` as HUD `id`, the picker closed.
@@ -344,6 +453,15 @@ mod mac {
             "Return closes the picker",
             closed,
             run.state()["picking"].clone(),
+        );
+        // R10.6: "As it closes, the focus goes back to the HUD's window, if the HUD is shown": the
+        // keyboard too, none of it kept by HudKata (in the Intel VM, Dec 25, it kept it until HUD
+        // mode next closed).
+        let back = run.until(|_| windows::keyboard_app() == Some(text));
+        run.check(
+            "Return closes the picker; the keyboard is back with TextEdit",
+            back,
+            json!({ "keyboardApp": who(windows::keyboard_app()), "textEdit": text }),
         );
 
         // R3.2: its id slides it out (its app hidden, its only window) and in again.
@@ -640,22 +758,62 @@ mod mac {
             run.hud("1"),
         );
 
-        // R10.1: the HUD window follows the Dock.
+        // R10.1: the HUD window follows the Dock: on the right at its largest, so its bar reaches the
+        // corner on any display (centred at its size, it doesn't on 1920 x 1080), the HUD window is
+        // where `hud_window_spot` puts it for the Dock HudKata read, beside it; the Dock as it was,
+        // the HUD window is back.
         let before = rect(&run.state()["hudWindow"]);
-        osascript(
-            "tell application \"System Events\" to tell dock preferences to set screen edge to right",
-        );
-        let moved = run.within(10.0, |r| rect(&r.state()["hudWindow"]) != before);
-        let beside = rect(&run.state()["hudWindow"]);
-        osascript(
-            "tell application \"System Events\" to tell dock preferences to set screen edge to bottom",
-        );
-        let back = run.within(10.0, |r| rect(&r.state()["hudWindow"]) == before);
-        run.check(
-            "the HUD window follows the Dock, and back",
-            moved && back,
-            json!({ "before": format!("{before:?}"), "beside": format!("{beside:?}") }),
-        );
+        let main = hudkata_macos::virtualdisplay::frames()
+            .first()
+            .map(|(_, f)| *f);
+        let was = DockAsWas::read();
+        if let (Some(before), Some(main), Some(mut was)) = (before, main, was) {
+            let displays = [hudkata_core::places::Display {
+                key: "main".into(),
+                name: "main".into(),
+                frame: main,
+                usable: main,
+                scale: 1.0,
+            }];
+            // Where the HUD window should be for the Dock HudKata read: beside it, on the right.
+            let beside_it = |r: &Run| {
+                let dock = rect(&r.state()["dock"])?;
+                let (spot, flush) = hudkata_core::places::hud_window_spot(&displays, Some(dock));
+                (dock.h > dock.w && dock.x > main.x + main.w / 2.0 && !flush).then_some(spot)
+            };
+            DockAsWas::set("right", 1.0);
+            let moved = run.until(|r| {
+                matches!((beside_it(r), rect(&r.state()["hudWindow"])), (Some(e), Some(h)) if near(e, h))
+            });
+            let beside = json!({
+                "hudWindow": run.state()["hudWindow"],
+                "dock": run.state()["dock"],
+                "expected": format!("{:?}", beside_it(&run)),
+            });
+            was.restore();
+            let back =
+                run.until(|r| rect(&r.state()["hudWindow"]).is_some_and(|h| near(h, before)));
+            run.check(
+                "the HUD window follows the Dock, and back",
+                moved && back,
+                json!({
+                    "before": format!("{before:?}"),
+                    "dockWas": { "edge": was.edge, "size": was.size },
+                    "beside": beside,
+                    "after": { "hudWindow": run.state()["hudWindow"], "dock": run.state()["dock"] },
+                }),
+            );
+        } else {
+            run.check(
+                "the HUD window follows the Dock, and back",
+                false,
+                json!({
+                    "why": "the HUD window's spot, the main display or the Dock's edge and size unread",
+                    "hudWindow": run.state()["hudWindow"],
+                    "main": format!("{main:?}"),
+                }),
+            );
+        }
 
         // R4.9, R2.8: HUD 2 pinned by its tab stays shown across the restart.
         if run.shown("2") != Some(true) {
@@ -695,7 +853,7 @@ mod mac {
                 "events": run.state()["events"],
                 "keys": run.state()["keys"],
                 "secureInput": secure_input(),
-                "keyboardApp": windows::keyboard_app(),
+                "keyboardApp": who(windows::keyboard_app()),
                 "textEdit": text,
             }),
         );
@@ -713,43 +871,107 @@ mod mac {
         );
 
         // R6.3: on another Space, a HUD left in view there is put away; its sector clicked here slides it
-        // in and takes the user to its Space (R6.3.1, R6.3.2).
+        // in and takes the user to its Space (R6.3.1, R6.3.2). Each step runs only from the state the
+        // one before it left: a click on HUD 1's sector while it is in view slides it out, hiding
+        // TextEdit for the steps after.
         activate("TextEdit");
-        run.bind(code::UP, "1");
-        sleep(800);
-        let spaces = hudkata_macos::missioncontrol::add();
+        let bound = run.bind(code::UP, "1")
+            && run.until(|r| {
+                matches!((frame(text), rect(&r.hud("1")["frame"])), (Some(f), Some(k)) if near(f, k))
+            });
+        run.check(
+            "↑ binds it again as HUD 1, docked",
+            bound,
+            json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+        );
+        let mut trace = hudkata_macos::missioncontrol::Trace::default();
+        let spaces = hudkata_macos::missioncontrol::add(&mut trace);
+        let two = spaces.is_ok_and(|n| n >= 2);
         run.check(
             "a second Space, made through Mission Control",
-            spaces.is_some_and(|n| n >= 2),
-            json!(spaces),
+            two,
+            json!({ "spaces": format!("{spaces:?}"), "seen": trace.seen }),
         );
-        if spaces.is_some_and(|n| n >= 2) {
-            let went = hudkata_macos::missioncontrol::go(1);
-            let away = run.until(|r| r.shown("1") == Some(false));
+        const WENT: &str = "Mission Control goes to the second Space";
+        const AWAY: &str = "on the second Space, HUD 1 is put away";
+        const SECTOR: &str = "its sector slides it in, on its Space";
+        if !two {
+            for what in [WENT, AWAY, SECTOR] {
+                run.skip(what, "no second Space");
+            }
+        } else {
+            // HudKata's own word of a Space changed (AppKit's notice of it), for the details.
+            let spaces_noted = |r: &Run| {
+                r.state()["events"].as_array().map_or(0, |e| {
+                    e.iter()
+                        .filter(|e| e.as_str() == Some("another Space"))
+                        .count()
+                })
+            };
+            let first = hudkata_macos::missioncontrol::active_space();
+            let noted = spaces_noted(&run);
+            let mut trace = hudkata_macos::missioncontrol::Trace::default();
+            let went = hudkata_macos::missioncontrol::go(1, &mut trace);
             run.check(
-                "on the second Space, HUD 1 is put away",
-                went && away,
-                run.hud("1"),
+                WENT,
+                went.is_ok(),
+                json!({
+                    "went": format!("{went:?}"),
+                    "from": first,
+                    "now": hudkata_macos::missioncontrol::active_space(),
+                    "hudKataNoted": { "before": noted, "after": spaces_noted(&run) },
+                    "keyboardApp": who(windows::keyboard_app()),
+                    "seen": trace.seen,
+                }),
             );
-            if let Some(spot) = rect(&run.state()["hudWindow"]) {
+            // Back on HUD 1's Space as the window server has it, if that is how the change was seen.
+            let by_id = went.is_ok_and(|w| w.by_space_id);
+            let away = went.is_ok() && run.until(|r| r.shown("1") == Some(false));
+            if went.is_err() {
+                run.skip(AWAY, "Mission Control didn't go to the second Space");
+                run.skip(SECTOR, "not on the second Space");
+            } else if !away {
+                run.check(AWAY, false, run.hud("1"));
+                run.skip(
+                    SECTOR,
+                    "HUD 1 wasn't put away: a click on its sector would slide it out",
+                );
+            } else if let Some(spot) = rect(&run.state()["hudWindow"]) {
+                run.check(AWAY, true, run.hud("1"));
                 synth::click(mid(spot));
-                run.until(|r| r.state()["modeOpen"] == true);
+                let opened = run.until(|r| r.state()["modeOpen"] == true);
                 let corner = (spot.x + spot.w, spot.y + spot.h);
                 let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
                 let (rm, am) = rings::layout(count)[0].middle();
                 synth::click((corner.0 + rm * am.cos(), corner.1 - rm * am.sin()));
-                let back = run.until(|r| r.shown("1") == Some(true))
-                    && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+                let back = opened
+                    && run.until(|r| r.shown("1") == Some(true))
+                    && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0))
+                    && (!by_id
+                        || run.until(|_| hudkata_macos::missioncontrol::active_space() == first));
                 run.check(
-                    "its sector slides it in, on its Space",
+                    SECTOR,
                     back,
-                    json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)) }),
+                    json!({
+                        "modeOpened": opened,
+                        "hud": run.hud("1"),
+                        "window": format!("{:?}", frame(text)),
+                        "space": hudkata_macos::missioncontrol::active_space(),
+                        "itsSpace": first,
+                    }),
+                );
+            } else {
+                run.check(AWAY, true, run.hud("1"));
+                run.check(
+                    SECTOR,
+                    false,
+                    json!({ "why": "no HUD window", "state": run.state() }),
                 );
             }
         }
 
-        // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display unplugged, the HUD docks on
-        // the main one; plugged back, it goes back.
+        // R4.1, R6.1, R6.5: a HUD on a second display keeps it; that display turned off, the HUD docks on
+        // the main one; on again, it goes back; let go at last, the HUD docks on the main one.
         let main = hudkata_macos::virtualdisplay::frames()
             .first()
             .map(|(_, f)| *f);
@@ -774,66 +996,136 @@ mod mac {
                     .first()
                     .map(|(_, f)| *f)
             };
-            let seen = run.within(10.0, |_| find().is_some());
+            let seen = run.until(|_| find().is_some());
             let sd = find();
             run.check("the second display is there", seen, json!({ "placed": placed, "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()) }));
             if let Some(sd) = sd {
-                sleep(2000);
-                synth::prefix();
-                synth::key(code::DELETE, NONE);
-                run.until(|r| r.hud("1").is_null());
-                activate("TextEdit");
+                // HudKata has the displays as they are once its HUD window is in the new corner, the
+                // second display's bottom right (it is right of the main one).
+                let corner = (sd.x + sd.w, sd.y + sd.h);
+                let seen_by_hudkata = run.until(|r| {
+                    rect(&r.state()["hudWindow"]).is_some_and(|h| {
+                        (h.x + h.w - corner.0).abs() < 1.0 && (h.y + h.h - corner.1).abs() < 1.0
+                    })
+                });
+                run.check(
+                    "HudKata sees it: the HUD window is in its corner",
+                    seen_by_hudkata,
+                    json!({ "corner": [corner.0, corner.1], "hudWindow": run.state()["hudWindow"] }),
+                );
+                // R2.5: HUD 1 given back, so the window binds afresh on the second display.
+                let given = run.give_back("⌫ gives HUD 1 back, for the second display", text);
                 if let Ok(w) = ax::Window::focused(text) {
                     let _ = w.set_position(sd.x + 100.0, sd.y + 100.0);
                 }
-                sleep(600);
-                let there = frame(text).is_some_and(|f| sd.intersects(f));
-                run.bind(code::UP, "1");
-                let on_second = run.hud("1")["display"] == "3456-1234-7";
+                let there = run.until(|_| frame(text).is_some_and(|f| sd.intersects(f)));
+                // Bound only from no HUD 1: one still there, ↑ would move it to the top, not bind.
+                let on_second = given && {
+                    run.bind(code::UP, "1");
+                    run.hud("1")["display"] == "3456-1234-7"
+                };
                 let f = frame(text);
-                run.check(
-                    "bound on the second display, it docks there",
-                    there && on_second && f.is_some_and(|f| f.x >= sd.x && f.y <= sd.y + 60.0),
-                    json!({ "second": format!("{sd:?}"), "hud": run.hud("1"), "window": format!("{f:?}") }),
-                );
-                let out = run.press_id(1, false);
-                let in_ = run.press_id(1, true)
-                    && run.until(|_| frame(text).is_some_and(|f| f.x >= sd.x));
-                run.check(
-                    "out and in, on the second display",
-                    out && in_,
-                    run.hud("1"),
-                );
+                let docked_there =
+                    there && on_second && f.is_some_and(|f| f.x >= sd.x && f.y <= sd.y + 60.0);
+                const BOUND: &str = "bound on the second display, it docks there";
+                if given {
+                    run.check(
+                        BOUND,
+                        docked_there,
+                        json!({ "second": format!("{sd:?}"), "moved": there, "hud": run.hud("1"), "window": format!("{f:?}") }),
+                    );
+                } else {
+                    run.check(
+                        BOUND,
+                        false,
+                        json!({ "why": "HUD 1 is still bound: ⌫ didn't give it back", "hud": run.hud("1") }),
+                    );
+                }
+                const OUT_IN: &str = "out and in, on the second display";
+                if docked_there {
+                    let out = run.press_id(1, false);
+                    let in_ = run.press_id(1, true)
+                        && run.until(|_| frame(text).is_some_and(|f| f.x >= sd.x));
+                    run.check(OUT_IN, out && in_, run.hud("1"));
+                } else {
+                    run.skip(OUT_IN, "HUD 1 isn't docked on the second display");
+                }
+                // Docked at the top of display `d`: on it, side to side, and at its top.
+                let at_top_of = |d: Option<Rect>| {
+                    matches!((frame(text), d), (Some(f), Some(d))
+                        if f.x >= d.x && f.x + f.w <= d.x + d.w + 1.0 && f.y <= d.y + 60.0)
+                };
+                // R6.5: the display turned off, as one unplugged is to the apps, and on again; let go
+                // only last, as nothing makes a display after it (`VirtualDisplay::disconnect`).
+                const OFF: &str = "its display turned off, it docks at the top of the main one";
+                const ON: &str = "plugged back, it goes back to it";
+                let off = if docked_there {
+                    let off = vd.disconnect();
+                    let moved = off.is_ok()
+                        && run.until(|r| r.hud("1")["edge"] == "top" && at_top_of(main_now()));
+                    run.check(
+                        OFF,
+                        off.is_ok() && moved,
+                        json!({
+                            "off": format!("{off:?}"),
+                            "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()),
+                            "hud": run.hud("1"),
+                            "window": format!("{:?}", frame(text)),
+                        }),
+                    );
+                    Some((off, moved))
+                } else {
+                    run.skip(OFF, "HUD 1 isn't docked on the second display");
+                    None
+                };
+                match off {
+                    // Turned off: on again, so it is let go on, as a display unplugged is; checked
+                    // only if HUD 1 left it.
+                    Some((Ok(()), moved)) => {
+                        let on = vd.reconnect();
+                        if moved {
+                            let back = on.is_ok()
+                                && run.until(|r| r.hud("1")["edge"] == "top" && at_top_of(find()));
+                            run.check(
+                                ON,
+                                back,
+                                json!({
+                                    "on": format!("{on:?}"),
+                                    "second": format!("{:?}", find()),
+                                    "hud": run.hud("1"),
+                                    "window": format!("{:?}", frame(text)),
+                                }),
+                            );
+                        } else {
+                            run.skip(ON, "HUD 1 didn't leave it when it was turned off");
+                        }
+                    }
+                    Some((Err(_), _)) => run.skip(ON, "it wasn't turned off: it is still active"),
+                    None => run.skip(ON, "HUD 1 isn't docked on the second display"),
+                }
+                const UNPLUGGED: &str = "its display unplugged, it docks on the main one";
+                let from_second = docked_there && at_top_of(find());
                 vd.unplug();
-                let moved = run.until(|_| match (frame(text), main_now()) {
-                    (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
-                    _ => false,
-                });
-                run.check(
-                    "its display unplugged, it docks on the main one",
-                    moved,
-                    json!(format!("{:?}", frame(text))),
-                );
-                if let Some(again) =
-                    hudkata_macos::virtualdisplay::VirtualDisplay::new(1600, 1000, 7)
-                {
-                    let m = main_now().unwrap_or(main);
-                    again.place(m.w as i32, 0);
-                    let back = run.until(|_| match (frame(text), find()) {
-                        (Some(f), Some(sd)) => f.x >= sd.x,
+                if from_second {
+                    let moved = run.until(|_| match (frame(text), main_now()) {
+                        (Some(f), Some(m)) => f.x >= m.x && f.x + f.w <= m.x + m.w + 1.0,
                         _ => false,
                     });
                     run.check(
-                        "plugged back, it goes back to it",
-                        back,
-                        json!(format!("{:?}", frame(text))),
+                        UNPLUGGED,
+                        moved,
+                        json!({
+                            "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()),
+                            "window": format!("{:?}", frame(text)),
+                        }),
                     );
-                    again.unplug();
-                    sleep(3000);
+                } else {
+                    run.skip(UNPLUGGED, "HUD 1 isn't docked on the second display");
                 }
-                synth::prefix();
-                synth::key(code::DELETE, NONE);
-                run.until(|r| r.hud("1").is_null());
+                // R2.5: HUD 1 given back, for the steps after, which bind it afresh.
+                if !run.hud("1").is_null() {
+                    run.give_back("⌫ gives HUD 1 back, after the second display", text);
+                }
             } else {
                 vd.unplug();
             }

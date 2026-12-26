@@ -150,222 +150,54 @@ does, `packaging/package.sh` (its header says what it needs).
 ## A Mac of your own as CI's Mac runner
 
 GitHub's Apple silicon runners (`macos-26`) are often not given, so the end-to-end tests rarely
-run. An Apple silicon Mac of your own can take those jobs: `scripts/mac-runner.sh` prepares a
-macOS 26 virtual machine on it with [Tart](https://tart.run) (Apple's Virtualization framework),
-from Cirrus Labs' Tahoe base image, the *golden VM*, and runs each job in a clone of it made for
-that job and deleted after it, with GitHub's runner in the clone registered for that one job. The
-VM has its own display, keyboard and permissions, so the tests' keys, clicks and screen recordings
-stay in it, and the Mac's own session is untouched but for the load. It takes the Apple silicon runs
-of `unit` and `macos` (`unit (macos-26)`, `macos (macos-26)`, the names `scripts/ci_gate.py`
-groups); the Intel runs and every other job stay on GitHub.
+run, and its Intel image (`macos-26-intel`) doesn't grant Accessibility, so on Intel they don't run
+at all. A Mac of the owner's can take either Mac's jobs instead: the runs of `unit` and `macos` on
+that Mac (`unit (macos-26)` and `macos (macos-26)`, or `unit (macos-26-intel)` and
+`macos (macos-26-intel)`, the names `scripts/ci_gate.py` groups), each in a fresh macOS 26 VM
+cloned for that job and deleted after it, with a just-in-time runner for that one job and no reach
+into the Mac's local network; every other job stays on GitHub. On the owner's Intel Mac, whose VMs
+grant Accessibility and Screen Recording as the Apple silicon ones do, `macos` runs the end-to-end
+tests too. The script that does it, `mac/runner.sh`, lives in its own repository,
+[MojoKata/build-mojo](https://github.com/MojoKata/build-mojo), whose
+[`mac/README.md`](https://github.com/MojoKata/build-mojo/blob/master/mac/README.md) says how to set
+up each Mac, what each step does, and its `--probe`, `--status`, `--stop` and `--remove`. It serves
+the projects of the MojoKata organization (its `BUILD_MOJO_ORG`, by default) that build-mojo's
+projects files list, HudKata among them, its runners the organization's.
 
-In Terminal on that Mac (macOS 26, logged in), with `gh` logged in as an admin of the repository:
+- **An Apple silicon Mac** runs the VMs with Tart, Softnet keeping them off the Mac's network; its
+  clones' runners are labelled `hudkata-mac`.
+- **An Intel Mac** runs them with VMware Fusion. Its clones are on a host-only network that the
+  Mac's own kernel NATs and filters (a pf anchor), in Softnet's place, so they reach GitHub but not
+  the Mac's local network or its own services (`mac/README.md`, "The network on Intel"); its
+  clones' runners are labelled `hudkata-mac-intel`.
 
-```sh
-scripts/mac-runner.sh            # set it up, or again after a change (its header says each step)
-scripts/mac-runner.sh --status   # the golden VM, the loop, its clone and runner, and the switch
-scripts/mac-runner.sh --stop     # the jobs back on GitHub's Macs, the loop and its clone gone
-scripts/mac-runner.sh --remove   # the same, then the golden VM, Softnet and the script's Tart gone
-scripts/mac-runner.sh --probe    # the golden VM set up (or the one there), then a clone checked
-```
+HudKata's CI sends its jobs there by build-mojo's routing action, which the `tested` job of
+`.github/workflows/ci.yml` runs from the `build-mojo/` submodule (the workflow's header says how;
+build-mojo's `README.md`, "The routing action"). The action reads HudKata's projects file,
+[`projects/hudkata.json`](https://github.com/MojoKata/build-mojo/blob/master/projects/hudkata.json),
+from build-mojo's `master` as each run goes: the Macs it lists (`macs`) take their jobs on a
+trusted run (a push to master, a run by hand by a login the file trusts, or a pull request by a
+trusted login from this repository or a trusted login's fork, its actor and triggering actor
+trusted too), and every other run's Mac jobs go to
+GitHub's own (`macos-26`, `macos-26-intel`); `tested`'s `mac` and `mac_intel` outputs carry where.
+It needs no repository variable, so a pull request from the owner's agent's fork reaches the
+owner's Macs too. The routing is static: there is no switch, so while a listed Mac is down (asleep,
+its loop stopped) its jobs wait for it, and GitHub fails them after a day; to send them to GitHub's
+meanwhile, that Mac comes out of the file's `macs` in build-mojo, for the runs that start after
+that. The repository's variables `HUDKATA_MAC_RUNNER`, `HUDKATA_MAC_RUNNER_INTEL` and
+`HUDKATA_MAC_TRUSTED`, which CI read before, are no longer read, and the owner deletes them. On a
+pull request that changes Mac code, the gate waits for the runs of each Mac whose jobs went to the
+owner's Mac, cancelled ones failing it; otherwise it lets either Mac's pass stand
+(`scripts/ci_gate.py`; testing.md, "CI").
 
-The script picks its tool by the Mac's chip: Tart on Apple silicon, VMware Fusion on an Intel Mac
-(below, "An Intel Mac"), and the rest the same on both.
-
-Tart, Softnet, the image (by its digest), GitHub's runner and rustup are pinned in the script and
-each download checked by its SHA-256. The golden VM grants Accessibility, Screen Recording and Apple
-Events as GitHub's image does, writing them to its TCC databases, which Cirrus Labs' image allows by
-having SIP off (if it ever doesn't, the script stops and says what to click, once, in the VM). It
-has GitHub's runner installed but none registered, and runs only while the script sets it up, then
-shuts down, so it never runs beside a clone (macOS lets a Mac run two macOS VMs at a time).
-
-**The loop**, a LaunchAgent of yours, `com.mojokata.hudkata.mac-runner`, from your login on and
-again whenever it stops, over and over: clones the golden VM (`tart clone`, to
-`hudkata-mac-job-<time>`) and starts it headless; once it has an IP and SSH (5 minutes each, else it
-didn't boot), asks GitHub for a just-in-time runner for one job (the REST API's
-["Create configuration for a just-in-time runner for a repository"](https://docs.github.com/en/rest/actions/self-hosted-runners#create-configuration-for-a-just-in-time-runner-for-a-repository):
-named as the clone, labelled `self-hosted`, `macOS`, `ARM64` and `hudkata-mac`, the default group)
-and puts its configuration in the clone over SSH, where a LaunchAgent in admin's GUI session starts
-the runner with it (`run.sh --jitconfig`); waits for that runner's one job, after which GitHub
-deregisters it; then deletes the runner on GitHub if it's still there, and stops and deletes the
-clone. A clone whose runner is online with no job for an hour (`HUDKATA_JIT_IDLE`, minutes) is
-replaced by a fresh one, and so is one whose job runs past an hour (`HUDKATA_JOB_LIMIT`), whose
-runner never comes online within 10 minutes, or goes offline for 5 (the Mac slept, say, and GitHub
-gave up on the job); a failure waits a minute more each time, up to 10. Its log is
-`~/.hudkata-mac-runner/loop.log`. Nothing a job does reaches a later one: the guard, the grants and
-everything else come from the golden VM each time, which no job runs in.
-
-**The runner updates itself** past its pin: when GitHub has a newer one, a clone's runner downloads
-it from GitHub and restarts on it before its job, a download the script's SHA-256 doesn't check, so
-the pin is only the version it starts from. The script leaves that on, as a runner kept back
-(`--disableupdate`) gets no jobs from GitHub once it is 30 days behind a release; but the golden VM
-keeps the pinned one, so until the pin is raised (and the script run again) every job pays for that
-download first. A newer runner's own programs (its Node.js) get no grants of their own; the jobs'
-`/bin/bash`, the LaunchAgent's program, has them.
-
-**The switch** is the repository's variable `HUDKATA_MAC_RUNNER`: `self-hosted` sends the jobs to
-the clones, and anything else, or none, to GitHub's `macos-26` (`.github/workflows/ci.yml`; GitHub
-has no fallback of its own). The script sets it once the loop's first runner is online, and `--stop`
-or `--remove` deletes it. **The watchdog**, a LaunchAgent of yours,
-`com.mojokata.hudkata.mac-runner.watchdog`, keeps it in step with the loop: every minute, and on
-waking, it deletes the variable while the loop isn't running or hasn't seen its runner online on
-GitHub in 10 minutes (more than a clone's start takes), and sets it again once both are (its log,
-`~/.hudkata-mac-runner/watchdog.log`), so a loop that's stuck sends the jobs back to GitHub's Macs
-within minutes rather than leaving them to wait a day. Set by hand, the watchdog puts it back: turn
-it off with `--stop`. A job that went to the clones before the watchdog saw the loop stuck waits for
-a runner (GitHub fails it after a day), and so does one started while the Mac sleeps, as the
-watchdog doesn't run then: cancel it, and on a pull request the gate lets the other Mac's pass
-stand, unless the pull request changes Mac code while the switch is still on, when it waits for
-Apple silicon's pass: run it again once the Mac is back (`scripts/ci_gate.py`; testing.md, "CI").
-
-**What it costs the Mac:** each job's cold start, a minute or two before its first step: the clone
-(seconds, as APFS copies on write), macOS booting and logging in, the runner registering, and the
-runner's update when the pin is behind; the job then installs the toolchain and restores its cache
-from GitHub as on GitHub's own runners. 4 CPUs and 8 GB of memory while a clone runs
-(`HUDKATA_VM_CPUS`, `HUDKATA_VM_MEMORY` in MB), busy only during a job. Disk: the golden VM, a
-100 GB disk (`HUDKATA_VM_DISK`) filled only as far as macOS and its tools fill it, plus one clone at
-a time, which takes only what its job writes (its toolchain, its build) and gives it back when it's
-deleted, on top of the image Tart keeps in `~/.tart` (about 27 GB to download, more on disk). The
-loop keeps the Mac from sleeping when idle (`caffeinate -i`; its display still sleeps;
-`HUDKATA_VM_AWAKE=0` lets the Mac sleep, and the jobs wait for it). A laptop's closed lid still
-sleeps it: `--stop` first, or the job running then is likely lost and the ones started meanwhile
-wait for it to wake. The size variables apply when the script runs; the disk only grows.
-
-**The network:** each clone, and the golden VM while it's set up, runs on Tart's
-[Softnet](https://github.com/openai/softnet), a packet filter between the VM and the Mac's network
-that by default lets the VM send only to globally routable IPv4 addresses and to the Mac's side of
-the VM network. Softnet filters by address, not by host name, and the hosts the jobs use (GitHub,
-its actions, artifact and cache storage, crates.io, `static.rust-lang.org`, PyPI) are served from
-CDNs' and clouds' shared ranges, so the policy can't be cut down to them. It keeps the VM off what
-isn't the internet instead: on top of that default, the VM may open no connection to the Mac but
-for DNS, which the Mac answers for it, nor to `10/8`, `172.16/12`, `192.168/16`, `169.254/16`,
-`100.64/10` (carrier-grade NAT, and Tailscale's addresses), multicast (`224/4`) or any of the
-Mac's own addresses, so no job reaches your local network, the Mac's own services or a tailnet;
-the Mac's SSH into it stays open. Softnet passes no IPv6 at all. It has to run as root to make the
-VM's network: the script installs it once, with your password for `sudo`, root's and set-user-ID in
-a folder of root's (`/usr/local/libexec/hudkata-softnet-<version>`), as Tart itself would, and the
-loop checks it (its owner, mode and SHA-256) before each clone. Softnet also shortens macOS's DHCP
-leases for VMs to 10 minutes, a setting of the Mac's.
-
-**The guards:** the runner is trusted to the owner alone, as `HUDKATA_MAC_TRUSTED` lists him: the
-logins `dongryphon` and `donclaudio777`, his agent's account, whose fork his pull requests come from
-(one setting: the script's `HUDKATA_MAC_TRUSTED`, space separated, which it writes to the golden
-VM's guard and, as a JSON array, to the repository's variable of the same name, which `ci.yml`
-reads). The workflow sends a job to the clones only in MojoKata/HudKata: on a push to master, a run
-by hand by a listed login, or a pull request by the repository's owner (author association `OWNER`)
-or by a listed login from a listed login's repository; an organization's member or a collaborator is
-not enough. An admin's approval before a fork's pull request runs is no barrier to count on:
-GitHub's default asks it only of a first-time contributor, and this repository's setting
-(`scripts/repo-admin.sh`) of anyone outside the organization. As a pull request runs its own copy of
-the workflow, the barrier is the runner's own check: its job-started hook, in the golden VM, which
-no job can change, fails any job that isn't `ci.yml`'s `unit` or `macos` of this repository under
-the same rule. A job runs as the clone's admin, with sudo, but with nothing of yours in it: no
-secrets but its own runner's one-job registration and what the workflow gives it, nothing left by
-the job before it, and only the network above. The VMs' SSH takes the script's own key alone
-(`~/.hudkata-mac-runner/id_ed25519`), its password and keyboard-interactive login turned off once
-that key is in, so the image's documented `admin`/`admin` gets no one in over the network.
-
-**Turning it off:** `scripts/mac-runner.sh --stop` (back on with `scripts/mac-runner.sh`), or
-`--remove` to take it all away; Tart itself stays if it was yours. The script records the golden VM
-it clones (`~/.hudkata-mac-runner/vm`) and configures, resizes, stops or deletes no other, stopping
-at a VM of that name it didn't make (`HUDKATA_VM` names another), and deletes only the clones and
-runners it made; `--remove` deletes the image from Tart's cache only if that clone pulled it, not
-one that was there already. A VM the script made before per-job clones, which ran every job in
-turn, is deleted and cloned again from the image the first time the new script sets up, and its one
-runner, `hudkata-mac`, deregistered.
-
-### An Intel Mac
-
-Tart can't run a macOS VM on an Intel Mac (Apple's Virtualization framework runs macOS guests only
-on Apple silicon), so there the script uses [VMware Fusion](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion),
-free from Broadcom, which runs macOS 26 (Tahoe) guests only on Intel. Everything but the tool is
-the same: the golden VM's setting up over SSH, the just-in-time runner, the guard, the grants, the
-loop and the watchdog. It doesn't take any jobs yet. The jobs it would take are the Intel ones
-(`macos-26-intel`), with its own switch, `HUDKATA_MAC_RUNNER_INTEL`, and its runners labelled `X64`
-and `hudkata-mac-intel`, but `ci.yml` doesn't read either yet. Fusion has no Softnet, so **its clones
-are not isolated from the Mac's local network or its own services**. Until a packet filter takes
-Softnet's place, setting it up stops once the golden VM is ready, the loop refuses to run a job on
-Fusion, and `--status` and `--probe` both say so. The guard would still refuse any job that isn't
-from this repository's trusted logins.
-
-What to install first, on the Intel Mac (macOS 26, 64 GB is room for two VMs):
-
-1. VMware Fusion, from Broadcom's support portal (a free Broadcom account), into `/Applications`
-   (`HUDKATA_FUSION_APP` names another place). Open it once, and give it the permissions it asks
-   for. The script doesn't install it, and stops without it, saying where to get it.
-2. Apple's installer for macOS 26: in Terminal, `softwareupdate --list-full-installers` lists them,
-   and `softwareupdate --fetch-full-installer --full-installer-version 26.x` (the newest 26 it
-   lists) puts *Install macOS Tahoe* in `/Applications` (`HUDKATA_MACOS_INSTALLER` names another).
-3. `gh`, logged in as an admin of the repository, as on Apple silicon.
-
-Then run `scripts/mac-runner.sh --probe` in Terminal. There is no pinned Intel image like Cirrus
-Labs', so the first time, the script makes the golden VM itself in `~/.hudkata-mac-runner/fusion`:
-
-- **An install image**, made from the installer with `createinstallmedia` (sudo asks for your
-  password, and macOS may ask to let Terminal reach a removable volume). It is a little larger than
-  the installer, and deleted once the golden VM is ready.
-- **A disk**, `HUDKATA_VM_DISK` GB (100 by default), set when it's made: once clones link to the VM
-  its disk can't grow.
-- **A `.vmx`** for macOS (guest type `darwin25-64`; `HUDKATA_FUSION_GUEST_OS=darwin24-64` if your
-  Fusion doesn't know it) of `HUDKATA_VM_CPUS` CPUs (4) and `HUDKATA_VM_MEMORY` MB (16384, so two VMs
-  fit in 64 GB). It is on Fusion's NAT, with no shared folders, drag and drop or clipboard.
-
-It then starts the VM in Fusion's window, for what Cirrus Labs' image templates did for Tart. You
-do this once, by hand, as the script prints it:
-
-1. At the installer's first screen, open Utilities > Terminal and type `csrutil disable` (SIP off,
-   so the grants can be written), then quit Terminal. In Disk Utility, erase the VMware disk as
-   APFS, named Macintosh HD, then install macOS Tahoe onto it.
-2. In Setup Assistant, create an account with the full name `admin`, the account name `admin` and
-   the password `admin`, the image's documented user on Apple silicon too. The script turns SSH by
-   password off once its key is in, and logs admin in by itself. Skip the Apple Account, and leave
-   FileVault off.
-3. In System Settings > General > Sharing, turn Remote Login on.
-4. From Fusion's menu, Virtual Machine > Install VMware Tools, and run its installer in the VM
-   (it's what tells Fusion the VM's IP). Allow its system software in System Settings > Privacy &
-   Security if asked, then restart the VM.
-
-The script waits up to 3 hours for the VM's SSH, then goes on by itself. Stopped, it leaves the VM
-running, and picks up from there when run again. Next it sets the VM up over SSH, as on Apple
-silicon:
-
-- passwordless sudo for admin
-- a check that FileVault is off
-- sleep and the screen lock off
-- the command line tools, from Apple's software update
-- python.org's Python (pinned by its SHA-256, as the macOS Python is too old for the packaging)
-- the Intel builds of rustup and GitHub's runner
-- the guard, the LaunchAgent and the grants
-
-Then it shuts the VM down from inside, detaches and deletes the install image, takes the snapshot
-`hudkata-ready` that each clone links to (`vmrun clone ... linked`: a clone takes only what its job
-writes), and records it as ready. A later `--probe` reuses it, and `scripts/mac-runner.sh` sets it
-up again.
-
-**What `--probe` reports**, a line for each step, `ok`, `FAIL` with what to do, or `WARN`:
-
-1. The Mac: its chip, macOS, the login session, and Fusion's version and `vmrun`.
-2. `gh`: an admin of the repository, by its own login. A FAIL here doesn't stop the probe, which
-   changes nothing on GitHub.
-3. The golden VM: ready from before, or set up as above.
-4. A clone of it, linked to the snapshot: cloned, started headless (`vmrun start ... nogui`), its
-   IP from VMware Tools (`vmrun getGuestIPAddress`) and its SSH, each within 5 minutes, by the
-   script's key and the golden VM's host key.
-5. In the clone: macOS 26 on `x86_64`, SIP off, admin logged in by itself, SSH by key alone, the
-   tools the jobs use, GitHub's runner with none registered, the guard, and the runner's
-   LaunchAgent in admin's GUI session.
-6. The 30 grants in each of TCC's two databases, and the grants as macOS applies them. A one-shot
-   LaunchAgent in admin's GUI session runs `/bin/bash`, as the runner's does, and asks for
-   Accessibility, Screen Recording and Apple Events to System Events.
-7. That the clone reaches GitHub.
-8. The network: `WARN`, not isolated, as above.
-9. The clone stopped (`vmrun stop ... hard`) and deleted (`vmrun deleteVM`).
-
-It ends with `ok the probe: every step ok`, or a `FAIL` and exit status 1. `--status` shows the
-golden VM (and whether it's waiting for you in its window), the network as not isolated, and
-`HUDKATA_MAC_RUNNER_INTEL`. `--remove` deletes the golden VM, its clones and the install image, and
-leaves Fusion, the installer and the trusted logins (`HUDKATA_MAC_TRUSTED`, the Apple silicon Mac's
-to delete). `--stop` and `--remove` touch only the Intel switch, never the Apple silicon Mac's.
+What the Mac jobs need is baked into the owner's Macs, so a job there doesn't download it each time:
+[`.build-mojo/project.json`](.build-mojo/project.json) names the toolchain (`rust-toolchain.toml`,
+so the version is written once). build-mojo's setup reads it from this repository's `master` when
+the owner runs `mac/runner.sh` (build-mojo's `README.md`, "Job needs"). A change to
+`rust-toolchain.toml` works at once: a job installs the toolchain the Mac doesn't have yet, only more
+slowly, until the owner runs `mac/runner.sh` again, which `--status` says. It lists no `cargo install`
+tools, as the Mac jobs install none (`cargo-llvm-cov` runs on Linux only); one a Mac job comes to
+install goes in its `cargo-install` too.
 
 ## The macOS proof of concept
 

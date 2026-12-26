@@ -183,6 +183,11 @@ impl Picker {
         self.panel.orderOut(None);
     }
 
+    /// Whether it is open.
+    pub fn is_open(&self) -> bool {
+        self.panel.isVisible()
+    }
+
     fn draw(&self, pieces: &[Piece], v: &PickerView, c: (f64, f64)) {
         let root = self.view.layer().expect("layer-backed");
         CATransaction::begin();

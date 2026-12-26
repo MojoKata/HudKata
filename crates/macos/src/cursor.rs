@@ -3,9 +3,11 @@
 //! private property "SetsCursorInBackground". There is no public way, so the calls are looked up at
 //! run time: a macOS without them only loses the cursor.
 
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 
 use objc2_core_foundation::{CFBoolean, CFString, CFType};
+
+use crate::private::symbol;
 
 /// Why the property wasn't set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,23 +32,10 @@ impl std::error::Error for CursorFailed {}
 type DefaultConnection = unsafe extern "C" fn() -> i32;
 type SetProperty = unsafe extern "C" fn(i32, i32, &CFString, &CFType) -> i32;
 
-const CORE_GRAPHICS: &CStr = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
-
-fn symbol(handle: *mut c_void, name: &CStr) -> Option<*mut c_void> {
-    // SAFETY: a valid handle from dlopen, and a NUL-terminated name.
-    let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
-    (!found.is_null()).then_some(found)
-}
-
 /// Lets this process set the cursor while it isn't the active app.
 pub fn allow_in_background() -> Result<(), CursorFailed> {
-    // SAFETY: loading a system framework this process already links.
-    let handle = unsafe { libc::dlopen(CORE_GRAPHICS.as_ptr(), libc::RTLD_NOW) };
-    if handle.is_null() {
-        return Err(CursorFailed::NotFound);
-    }
-    let default = symbol(handle, c"_CGSDefaultConnection").ok_or(CursorFailed::NotFound)?;
-    let set = symbol(handle, c"CGSSetConnectionProperty").ok_or(CursorFailed::NotFound)?;
+    let default = symbol(c"_CGSDefaultConnection").ok_or(CursorFailed::NotFound)?;
+    let set = symbol(c"CGSSetConnectionProperty").ok_or(CursorFailed::NotFound)?;
     // SAFETY: the two private calls' signatures, as the window server has had them for years.
     let (default, set) = unsafe {
         (

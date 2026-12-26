@@ -558,6 +558,11 @@ impl HudWindow {
         self.fit(false);
     }
 
+    /// Whether HUD mode is open.
+    pub fn is_open(&self) -> bool {
+        self.active
+    }
+
     /// Whether it has the keyboard: HUD mode, or the HUD window pressed.
     pub fn has_keyboard(&self) -> bool {
         self.active || self.panel.isKeyWindow()

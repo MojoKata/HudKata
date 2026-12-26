@@ -356,6 +356,11 @@ impl Rolodex {
         }
     }
 
+    /// Whether it is open.
+    pub fn is_open(&self) -> bool {
+        self.shown.is_some()
+    }
+
     /// Closes it.
     pub fn close(&mut self) {
         let Some(s) = self.shown.take() else { return };
