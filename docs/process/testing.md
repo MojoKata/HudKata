@@ -40,7 +40,9 @@ A piece that can only be shown working on a real Mac is shaped wrongly.
   and hopes. The one fixed wait shows that nothing happens: as short as the claim allows, then a
   check that nothing changed. A pause before a picture kept for a person (a pulse, a fade), which
   no check reads, says so. A wait before a step that isn't met says what it waited for, and the
-  check after the step says what came of it. Logic on a clock is tested by passing it times.
+  check after the step says what came of it. A key sent to a window waits for that window to hold
+  the keyboard: HUD mode's keys for HUD mode open and HudKata holding it, not a time after the
+  prefix. Logic on a clock is tested by passing it times.
 - **Names say the behavior,** as a sentence: `reversing_goes_back_from_where_it_is_in_the_time_left_in_proportion`.
 - **Fast.** A unit test runs in under 100 ms, and all of them in under 30 seconds, so they can run
   on every save.

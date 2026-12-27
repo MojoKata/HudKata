@@ -351,9 +351,42 @@ mod mac {
             ended
         }
 
+        /// HudKata's process, while it runs.
+        fn pid(&self) -> Option<i32> {
+            self.app.as_ref().map(|c| c.id() as i32)
+        }
+
+        /// Waits for HudKata to have the keyboard, before a key meant for it; whether it came. HUD
+        /// mode's keys reach it through the HUD window, and the id picker's through the picker, only
+        /// once that panel is key; Accessibility then names HudKata, as it names R4.7's key panel's
+        /// program. Not given it, the `wait` line says who has it.
+        fn keyed(&self, what: &str) -> bool {
+            let came = poll(CEILING, || {
+                self.pid().is_some() && windows::keyboard_app() == self.pid()
+            });
+            if !came {
+                println!(
+                    "wait {what} to have the keyboard: not within {CEILING} s, going on; it is {}'s, HudKata {:?}",
+                    who(windows::keyboard_app()),
+                    self.pid(),
+                );
+            }
+            came
+        }
+
+        /// The prefix, then HUD mode open with its HUD window holding the keyboard, waited for,
+        /// before a key HUD mode reads; whether both came. A key sent sooner goes to the app that
+        /// had the keyboard (run 52050720746, Intel: ⌫ just after a second display was added went to
+        /// TextEdit, and HUD mode closed on its pause).
+        fn mode(&self) -> bool {
+            synth::prefix();
+            waited("HUD mode to open", || self.state()["modeOpen"] == true)
+                && self.keyed("HUD mode's HUD window")
+        }
+
         /// HUD `n` in or out by its id in HUD mode; whether it came to be `shown`.
         fn press_id(&self, n: usize, shown: bool) -> bool {
-            synth::prefix();
+            self.mode();
             id_key(n);
             self.until(|r| r.shown(&n.to_string()) == Some(shown))
         }
@@ -365,13 +398,15 @@ mod mac {
         fn give_back(&mut self, what: &str, text: i32) -> bool {
             let before = who(windows::keyboard_app());
             let focused = activate("TextEdit");
+            let mut ready = false;
             let given = focused && {
-                synth::prefix();
+                ready = self.mode();
                 synth::key(code::DELETE, NONE);
                 self.until(|r| r.hud("1").is_null())
             };
             let detail = json!({
                 "textEditHasTheKeyboard": focused,
+                "hudModeHadTheKeyboard": ready,
                 "hud": self.hud("1"),
                 "keyboardAppBefore": before,
                 "keyboardApp": who(windows::keyboard_app()),
@@ -384,9 +419,11 @@ mod mac {
 
         /// The focused window bound by `arrow` as HUD `id`, the picker closed.
         fn bind(&self, arrow: u16, id: &str) -> bool {
-            synth::prefix();
+            self.mode();
             synth::key(arrow, NONE);
             let bound = self.until(|r| r.hud(id)["bound"] == true);
+            waited("the id picker to open", || self.state()["picking"] == id);
+            self.keyed("the id picker");
             synth::key(code::RETURN, NONE);
             self.until(|r| r.state()["picking"].is_null());
             bound
@@ -468,12 +505,11 @@ mod mac {
             !opened,
             run.state()["modeOpen"].clone(),
         );
-        synth::prefix();
-        let opened = run.until(|r| r.state()["modeOpen"] == true);
+        let opened = run.mode();
         run.check(
-            "Cmd, Cmd opens HUD mode",
+            "Cmd, Cmd opens HUD mode, its HUD window holding the keyboard",
             opened,
-            run.state()["events"].clone(),
+            json!({ "events": run.state()["events"], "keyboardApp": who(windows::keyboard_app()) }),
         );
 
         // R2.2: ↑ binds TextEdit's window, docked at once at the top, the picker on it.
@@ -513,6 +549,7 @@ mod mac {
             for_the_picture(600);
             run.shot("picker-b", area);
         }
+        run.keyed("the id picker");
         synth::key(code::RETURN, NONE);
         let closed = run.until(|r| r.state()["picking"].is_null());
         run.check(
@@ -586,7 +623,7 @@ mod mac {
         // R10.7: the prefix and TAB show the rolodex, HUD 1's card selected; Esc closes it, nothing
         // slid.
         run.settle();
-        synth::prefix();
+        run.mode();
         synth::key(code::TAB, NONE);
         let open = run.until(|r| {
             r.state()["rolodex"]["cards"] == json!(["1"]) && r.state()["rolodex"]["selected"] == "1"
@@ -776,7 +813,7 @@ mod mac {
             (code::DOWN, "bottom"),
             (code::UP, "top"),
         ] {
-            synth::prefix();
+            run.mode();
             synth::key(arrow, NONE);
             let moved = run.until(|r| {
                 r.hud("1")["edge"] == edge
@@ -948,7 +985,7 @@ mod mac {
 
         // R2.5: ⌫ gives it back, at the frame it had before.
         run.settle();
-        synth::prefix();
+        run.mode();
         synth::key(code::DELETE, NONE);
         let gone = run.until(|r| r.hud("1").is_null());
         let after = frame(text);
@@ -1226,7 +1263,7 @@ mod mac {
         run.bind(code::UP, "1");
         let closed = windows::focused_window(text).is_some_and(windows::close);
         let lost = closed && run.until(|r| r.hud("1")["bound"] == false);
-        synth::prefix();
+        run.mode();
         id_key(1);
         let said = |r: &Run| {
             r.state()["events"].as_array().is_some_and(|e| {
@@ -1254,7 +1291,7 @@ mod mac {
             || windows::keyboard_app() == Some(text),
         );
         run.settle();
-        synth::prefix();
+        run.mode();
         id_key(1);
         let found = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true))
             && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
@@ -1267,7 +1304,7 @@ mod mac {
         // R10.4: Esc slides out the focused HUD.
         run.settle();
         activate("TextEdit");
-        synth::prefix();
+        run.mode();
         synth::key(code::ESCAPE, NONE);
         let out = run.until(|r| r.shown("1") == Some(false));
         run.check(
@@ -1280,11 +1317,11 @@ mod mac {
         run.press_id(1, true);
         run.settle();
         activate("TextEdit");
-        synth::prefix();
+        run.mode();
         synth::key(code::DELETE, NONE);
         run.until(|r| r.hud("1").is_null());
         activate("TextEdit");
-        synth::prefix();
+        run.mode();
         synth::key(code::UP, NONE);
         run.until(|r| r.state()["picking"] == "1");
         let at = run.state()["pickerAt"]
@@ -1371,7 +1408,7 @@ mod mac {
                 && written(),
             json!({ "shownAgain": shown_again, "taken": taken, "events": events }),
         );
-        synth::prefix();
+        run.mode();
         synth::key(code::Q, CGEventFlags::MaskCommand);
         let ended = poll(CEILING, || {
             run.app
@@ -1502,7 +1539,7 @@ mod mac {
             up && quit && made,
             run.hud("9"),
         );
-        synth::prefix();
+        run.mode();
         id_key(9);
         let started = run.until(|_| pid_of("TextEdit").is_some());
         let slid = run.until(|r| r.hud("9")["bound"] == true && r.shown("9") == Some(true));
