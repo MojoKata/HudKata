@@ -190,7 +190,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Lints
-        run: cargo clippy --workspace --all-targets --test huds
+        run: cargo clippy --workspace --all-targets --test huds --test linux_huds
       - name: Unit tests
         run: cargo test --workspace
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
