@@ -159,12 +159,21 @@ mod mac {
         }
     }
 
-    /// `app` activated; whether it then has the keyboard, waited for.
+    /// `app` activated; whether it then has the keyboard, waited for. Not given it, the `wait` line
+    /// says who has it.
     fn activate(app: &str) -> bool {
         osascript(&format!("tell application \"{app}\" to activate"));
-        waited(&format!("{app} to have the keyboard"), || {
+        let came = poll(CEILING, || {
             pid_of(app).is_some_and(|p| windows::keyboard_app() == Some(p))
-        })
+        });
+        if !came {
+            println!(
+                "wait {app} to have the keyboard: not within {CEILING} s, going on; it is {}'s, {app} {:?}",
+                who(windows::keyboard_app()),
+                pid_of(app),
+            );
+        }
+        came
     }
 
     /// Whether the mouse is at `at`, as the window server has it: a move posted has arrived.
@@ -288,6 +297,15 @@ mod mac {
         /// [`Run::settled`], waited for before a step.
         fn settle(&self) -> bool {
             waited("every HUD's slide to arrive", || self.settled())
+        }
+
+        /// [`Run::settle`], then R4.7's early window past, before a step that moves the focus to see
+        /// a HUD answer: in the first `EARLY` after a slide arrives, the focus moving doesn't count,
+        /// by design. Its length is the app's own, counted from the arrival as seen here, which is
+        /// after the arrival itself.
+        fn past_early(&self) {
+            self.settle();
+            std::thread::sleep(hudkata_core::manager::EARLY);
         }
 
         /// A picture of the screen's area `(x, y, w, h)` (points from the main display's top left),
@@ -658,7 +676,7 @@ mod mac {
 
         // R4.7: in, then the focus leaving slides it out.
         run.press_id(1, true);
-        run.settle();
+        run.past_early();
         activate("Finder");
         let left = run.until(|r| r.shown("1") == Some(false));
         run.check("the focus leaving slides it out", left, run.hud("1"));
@@ -808,7 +826,7 @@ mod mac {
         activate("TextEdit");
         run.press_id(1, true);
         activate("TextEdit");
-        run.settle();
+        run.past_early();
         let me = std::env::current_exe().expect("this program");
         let panel = Command::new(me).args(["--key-panel", "4"]).spawn();
         let out = run.until(|r| r.shown("1") == Some(false));
@@ -1399,9 +1417,10 @@ mod mac {
             });
             match found {
                 Some(frame) => {
-                    // Its buttons take a click once it has the keyboard, its window key.
-                    waited("the Settings window to have the keyboard", || {
-                        windows::keyboard_app() == Some(pid)
+                    // Laid out and drawn once its buttons are there, as Accessibility (AccessKit)
+                    // has them: then a click on one takes.
+                    waited("the Settings window's Save and Discard", || {
+                        ax::shows(pid, "AXButton", "Save") && ax::shows(pid, "AXButton", "Discard")
                     });
                     Some((child, frame))
                 }
@@ -1433,8 +1452,6 @@ mod mac {
             json!(opened.as_ref().map(|(_, f)| [f.x, f.y, f.w, f.h])),
         );
         if let Some((mut child, f)) = opened {
-            // Its first frames drawn.
-            for_the_picture(1000);
             run.shot("settings", (f.x, f.y, f.w, f.h));
             synth::click(button(f, 1.0));
             let closed = closes(&mut child);
