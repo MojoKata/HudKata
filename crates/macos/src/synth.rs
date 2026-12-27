@@ -62,11 +62,16 @@ pub fn tap(key: u16) {
     }
 }
 
+/// A modifier tapped twice, at a person's pace.
+pub fn double_tap(key: u16) {
+    tap(key);
+    sleep(90);
+    tap(key);
+}
+
 /// The prefix: Cmd, Cmd.
 pub fn prefix() {
-    tap(code::CMD);
-    sleep(90);
-    tap(code::CMD);
+    double_tap(code::CMD);
     sleep(400);
 }
 
@@ -106,6 +111,13 @@ pub fn hover(at: (f64, f64)) {
     sleep(60);
     mouse(CGEventType::MouseMoved, at, CGMouseButton::Left);
     sleep(100);
+}
+
+/// Where the mouse is, as the window server has it (points from the main display's top left).
+pub fn mouse_at() -> Option<(f64, f64)> {
+    let e = CGEvent::new(None)?;
+    let p = CGEvent::location(Some(&e));
+    Some((p.x, p.y))
 }
 
 /// A right click at `at`.

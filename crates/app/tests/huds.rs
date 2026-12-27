@@ -3,8 +3,10 @@
 //! as a person would (synthetic events through the HID event tap). What came of each step is read
 //! from the windows themselves, through Accessibility, and from the state HudKata writes for the
 //! tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`, or `skip` and why for one not run, a
-//! check before it having failed; what was seen goes to the results folder given (or `results`), as
-//! `huds.json`. Exits with 1 if a check failed.
+//! check before it having failed, and `wait` for a step's start state not met in time, the test going
+//! on; what was seen goes to the results folder given (or `results`), as `huds.json`. Each step
+//! waits for the state it needs, never a set time (docs/process/testing.md, "The rules"). Exits with
+//! 1 if a check failed.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -58,7 +60,41 @@ mod mac {
             .ok()
     }
 
-    fn sleep(ms: u64) {
+    /// How often a wait looks again.
+    const POLL: Duration = Duration::from_millis(100);
+
+    /// Waits for `done`, looking every [`POLL`], up to `seconds`; whether it came.
+    fn poll(seconds: f64, mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs_f64(seconds);
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(POLL);
+        }
+        done()
+    }
+
+    /// Waits for `done` up to the ceiling, before a step that needs it; whether it came. One that
+    /// didn't come prints a `wait` line naming `what`, and the test goes on: the check after it says
+    /// what came of the step.
+    fn waited(what: &str, done: impl FnMut() -> bool) -> bool {
+        let came = poll(CEILING, done);
+        if !came {
+            println!("wait {what}: not within {CEILING} s, going on");
+        }
+        came
+    }
+
+    /// A "nothing happens" check's watch (docs/process/testing.md, "The rules"): how long it gives
+    /// what mustn't come to show, before it looks. Each caller says what it watches for.
+    fn watch(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    /// Time for a picture kept for a person to look at, never read by a check: what it shows
+    /// (a pulse, a fade) has no state of its own to wait on.
+    fn for_the_picture(ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
 
@@ -123,9 +159,17 @@ mod mac {
         }
     }
 
-    fn activate(app: &str) {
+    /// `app` activated; whether it then has the keyboard, waited for.
+    fn activate(app: &str) -> bool {
         osascript(&format!("tell application \"{app}\" to activate"));
-        sleep(600);
+        waited(&format!("{app} to have the keyboard"), || {
+            pid_of(app).is_some_and(|p| windows::keyboard_app() == Some(p))
+        })
+    }
+
+    /// Whether the mouse is at `at`, as the window server has it: a move posted has arrived.
+    fn mouse_is_at(at: (f64, f64)) -> bool {
+        synth::mouse_at().is_some_and(|(x, y)| (x - at.0).abs() < 1.0 && (y - at.1).abs() < 1.0)
     }
 
     /// Who process `pid` is: its app's bundle id and name, as AppKit has them, and its process name
@@ -225,18 +269,25 @@ mod mac {
 
         /// Waits for `done`, polling, up to `seconds`; whether it came.
         fn within(&self, seconds: f64, mut done: impl FnMut(&Self) -> bool) -> bool {
-            let end = Instant::now() + Duration::from_secs_f64(seconds);
-            while Instant::now() < end {
-                if done(self) {
-                    return true;
-                }
-                sleep(100);
-            }
-            done(self)
+            poll(seconds, || done(self))
         }
 
         fn until(&self, done: impl FnMut(&Self) -> bool) -> bool {
             self.within(CEILING, done)
+        }
+
+        /// Every HUD where its slide or fade left it, shown or out of sight, none on its way: what a
+        /// step after a slide starts from.
+        fn settled(&self) -> bool {
+            self.state()["huds"].as_array().is_some_and(|h| {
+                h.iter()
+                    .all(|h| h["state"] == "shown" || h["state"] == "hidden")
+            })
+        }
+
+        /// [`Run::settled`], waited for before a step.
+        fn settle(&self) -> bool {
+            waited("every HUD's slide to arrive", || self.settled())
         }
 
         /// A picture of the screen's area `(x, y, w, h)` (points from the main display's top left),
@@ -275,15 +326,11 @@ mod mac {
             let _ = Command::new("kill")
                 .args(["-INT", &child.id().to_string()])
                 .status();
-            let end = Instant::now() + Duration::from_secs_f64(CEILING);
-            while Instant::now() < end {
-                if let Ok(Some(_)) = child.try_wait() {
-                    return true;
-                }
-                sleep(100);
+            let ended = poll(CEILING, || matches!(child.try_wait(), Ok(Some(_))));
+            if !ended {
+                let _ = child.kill();
             }
-            let _ = child.kill();
-            false
+            ended
         }
 
         /// HUD `n` in or out by its id in HUD mode; whether it came to be `shown`.
@@ -299,8 +346,7 @@ mod mac {
         /// keyboard was elsewhere after Mission Control, HudKata saw no prefix, and ⌫ did nothing).
         fn give_back(&mut self, what: &str, text: i32) -> bool {
             let before = who(windows::keyboard_app());
-            activate("TextEdit");
-            let focused = self.until(|_| windows::keyboard_app() == Some(text));
+            let focused = activate("TextEdit");
             let given = focused && {
                 synth::prefix();
                 synth::key(code::DELETE, NONE);
@@ -364,7 +410,7 @@ mod mac {
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         quit_app("TextEdit");
-        sleep(1000);
+        waited("TextEdit to quit", || pid_of("TextEdit").is_none());
         // Asked for a window (R2.4), TextEdit makes an untitled document, not its open panel.
         let _ = Command::new("defaults")
             .args([
@@ -379,10 +425,12 @@ mod mac {
             .args(["-a", "TextEdit"])
             .arg(&note)
             .status();
-        let Some(text) = (0..100).find_map(|_| {
-            sleep(100);
-            pid_of("TextEdit").filter(|p| frame(*p).is_some())
-        }) else {
+        let mut opened = None;
+        poll(CEILING, || {
+            opened = pid_of("TextEdit").filter(|p| frame(*p).is_some());
+            opened.is_some()
+        });
+        let Some(text) = opened else {
             println!("FAIL TextEdit didn't open");
             return 1;
         };
@@ -394,9 +442,8 @@ mod mac {
         activate("TextEdit");
 
         // R3.6: Option, Option isn't the prefix; Cmd, Cmd is.
-        synth::tap(code::OPTION);
-        sleep(90);
-        synth::tap(code::OPTION);
+        synth::double_tap(code::OPTION);
+        // A "nothing happens" check: it watches 1.5 s for HUD mode opening.
         let opened = run.within(1.5, |r| r.state()["modeOpen"] == true);
         run.check(
             "Option, Option doesn't open HUD mode",
@@ -444,7 +491,8 @@ mod mac {
             }
             let area = (cx - 200.0, cy - 200.0, 400.0, 400.0);
             run.shot("picker-a", area);
-            sleep(600);
+            // The pulse at another moment.
+            for_the_picture(600);
             run.shot("picker-b", area);
         }
         synth::key(code::RETURN, NONE);
@@ -485,7 +533,7 @@ mod mac {
                     .status();
             }
         };
-        sleep(600);
+        run.settle();
         tell(&run, json!({ "reduceMotion": true }));
         let reduced = run.until(|r| r.state()["reduceMotion"]["own"] == true);
         let faded = |r: &Run, how: &str| {
@@ -499,7 +547,7 @@ mod mac {
         };
         let out = run.press_id(1, false) && run.until(|_| windows::app_hidden(text));
         let faded_out = run.until(|r| faded(r, "out of the"));
-        sleep(600);
+        run.settle();
         let back = run.press_id(1, true) && run.until(|_| !windows::app_hidden(text));
         let faded_in = run.until(|r| faded(r, "in from the"));
         let again = frame(text);
@@ -519,13 +567,14 @@ mod mac {
 
         // R10.7: the prefix and TAB show the rolodex, HUD 1's card selected; Esc closes it, nothing
         // slid.
-        sleep(600);
+        run.settle();
         synth::prefix();
         synth::key(code::TAB, NONE);
         let open = run.until(|r| {
             r.state()["rolodex"]["cards"] == json!(["1"]) && r.state()["rolodex"]["selected"] == "1"
         });
-        sleep(500);
+        // The rolodex drawn, as it comes in.
+        for_the_picture(500);
         run.shot("rolodex", (0.0, 0.0, 1440.0, 900.0));
         synth::key(code::ESCAPE, NONE);
         let closed = run.until(|r| r.state()["rolodex"].is_null());
@@ -536,15 +585,17 @@ mod mac {
         );
 
         // R2.6, R4.9: the tab resizes it, centered on its edge; its own right edge doesn't.
-        sleep(800);
+        // Its frame there to grab: HUD 1 arrived, its frame drawn.
+        run.settle();
+        waited("HUD 1's frame to show", || run.hud("1")["framed"] == true);
         if let Some(w) = frame(text) {
             let tab = frame::frame(w, Edge::Top).tab;
             synth::drag(mid(tab), (mid(tab).0 + 40.0, mid(tab).1 + 30.0), 12);
-            sleep(600);
-            let after = frame(text);
-            let grew = after.is_some_and(|a| {
+            let grown = |a: Rect| {
                 (a.w - (w.w + 80.0)).abs() < 4.0 && (a.h - (w.h + 30.0)).abs() < 4.0 && a.y < 60.0
-            });
+            };
+            let grew = run.until(|_| frame(text).is_some_and(|a| grown(a)));
+            let after = frame(text);
             let centered =
                 after.is_some_and(|a| ((a.x + a.w / 2.0) - (w.x + w.w / 2.0)).abs() < 3.0);
             run.check(
@@ -558,7 +609,8 @@ mod mac {
                 (w.x + w.w + 61.0, w.y + w.h / 2.0),
                 10,
             );
-            sleep(800);
+            // A "nothing happens" check: it watches 800 ms for the window resizing.
+            watch(800);
             let after = frame(text);
             run.check(
                 "its own edge doesn't resize it",
@@ -586,7 +638,8 @@ mod mac {
             synth::click(mid(tab));
             let pinned = run.until(|r| r.hud("1")["pinned"] == true);
             activate("Finder");
-            sleep(1500);
+            // A "nothing happens" check: it watches 1.5 s, the focus gone, for HUD 1 sliding out.
+            watch(1500);
             let stays = run.shown("1") == Some(true);
             run.check(
                 "a click on its tab pins it; it stays as the focus leaves",
@@ -605,7 +658,7 @@ mod mac {
 
         // R4.7: in, then the focus leaving slides it out.
         run.press_id(1, true);
-        sleep(800);
+        run.settle();
         activate("Finder");
         let left = run.until(|r| r.shown("1") == Some(false));
         run.check("the focus leaving slides it out", left, run.hud("1"));
@@ -623,8 +676,9 @@ mod mac {
             let count = run.state()["huds"].as_array().map(|h| h.len()).unwrap_or(1);
             let (rm, am) = rings::layout(count)[0].middle();
             let one = (corner.0 + rm * am.cos(), corner.1 - rm * am.sin());
-            // R10.5: opened by a click, it waits past the pause.
-            sleep(6_000);
+            // R10.5: opened by a click, it waits past the pause. A "nothing happens" check: it
+            // watches 6 s, past the 5 s pause, for HUD mode closing.
+            watch(6_000);
             run.check(
                 "opened by a click, HUD mode waits past 5 s",
                 run.state()["modeOpen"] == true,
@@ -643,7 +697,8 @@ mod mac {
                 labeled,
                 json!({ "hovered": run.state()["hovered"], "hint": run.state()["hint"] }),
             );
-            sleep(700);
+            // The label drawn, as it fades in.
+            for_the_picture(700);
             run.shot("label", (corner.0 - 620.0, corner.1 - 620.0, 620.0, 620.0));
             synth::click(one);
             let in_ = run.until(|r| r.shown("1") == Some(true) && r.state()["modeOpen"] == false);
@@ -651,19 +706,22 @@ mod mac {
 
             // R10.5: opened by the prefix, the mouse onto the rings holds HUD mode open; the prefix
             // again closes it.
-            synth::hover((spot.x - 700.0, spot.y - 400.0));
-            sleep(300);
+            let away = (spot.x - 700.0, spot.y - 400.0);
+            synth::hover(away);
+            waited("the mouse away from the rings", || mouse_is_at(away));
             synth::prefix();
             let opened = run.until(|r| r.state()["modeOpen"] == true);
             synth::hover(one);
             let waits = run.until(|r| r.state()["modeWaits"] == true);
-            sleep(6_000);
+            // A "nothing happens" check: it watches 6 s, past the 5 s pause, for HUD mode closing.
+            watch(6_000);
             run.check(
                 "by the prefix, the mouse on the rings holds HUD mode open",
                 opened && waits && run.state()["modeOpen"] == true,
                 json!({ "modeOpen": run.state()["modeOpen"], "modeWaits": run.state()["modeWaits"] }),
             );
-            synth::hover((spot.x - 700.0, spot.y - 400.0));
+            synth::hover(away);
+            waited("the mouse away from the rings", || mouse_is_at(away));
             synth::prefix();
             let closed = run.until(|r| r.state()["modeOpen"] == false);
             run.check(
@@ -674,20 +732,25 @@ mod mac {
 
             // R10.5: the mouse resting where the rings come, not moving, doesn't hold HUD mode open.
             synth::hover(one);
-            sleep(300);
+            waited("the mouse where the rings come", || mouse_is_at(one));
             synth::prefix();
             let opened = run.until(|r| r.state()["modeOpen"] == true);
-            sleep(5_600);
+            let since = Instant::now();
+            let closed = run.until(|r| r.state()["modeOpen"] == false);
             run.check(
                 "the mouse resting where the rings come: HUD mode still closes after 5 s",
-                opened && run.state()["modeOpen"] == false,
-                json!({ "modeOpen": run.state()["modeOpen"], "modeWaits": run.state()["modeWaits"] }),
+                opened && closed,
+                json!({
+                    "modeOpen": run.state()["modeOpen"],
+                    "modeWaits": run.state()["modeWaits"],
+                    "closedAfter": since.elapsed().as_secs_f64(),
+                }),
             );
-            synth::hover((spot.x - 700.0, spot.y - 400.0));
+            synth::hover(away);
         }
 
         // R4.1, R10.4: the arrows move it to each edge.
-        sleep(800);
+        run.settle();
         activate("TextEdit");
         for (arrow, edge) in [
             (code::LEFT, "left"),
@@ -697,23 +760,30 @@ mod mac {
         ] {
             synth::prefix();
             synth::key(arrow, NONE);
-            let moved = run.until(|r| r.hud("1")["edge"] == edge);
+            let moved = run.until(|r| {
+                r.hud("1")["edge"] == edge
+                    && matches!((frame(text), rect(&r.hud("1")["frame"])), (Some(a), Some(b)) if near(a, b))
+            });
             let f = frame(text);
             let kept = rect(&run.hud("1")["frame"]);
             run.check(
                 &format!("{edge}: docked there"),
-                moved && matches!((f, kept), (Some(a), Some(b)) if near(a, b)),
+                moved,
                 json!({ "window": format!("{f:?}"), "kept": format!("{kept:?}") }),
             );
-            sleep(500);
+            run.settle();
         }
 
         // R5.2: a window with others in its app is parked in the corner, and back at its size.
+        let finder = pid_of("Finder");
+        let had = finder.map_or(0, |f| windows::windows(f).len());
         osascript("tell application \"Finder\" to make new Finder window");
         osascript("tell application \"Finder\" to make new Finder window");
-        sleep(1000);
+        waited("Finder's two new windows", || {
+            finder.is_some_and(|f| windows::windows(f).len() >= had + 2)
+        });
         activate("Finder");
-        if let Some(finder) = pid_of("Finder") {
+        if let Some(finder) = finder {
             let bound = run.bind(code::DOWN, "2");
             let docked = frame(finder);
             let out = run.press_id(2, false);
@@ -738,7 +808,7 @@ mod mac {
         activate("TextEdit");
         run.press_id(1, true);
         activate("TextEdit");
-        sleep(800);
+        run.settle();
         let me = std::env::current_exe().expect("this program");
         let panel = Command::new(me).args(["--key-panel", "4"]).spawn();
         let out = run.until(|r| r.shown("1") == Some(false));
@@ -859,7 +929,7 @@ mod mac {
         );
 
         // R2.5: ⌫ gives it back, at the frame it had before.
-        sleep(800);
+        run.settle();
         synth::prefix();
         synth::key(code::DELETE, NONE);
         let gone = run.until(|r| r.hud("1").is_null());
@@ -1153,7 +1223,7 @@ mod mac {
             lost && asked && given,
             run.hud("1"),
         );
-        sleep(800);
+        run.settle();
         let closed = windows::focused_window(text).is_some_and(windows::close);
         let _ = closed && run.until(|r| r.hud("1")["bound"] == false);
         let _ = Command::new("open")
@@ -1161,7 +1231,11 @@ mod mac {
             .arg(&note)
             .status();
         let reopened = run.until(|_| frame(text).is_some());
-        sleep(800);
+        waited(
+            "TextEdit, its document opened again, to have the keyboard",
+            || windows::keyboard_app() == Some(text),
+        );
+        run.settle();
         synth::prefix();
         id_key(1);
         let found = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true))
@@ -1173,7 +1247,7 @@ mod mac {
         );
 
         // R10.4: Esc slides out the focused HUD.
-        sleep(800);
+        run.settle();
         activate("TextEdit");
         synth::prefix();
         synth::key(code::ESCAPE, NONE);
@@ -1186,7 +1260,7 @@ mod mac {
 
         // R10.6: a click on an id's piece in the picker gives the HUD that id.
         run.press_id(1, true);
-        sleep(800);
+        run.settle();
         activate("TextEdit");
         synth::prefix();
         synth::key(code::DELETE, NONE);
@@ -1230,17 +1304,15 @@ mod mac {
             let _ = Command::new("kill")
                 .args(["-KILL", &child.id().to_string()])
                 .status();
-            let end = Instant::now() + Duration::from_secs_f64(CEILING);
-            while Instant::now() < end {
-                if let Ok(Some(_)) = child.try_wait() {
-                    return true;
-                }
-                sleep(100);
+            let ended = poll(CEILING, || matches!(child.try_wait(), Ok(Some(_))));
+            if !ended {
+                let _ = child.kill();
             }
-            let _ = child.kill();
-            false
+            ended
         });
-        sleep(600);
+        // A "nothing happens" check: it watches 600 ms, HudKata gone, for TextEdit coming back into
+        // view.
+        watch(600);
         run.check(
             "killed (SIGKILL) with HUD 5 out of sight, TextEdit stays hidden, written down",
             killed && windows::app_hidden(text) && written(),
@@ -1283,18 +1355,11 @@ mod mac {
         );
         synth::prefix();
         synth::key(code::Q, CGEventFlags::MaskCommand);
-        let ended = {
-            let end = Instant::now() + Duration::from_secs_f64(CEILING);
-            let mut done = false;
-            while Instant::now() < end && !done {
-                done = run
-                    .app
-                    .as_mut()
-                    .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))));
-                sleep(100);
-            }
-            done
-        };
+        let ended = poll(CEILING, || {
+            run.app
+                .as_mut()
+                .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))))
+        });
         let visible = run.until(|_| !windows::app_hidden(text));
         run.check(
             "Cmd+Q in HUD mode quits, bringing it back",
@@ -1324,17 +1389,22 @@ mod mac {
             let mut child = child.ok()?;
             let pid = child.id() as i32;
             let mut found = None;
-            let end = Instant::now() + Duration::from_secs_f64(CEILING);
-            while Instant::now() < end && found.is_none() {
+            poll(CEILING, || {
                 found = windows::windows(pid)
                     .into_iter()
                     .filter_map(windows::window)
                     .find(|w| w.title == "HudKata Settings")
                     .map(|w| w.frame);
-                sleep(200);
-            }
+                found.is_some()
+            });
             match found {
-                Some(frame) => Some((child, frame)),
+                Some(frame) => {
+                    // Its buttons take a click once it has the keyboard, its window key.
+                    waited("the Settings window to have the keyboard", || {
+                        windows::keyboard_app() == Some(pid)
+                    });
+                    Some((child, frame))
+                }
                 None => {
                     let _ = child.kill();
                     None
@@ -1350,15 +1420,11 @@ mod mac {
             )
         };
         let closes = |child: &mut Child| {
-            let end = Instant::now() + Duration::from_secs_f64(CEILING);
-            while Instant::now() < end {
-                if matches!(child.try_wait(), Ok(Some(_))) {
-                    return true;
-                }
-                sleep(100);
+            let closed = poll(CEILING, || matches!(child.try_wait(), Ok(Some(_))));
+            if !closed {
+                let _ = child.kill();
             }
-            let _ = child.kill();
-            false
+            closed
         };
         let opened = settings_window(&run, 0);
         run.check(
@@ -1367,7 +1433,8 @@ mod mac {
             json!(opened.as_ref().map(|(_, f)| [f.x, f.y, f.w, f.h])),
         );
         if let Some((mut child, f)) = opened {
-            sleep(1000);
+            // Its first frames drawn.
+            for_the_picture(1000);
             run.shot("settings", (f.x, f.y, f.w, f.h));
             synth::click(button(f, 1.0));
             let closed = closes(&mut child);
@@ -1378,7 +1445,6 @@ mod mac {
             );
         }
         if let Some((mut child, f)) = settings_window(&run, 1) {
-            sleep(1000);
             synth::click(button(f, 0.0));
             let closed = closes(&mut child);
             let written = std::fs::read_to_string(dir.join("settings.json")).ok();

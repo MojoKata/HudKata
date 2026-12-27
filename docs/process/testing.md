@@ -38,7 +38,9 @@ A piece that can only be shown working on a real Mac is shaped wrongly.
   ScreenCaptureKit's answer, a window moving) waits for the event or state that says it is done,
   under a generous ceiling, 30 seconds, that only a failure ever reaches; it never sleeps a set time
   and hopes. The one fixed wait shows that nothing happens: as short as the claim allows, then a
-  check that nothing changed. Logic on a clock is tested by passing it times.
+  check that nothing changed. A pause before a picture kept for a person (a pulse, a fade), which
+  no check reads, says so. A wait before a step that isn't met says what it waited for, and the
+  check after the step says what came of it. Logic on a clock is tested by passing it times.
 - **Names say the behavior,** as a sentence: `reversing_goes_back_from_where_it_is_in_the_time_left_in_proportion`.
 - **Fast.** A unit test runs in under 100 ms, and all of them in under 30 seconds, so they can run
   on every save.
