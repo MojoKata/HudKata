@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::ptr;
 
-use hudkata_core::driver::{Event, PickerView};
+use hudkata_core::driver::{Event, KeyHolder, PickerView};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::picker::{self, Piece, RADIUS, Shape};
@@ -138,6 +138,7 @@ pub struct Picker {
     mtm: MainThreadMarker,
     panel: Retained<KeyPanel>,
     view: Retained<PickerContent>,
+    _keyboard: panels::KeyWatch,
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
@@ -156,7 +157,13 @@ impl Picker {
         let view: Retained<PickerContent> = unsafe { msg_send![super(this), initWithFrame: r] };
         view.setWantsLayer(true);
         panel.setContentView(Some(&view));
-        Self { mtm, panel, view }
+        let keyboard = panels::watch_keyboard(&panel, KeyHolder::Picker);
+        Self {
+            mtm,
+            panel,
+            view,
+            _keyboard: keyboard,
+        }
     }
 
     /// Opens it on `v`.

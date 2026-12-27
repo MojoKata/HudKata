@@ -2,15 +2,21 @@
 //! the HUD window, the frames, the id picker, a notice. Those that take the keyboard (the HUD window
 //! in HUD mode, the picker) are [`KeyPanel`]s.
 
+use block2::RcBlock;
+use hudkata_core::driver::{Event, KeyHolder};
 use hudkata_core::geometry::Rect;
 use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSPanel, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
-use objc2_foundation::NSRect;
+use objc2_foundation::{
+    NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSOperationQueue, NSRect,
+};
 
+use crate::dispatch::post;
 use crate::displays;
 
 define_class!(
@@ -85,6 +91,34 @@ pub fn key_panel(mtm: MainThreadMarker, frame: Rect) -> Retained<KeyPanel> {
     setup(&p, false);
     p.setBecomesKeyOnlyIfNeeded(false);
     p
+}
+
+/// What AppKit's notices of `panel` becoming key and letting it go are watched by: kept as long as
+/// the panel.
+pub type KeyWatch = [Retained<ProtocolObject<dyn NSObjectProtocol>>; 2];
+
+/// `panel` taking the keyboard and letting it go told to the core as `holder`'s, for the report: a
+/// key meant for it reaches it only once it is key.
+pub fn watch_keyboard(panel: &KeyPanel, holder: KeyHolder) -> KeyWatch {
+    let watch = |name: &NSNotificationName, key: bool| {
+        let block = RcBlock::new(move |_n| post(Event::Keyboard(holder, key)));
+        // SAFETY: the notification and object are AppKit's; the block outlives nothing it holds.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(name),
+                Some(&*(panel as *const KeyPanel as *const AnyObject)),
+                Some(&NSOperationQueue::mainQueue()),
+                &block,
+            )
+        }
+    };
+    // SAFETY: AppKit's notification names, constants.
+    unsafe {
+        [
+            watch(objc2_app_kit::NSWindowDidBecomeKeyNotification, true),
+            watch(objc2_app_kit::NSWindowDidResignKeyNotification, false),
+        ]
+    }
 }
 
 /// A plain view with a layer, `size` points, to hold layers.

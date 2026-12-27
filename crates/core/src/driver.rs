@@ -222,6 +222,28 @@ pub enum Timer {
     Focus(u64),
 }
 
+/// One of HudKata's own panels that take the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyHolder {
+    /// The HUD window, in HUD mode (R10.4).
+    HudWindow,
+    /// The id picker (R10.6).
+    Picker,
+    /// The rolodex (R10.7).
+    Rolodex,
+}
+
+impl KeyHolder {
+    /// Its name in the report.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HudWindow => "hudWindow",
+            Self::Picker => "picker",
+            Self::Rolodex => "rolodex",
+        }
+    }
+}
+
 /// What the platform tells HudKata.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -274,6 +296,9 @@ pub enum Event {
     RolodexScroll(i32),
     /// The rolodex let the keyboard go: another window took it (R10.7).
     RolodexResigned,
+    /// One of HudKata's own panels took the keyboard (true) or let it go, as the platform says:
+    /// which one holds it, for the report. A key meant for it reaches it only then.
+    Keyboard(KeyHolder, bool),
     /// A watched window moved.
     Moved(WindowRef),
     /// A watched window resized.

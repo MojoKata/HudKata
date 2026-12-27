@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::ptr;
 
 use block2::RcBlock;
-use hudkata_core::driver::{Event, SectorView};
+use hudkata_core::driver::{Event, KeyHolder, SectorView};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::rings::{QUARTER, Sector};
@@ -342,6 +342,7 @@ pub struct HudWindow {
     flush: bool,
     active: bool,
     _observer: Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+    _keyboard: panels::KeyWatch,
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
@@ -396,6 +397,7 @@ impl HudWindow {
                 &block,
             )
         };
+        let keyboard = panels::watch_keyboard(&panel, KeyHolder::HudWindow);
         Self {
             mtm,
             panel,
@@ -409,6 +411,7 @@ impl HudWindow {
             flush: true,
             active: false,
             _observer: observer,
+            _keyboard: keyboard,
         }
     }
 

@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use block2::RcBlock;
-use hudkata_core::driver::Event;
+use hudkata_core::driver::{Event, KeyHolder};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::rolodex::{BACKDROP, Frames, Roll, Stage, Wheel, alpha, placed};
@@ -253,6 +253,7 @@ pub struct Rolodex {
     view: Retained<RolodexContent>,
     shown: Option<Rc<RefCell<Shown>>>,
     _observer: Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+    _keyboard: panels::KeyWatch,
 }
 
 impl Rolodex {
@@ -276,12 +277,14 @@ impl Rolodex {
                 &block,
             )
         };
+        let keyboard = panels::watch_keyboard(&panel, KeyHolder::Rolodex);
         Self {
             mtm,
             panel,
             view,
             shown: None,
             _observer: observer,
+            _keyboard: keyboard,
         }
     }
 
