@@ -4,3 +4,6 @@
 [submodule "agents"]
 	path = agents
 	url = https://github.com/EpiphanySoft/agents.git
+[submodule "build-mojo"]
+	path = build-mojo
+	url = https://github.com/MojoKata/build-mojo.git

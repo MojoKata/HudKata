@@ -254,3 +254,44 @@ pub fn children_frames(pid: libc::pid_t, role: &'static str) -> Result<Vec<Rect>
     }
     Ok(out)
 }
+
+/// Whether `pid` shows an element with `role` named `name` (its AXTitle or AXDescription), anywhere
+/// in its windows: looked for breadth first, at most 4000 elements, each call waiting half a second
+/// at most. For the end-to-end tests, to click a button once it is there.
+pub fn shows(pid: libc::pid_t, role: &str, name: &str) -> bool {
+    let text = |e: &AXUIElement, attr: &'static str| {
+        attribute(e, attr)
+            .ok()
+            .and_then(|v| v.downcast::<CFString>().ok())
+            .map(|s| s.to_string())
+    };
+    // SAFETY: any pid makes an element.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    // SAFETY: a timeout on this element only.
+    unsafe { app.set_messaging_timeout(0.5) };
+    let mut queue = std::collections::VecDeque::from([app]);
+    let mut seen = 0;
+    while let Some(e) = queue.pop_front() {
+        seen += 1;
+        if seen > 4000 {
+            return false;
+        }
+        if text(&e, "AXRole").as_deref() == Some(role)
+            && (text(&e, "AXTitle").as_deref() == Some(name)
+                || text(&e, "AXDescription").as_deref() == Some(name))
+        {
+            return true;
+        }
+        let Ok(children) = attribute(&e, "AXChildren") else {
+            continue;
+        };
+        let Ok(children) = children.downcast::<objc2_core_foundation::CFArray>() else {
+            continue;
+        };
+        // SAFETY: AXChildren is an array of elements.
+        let children: CFRetained<objc2_core_foundation::CFArray<AXUIElement>> =
+            unsafe { CFRetained::cast_unchecked(children) };
+        queue.extend(children.iter());
+    }
+    false
+}

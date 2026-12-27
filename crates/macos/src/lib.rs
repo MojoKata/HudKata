@@ -21,6 +21,7 @@ mod notice;
 mod overlay;
 pub mod panels;
 mod pickerui;
+mod private;
 mod rolodexui;
 pub mod still;
 pub mod synth;

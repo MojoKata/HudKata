@@ -10,7 +10,7 @@ HudKata is free software under the GPL, version 3 or later ([`LICENSE`](LICENSE)
 
 ## Shared configuration
 
-As in the other Kata projects, two submodules hold what the projects share; after cloning,
+As in the other Kata projects, three submodules hold what the projects share; after cloning,
 `git submodule update --init` fetches them.
 
 - `agents/` (EpiphanySoft/agents): the shared Claude configuration (hooks, walk thrus, review and
@@ -18,5 +18,8 @@ As in the other Kata projects, two submodules hold what the projects share; afte
 - `coworker/` (MojoKata/coworker): the coworker protocol, which lists what a machine needs for the
   builds and tests (`.coworker/deps.json`, written once there are builds and tests to need it) and
   what waits on a human.
+- `build-mojo/` (MojoKata/build-mojo): the script that makes the owner's Macs CI's Mac runners,
+  and the routing action by which CI sends its Mac jobs there (DEVELOP.md, "A Mac of your own as
+  CI's Mac runner").
 
 Each is pinned to a commit, and moves only by a commit here that says why.
