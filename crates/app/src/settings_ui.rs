@@ -3,8 +3,9 @@
 //!
 //! - **Settings:** the prefix (or none), and a modifier's side, each a dropdown, with R3.6's notes
 //!   on macOS (Ctrl's double tap is also Dictation's; secure input on hides the taps), starting at
-//!   login, Reduce motion (R9.1), and on macOS the permissions HudKata uses (R8.1), each with whether it has it
-//!   and a button to its place in System Settings.
+//!   login, Reduce motion (R9.1), and on macOS Diagnostic logging (R1.4), what it is its tooltip,
+//!   and the permissions HudKata uses (R8.1), each with whether it has it and a button to its place
+//!   in System Settings.
 //! - **HUDs:** the id picker, drawn as the real one is (`hudkata_core::picker`), to choose a HUD, and
 //!   that HUD's fields: its app, its window's title, edge, display (when there is more than one),
 //!   pin, its slide's duration (R4.3), the way it slides (R5.5), whether it slides out when the
@@ -850,7 +851,24 @@ impl Window {
         ui.add_space(12.0);
         self.motion(ui);
         ui.add_space(12.0);
+        if cfg!(target_os = "macos") {
+            self.logging(ui);
+            ui.add_space(12.0);
+        }
         self.permissions(ui);
+    }
+
+    /// R1.4: Diagnostic logging, on unless turned off: HudKata's log of what it does, which only
+    /// macOS keeps; what it is, its tooltip.
+    fn logging(&mut self, ui: &mut egui::Ui) {
+        let b = ui
+            .checkbox(&mut self.settings.diagnostic_logging, "Diagnostic logging")
+            .on_hover_text(
+                "HudKata keeps a log of what it does, window titles included, in \
+                 ~/Library/Logs/HudKata, to look at or send when something goes wrong. It never \
+                 leaves this Mac. Off, nothing more is written; what was written stays.",
+            );
+        self.places.push(("diagnosticLogging", b.rect));
     }
 
     // MARK: The HUDs tab
@@ -1521,6 +1539,12 @@ mod tests {
         assert!(!none(&settings, true, &rows));
         settings.reduce_motion = false;
         assert!(none(&settings, true, &rows), "undone");
+        settings.diagnostic_logging = false;
+        assert!(
+            !none(&settings, true, &rows),
+            "Diagnostic logging turned off"
+        );
+        settings.diagnostic_logging = true;
         assert!(!none(&settings, false, &rows), "Start at login turned off");
         rows[0].duration_ms = 0;
         assert!(!none(&settings, true, &rows), "a HUD's field");

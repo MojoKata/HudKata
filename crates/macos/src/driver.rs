@@ -25,6 +25,7 @@ use crate::cg::{self, Listed};
 use crate::dispatch::post;
 use crate::framing::Frames;
 use crate::hudwindow::HudWindow;
+use crate::log::Log;
 use crate::notice::Notice;
 use crate::overlay::Overlay;
 use crate::pickerui::Picker;
@@ -90,17 +91,27 @@ pub struct MacDriver {
     notice: Notice,
     /// The Settings window's process, while it runs (R7.2): one at a time.
     settings: Option<std::process::Child>,
+    /// What the manager notes, kept.
+    log: Log,
 }
 
 impl MacDriver {
     /// The driver, its settings file at `store`, the windows it has out of sight written down in
-    /// `out_of_sight` (R2.7).
-    pub fn new(mtm: MainThreadMarker, store: PathBuf, out_of_sight: PathBuf) -> Self {
+    /// `out_of_sight` (R2.7), what the manager notes printed, and appended to the diagnostic log at
+    /// `log` while `logging` (R1.4).
+    pub fn new(
+        mtm: MainThreadMarker,
+        store: PathBuf,
+        out_of_sight: PathBuf,
+        log: PathBuf,
+        logging: bool,
+    ) -> Self {
         Self {
             mtm,
             start: Instant::now(),
             store,
             out_of_sight,
+            log: Log::new(log, logging),
             numbers: HashMap::new(),
             pictures: HashMap::new(),
             scales: HashMap::new(),
@@ -113,6 +124,11 @@ impl MacDriver {
             notice: Notice::new(mtm),
             settings: None,
         }
+    }
+
+    /// The diagnostic log turned on or off, as the settings say (R1.4, R7.2).
+    pub fn set_logging(&mut self, on: bool) {
+        self.log.set_on(on);
     }
 
     fn running(app: Pid) -> Option<objc2::rc::Retained<NSRunningApplication>> {
@@ -160,6 +176,7 @@ impl Driver for MacDriver {
     }
     fn log(&mut self, text: &str) {
         println!("{text}");
+        self.log.line(text);
     }
     fn after(&mut self, delay: Duration, timer: Timer) {
         timers::after(delay.as_secs_f64(), move || {
@@ -476,7 +493,7 @@ impl Driver for MacDriver {
                 Some((PictureRef(self.next_picture), s.window))
             }
             Err(e) => {
-                println!("no picture: {e}");
+                self.log(&format!("no picture: {e}"));
                 None
             }
         }
@@ -491,7 +508,7 @@ impl Driver for MacDriver {
                 Some(PictureRef(self.next_picture))
             }
             Err(e) => {
-                println!("no picture on another Space: {e}");
+                self.log(&format!("no picture on another Space: {e}"));
                 None
             }
         }

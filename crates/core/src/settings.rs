@@ -1,6 +1,6 @@
 //! HudKata's own settings (R7.2), as the Settings window writes them, each file with one writer:
 //! `settings.json` (beside the HUDs' file, which is the running HudKata's), the prefix and its side,
-//! and Reduce motion, written by the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
+//! Reduce motion and Diagnostic logging, written by the Settings window alone and only read by HudKata; and the changes to HUDs asked for in the
 //! window, each save's in a file of its own in `requests/`, which HudKata takes (renames, reads and
 //! removes) and makes once: a launcher made (a HUD with no window yet, R2.4), the edge, the display
 //! and the pin as if chosen from a HUD's menu (R10.3), the rest (a slide's duration, sliding out when
@@ -15,7 +15,7 @@ use crate::prefix::{Modifier, PrefixKey, Side, Solo};
 use crate::slide::Edge;
 
 /// The settings.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     /// The prefix (R3.6): `cmd` (Super on Linux), `ctrl` or `option` (Alt on Linux) tapped twice;
@@ -31,6 +31,30 @@ pub struct Settings {
     /// whatever the system says; off, as the system's own setting says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reduce_motion: bool,
+    /// **Diagnostic logging** (R1.4): on, the default, HudKata keeps a log of what it does, window
+    /// titles included (on macOS, in `~/Library/Logs/HudKata`); off, it writes none. Written only
+    /// when off.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub diagnostic_logging: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            prefix: None,
+            prefix_side: None,
+            reduce_motion: false,
+            diagnostic_logging: true,
+        }
+    }
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(b: &bool) -> bool {
+    *b
 }
 
 /// A change to a HUD asked for in the Settings window. Each says what the HUD is to be, not what
@@ -248,6 +272,7 @@ mod tests {
             prefix: Some("option".into()),
             prefix_side: Some("left".into()),
             reduce_motion: false,
+            diagnostic_logging: true,
         };
         assert!(write(&written).contains(r#""prefixSide": "left""#));
         assert_eq!(read(&write(&written)), written);
@@ -330,6 +355,15 @@ mod tests {
         };
         assert!(write(&on).contains(r#""reduceMotion": true"#));
         assert_eq!(read(&write(&on)), on);
+        // R1.4: Diagnostic logging on unless turned off, and written only then.
+        assert!(s.diagnostic_logging && !write(&s).contains("diagnosticLogging"));
+        assert!(read("{}").diagnostic_logging, "on by default");
+        let off = Settings {
+            diagnostic_logging: false,
+            ..s.clone()
+        };
+        assert!(write(&off).contains(r#""diagnosticLogging": false"#));
+        assert_eq!(read(&write(&off)), off);
         assert_eq!(read("not json"), Settings::default());
         // The first Settings' file, with what is no longer kept here.
         let old = r#"{"prefix":"off","startAtLogin":true,"requests":[]}"#;
