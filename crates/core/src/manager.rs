@@ -774,6 +774,12 @@ impl<D: Driver> Manager<D> {
             Event::SectorMenu(id) => self.hud_menu(id),
             Event::TabClick(id) => self.tab_clicked(id),
             Event::TabGrab(id, on) => {
+                // Noted, so a drag that changed nothing says whether its press reached HudKata
+                // (run 52191682927: a resize by the tab that never came, and nothing to tell why).
+                self.note(format!(
+                    "HUD {id}'s tab {}",
+                    if on { "pressed" } else { "let go" }
+                ));
                 if on {
                     self.input_elsewhere(&format!("HUD {id}'s tab pressed"));
                 }

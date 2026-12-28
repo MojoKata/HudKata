@@ -162,8 +162,14 @@ mod mac {
     /// `app` activated; whether it then has the keyboard, waited for. Not given it, the `wait` line
     /// says who has it.
     fn activate(app: &str) -> bool {
+        activate_looking(app, || {})
+    }
+
+    /// [`activate`], calling `look` at each look of its wait.
+    fn activate_looking(app: &str, mut look: impl FnMut()) -> bool {
         osascript(&format!("tell application \"{app}\" to activate"));
         let came = poll(CEILING, || {
+            look();
             pid_of(app).is_some_and(|p| windows::keyboard_app() == Some(p))
         });
         if !came {
@@ -174,6 +180,45 @@ mod mac {
             );
         }
         came
+    }
+
+    /// Who has the keyboard, as Accessibility names its app and as AppKit names the frontmost app.
+    fn keyboard_seen() -> Value {
+        let front = objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|a| a.processIdentifier());
+        json!({ "accessibility": who(windows::keyboard_app()), "front": who(front) })
+    }
+
+    /// A probe of who has the keyboard as HudKata starts, printed as `probe` lines that no check
+    /// reads: right after it starts, Accessibility names no app as having the keyboard, and TextEdit
+    /// activated doesn't get it within 30 s (Dec 26, both Macs). Each look prints only a change,
+    /// with the time since the probe began.
+    struct KeyboardProbe {
+        since: Instant,
+        last: Value,
+    }
+
+    impl KeyboardProbe {
+        fn new(what: &str) -> Self {
+            let last = keyboard_seen();
+            println!("probe keyboard {what}: {last}");
+            Self {
+                since: Instant::now(),
+                last,
+            }
+        }
+
+        fn look(&mut self, what: &str) {
+            let now = keyboard_seen();
+            if now != self.last {
+                println!(
+                    "probe keyboard {what}, at {} ms: {now}",
+                    self.since.elapsed().as_millis()
+                );
+                self.last = now;
+            }
+        }
     }
 
     /// Whether the mouse is at `at`, as the window server has it: a move posted has arrived.
@@ -486,10 +531,16 @@ mod mac {
         };
         let original = frame(text).expect("TextEdit's window");
 
+        let mut probe = KeyboardProbe::new("before HudKata starts");
         run.start_app();
-        let started = run.until(|r| r.state() != Value::Null);
+        let started = run.until(|r| {
+            probe.look("as HudKata starts");
+            r.state() != Value::Null
+        });
+        probe.look("HudKata started");
         run.check("HudKata starts", started, json!(null));
-        activate("TextEdit");
+        activate_looking("TextEdit", || probe.look("TextEdit activated"));
+        probe.look("after TextEdit's activation");
 
         // R3.6: Option, Option isn't the prefix; Cmd, Cmd is.
         synth::double_tap(code::OPTION);
