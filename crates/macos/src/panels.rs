@@ -2,12 +2,14 @@
 //! the HUD window, the frames, the id picker, a notice. Those that take the keyboard (the HUD window
 //! in HUD mode, the picker) are [`KeyPanel`]s.
 
+use std::cell::Cell;
+
 use block2::RcBlock;
 use hudkata_core::driver::{Event, KeyHolder};
 use hudkata_core::geometry::Rect;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSPanel, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
@@ -24,16 +26,32 @@ define_class!(
     #[unsafe(super(NSPanel))]
     #[thread_kind = MainThreadOnly]
     #[name = "HudKataKeyPanel"]
-    /// A panel that takes the keyboard without making HudKata the active app.
+    #[ivars = KeyPanelIvars]
+    /// A panel that takes the keyboard without making HudKata the active app, while it may
+    /// ([`KeyPanel::may_take_keyboard`]).
     pub struct KeyPanel;
 
     impl KeyPanel {
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool {
-            true
+            self.ivars().may.get()
         }
     }
 );
+
+/// Whether a [`KeyPanel`] may take the keyboard now.
+pub struct KeyPanelIvars {
+    may: Cell<bool>,
+}
+
+impl KeyPanel {
+    /// Whether it may take the keyboard: a panel always on screen (the HUD window) may only while
+    /// it is meant to have it. Allowed always, AppKit gives it the keyboard on its own, as HudKata
+    /// starts and as another of its panels lets the keyboard go, with no one to type into it.
+    pub fn may_take_keyboard(&self, may: bool) {
+        self.ivars().may.set(may);
+    }
+}
 
 /// The level just below the Dock's: above every app's windows, parked ones too, below the Dock and
 /// the menu bar, as a real window is (A2.5).
@@ -83,7 +101,9 @@ pub fn panel(mtm: MainThreadMarker, frame: Rect, ignores_mouse: bool) -> Retaine
 /// A panel that can take the keyboard (R10.2, R10.6).
 pub fn key_panel(mtm: MainThreadMarker, frame: Rect) -> Retained<KeyPanel> {
     let r = displays::to_appkit(frame, displays::main_height(mtm));
-    let this = KeyPanel::alloc(mtm).set_ivars(());
+    let this = KeyPanel::alloc(mtm).set_ivars(KeyPanelIvars {
+        may: Cell::new(true),
+    });
     // SAFETY: NSPanel's designated initializer, on our subclass.
     let p: Retained<KeyPanel> = unsafe {
         msg_send![super(this), initWithContentRect: r, styleMask: style(), backing: NSBackingStoreType::Buffered, defer: false]

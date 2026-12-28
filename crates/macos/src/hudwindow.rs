@@ -353,6 +353,9 @@ impl HudWindow {
     /// The HUD window, not yet placed.
     pub fn new(mtm: MainThreadMarker) -> Self {
         let panel = panels::key_panel(mtm, Rect::new(0.0, 0.0, 64.0, 108.0));
+        // Always on screen, it takes the keyboard only in HUD mode (`open`): AppKit would otherwise
+        // give it the keyboard as HudKata starts, and as the picker or the rolodex lets it go.
+        panel.may_take_keyboard(false);
         let view: Retained<HudView> = {
             let this = HudView::alloc(mtm).set_ivars(HudIvars::default());
             // SAFETY: NSView's designated initializer.
@@ -542,6 +545,7 @@ impl HudWindow {
         self.fit(true);
         self.look(true, true);
         self.show_rings(&sectors);
+        self.panel.may_take_keyboard(true);
         self.panel.makeKeyAndOrderFront(None);
         self.panel.makeFirstResponder(Some(&self.view));
     }
@@ -554,6 +558,7 @@ impl HudWindow {
         self.active = false;
         self.look(false, true);
         self.hide_rings();
+        self.panel.may_take_keyboard(false);
         if self.panel.isKeyWindow() {
             self.panel.resignKeyWindow();
         }
