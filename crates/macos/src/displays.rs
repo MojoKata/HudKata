@@ -8,7 +8,9 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSRunningApplication, NSScreen};
 #[allow(deprecated)]
 use objc2_core_graphics::CGDisplayIsCaptured;
-use objc2_core_graphics::{CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber};
+use objc2_core_graphics::{
+    CGDisplayIsOnline, CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber,
+};
 use objc2_foundation::{NSNumber, NSRect, NSString};
 
 use crate::ax;
@@ -49,10 +51,21 @@ fn display_id(s: &NSScreen) -> u32 {
         .unwrap_or(0)
 }
 
-/// The displays, the main one first.
+/// The maker, model and serial the system answers for a display id that names no display.
+const NO_DISPLAY: (u32, u32, u32) = (u32::MAX, u32::MAX, u32::MAX);
+
+/// Whether a screen AppKit lists is still a display (R6.5): AppKit can go on listing a display some
+/// seconds after it is gone, its id no longer online and answering [`NO_DISPLAY`] (seen in the
+/// Intel VM, Dec 28, after a display was unplugged). A window an app puts there is out of sight.
+fn still_there(id: u32, numbers: (u32, u32, u32)) -> bool {
+    CGDisplayIsOnline(id) && numbers != NO_DISPLAY
+}
+
+/// The displays, the main one first. A screen AppKit lists whose display is gone is left out, so a
+/// window on it is on no display, and docks on the main one (R6.5); all are kept should none be left.
 pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
     let h = main_height(mtm);
-    NSScreen::screens(mtm)
+    let all: Vec<(Display, bool)> = NSScreen::screens(mtm)
         .iter()
         .map(|s| {
             let id = display_id(&s);
@@ -68,15 +81,24 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
             } else {
                 format!("{v:x}-{m:x}-{n:x}")
             };
-            Display {
+            let d = Display {
                 key,
                 name: s.localizedName().to_string(),
                 frame: to_ax(s.frame(), h),
                 usable: to_ax(s.visibleFrame(), h),
                 scale: s.backingScaleFactor(),
-            }
+            };
+            (d, still_there(id, (v, m, n)))
         })
-        .collect()
+        .collect();
+    if all.iter().any(|(_, there)| *there) {
+        all.into_iter()
+            .filter(|(_, t)| *t)
+            .map(|(d, _)| d)
+            .collect()
+    } else {
+        all.into_iter().map(|(d, _)| d).collect()
+    }
 }
 
 /// Whether an app has captured `d` (`CGDisplayIsCaptured`), as a game or a presentation may, so no

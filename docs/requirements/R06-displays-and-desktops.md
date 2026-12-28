@@ -43,4 +43,5 @@ display, is bound to it where it stands, with the notice.
 
 R6.5. **A display that goes away.** When a display is unplugged, its shown HUDs move to the same edge
 of the main display, and its HUDs that are out of sight come in there next time. Plugged back in,
-the display has its HUDs again.
+the display has its HUDs again. A display the system still lists for a while after it has gone counts
+as gone: a window an app opens where it was is docked on the main display (the owner, Dec 28).
