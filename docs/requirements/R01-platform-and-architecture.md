@@ -18,9 +18,14 @@ R1.4. **Local data.** HudKata keeps its settings (its HUDs: each one's id, edge,
 whether it is pinned, what knows its window again, R2.3, and the frame the window had before it was
 bound, R2.2) in one file in the platform's settings folder, written within 3 seconds of a change,
 and the list of windows it has out of sight (R2.7) beside it, written before each one goes. It keeps
-nothing else: no pictures (R8.4), no logs of what the user does. (What it does, window titles
-included, goes to its standard output, which is nowhere when it is opened as an app, for a
-developer running it from a terminal; there, Ctrl+C brings every window back and quits.)
+nothing else but its diagnostic log: no pictures (R8.4). What it does, window titles included, goes
+to its standard output (nowhere when it is opened as an app; for a developer running it from a
+terminal, where Ctrl+C brings every window back and quits), and on macOS to its diagnostic log as
+well, `~/Library/Logs/HudKata/hudkata.log`, each line after its local time, for the user to look at
+or send when something goes wrong; it never leaves the Mac. Past 4 MB the log is kept as
+`hudkata.1.log`, over the one kept before, and a new one started. It is on unless **Diagnostic
+logging** is turned off in the Settings window (R7.2); off, nothing more is written, and what was
+written stays (the owner, Dec 28).
 
 R1.5. **Distribution.**
 

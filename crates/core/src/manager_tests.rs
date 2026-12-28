@@ -4335,6 +4335,114 @@ fn early_a_move_counts_only_if_hudkata_made_it() {
     assert_eq!(state(&m, '1'), State::AnimatingOut, "HudKata's move counts");
 }
 
+/// HUD 1 out of sight, Finder's window focused, and HUD 1 sent in with its first `turned` asks for
+/// the focus turned down, as macOS may: shown, Finder still active.
+fn shown_turned_down(turned: usize) -> (Manager<Fake>, WindowRef, WindowRef) {
+    let (mut m, note, other) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().focus(OTHER, Some(other));
+    m.driver_mut().turn_down = turned;
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(m.driver().frontmost, Some(OTHER), "turned down");
+    (m, note, other)
+}
+
+fn activations(m: &Manager<Fake>) -> Vec<String> {
+    let calls = &m.driver().calls;
+    calls
+        .iter()
+        .filter(|c| c.starts_with("activate "))
+        .cloned()
+        .collect()
+}
+
+/// R4.7, R4.9: the focus asked for as a HUD comes in, turned down: while it is early, the HUD stays
+/// and its frame goes; once it is over, the focus is still where it was, so it is asked once more,
+/// and comes, the frame with it.
+#[test]
+fn a_focus_turned_down_is_asked_for_again_once_it_is_no_longer_early() {
+    let (mut m, _, _) = shown_turned_down(1);
+    // The raise told of, as macOS does: judged a quarter second later.
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 300);
+    assert!(hud(&m, '1').shown, "early: it stays");
+    assert!(
+        !m.driver().frames.contains_key(&id('1')),
+        "without the focus, no frame"
+    );
+    wait(&mut m, 400);
+    assert_eq!(m.driver().frontmost, Some(TEXT), "asked for again");
+    assert_eq!(
+        activations(&m),
+        [
+            format!("activate {TEXT}: turned down"),
+            format!("activate {TEXT}")
+        ]
+    );
+    wait(&mut m, 300);
+    assert!(hud(&m, '1').shown);
+    assert!(
+        m.driver().frames.contains_key(&id('1')),
+        "the frame back with the focus"
+    );
+    // Judged then, and never asked for again: the focus leaving now is the user's.
+    m.driver_mut().calls.clear();
+    m.driver_mut().focus(OTHER, None);
+    m.handle(Event::FocusMoved(TEXT));
+    // The keyboard looked at meanwhile sees it move too, and the quarter second runs from then.
+    wait(&mut m, 600);
+    assert_eq!(state(&m, '1'), State::AnimatingOut);
+    assert!(activations(&m).is_empty());
+}
+
+/// R4.7: the platform telling of nothing, the focus asked for is judged all the same once it is
+/// no longer early; turned down again, the focus has left the HUD, which slides out.
+#[test]
+fn a_focus_turned_down_twice_slides_it_out() {
+    let (mut m, _, _) = shown_turned_down(2);
+    assert!(m.driver().frames.contains_key(&id('1')), "as it arrived");
+    wait(&mut m, 700);
+    assert_eq!(state(&m, '1'), State::Shown, "asked for again");
+    assert_eq!(activations(&m).len(), 2);
+    wait(&mut m, 300);
+    assert_eq!(state(&m, '1'), State::AnimatingOut, "slid out");
+    assert!(!m.driver().frames.contains_key(&id('1')));
+    assert_eq!(
+        activations(&m),
+        vec![format!("activate {TEXT}: turned down"); 2],
+        "asked for twice, no more"
+    );
+}
+
+/// R4.7: the user's click on another window while it is early doesn't count then, but the HUD
+/// without the focus is judged once it is over, and slides out; what the user chose is never
+/// taken back by asking again.
+#[test]
+fn the_users_early_click_away_slides_it_out_once_it_is_no_longer_early() {
+    let (mut m, _, other) = setup();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().focus(OTHER, Some(other));
+    press(&mut m, Key::Char('1'));
+    assert_eq!(m.driver().frontmost, Some(TEXT));
+    m.driver_mut().calls.clear();
+    m.handle(Event::MouseDown(900.0, 600.0));
+    m.driver_mut().focus(OTHER, Some(other));
+    m.handle(Event::FocusMoved(TEXT));
+    wait(&mut m, 300);
+    assert!(hud(&m, '1').shown, "early: it stays");
+    wait(&mut m, 400);
+    assert_eq!(
+        state(&m, '1'),
+        State::AnimatingOut,
+        "judged once it is over"
+    );
+    assert!(activations(&m).is_empty(), "the user's choice stays");
+}
+
 /// R10.4, R4.6: Esc on a HUD on its way in sends it back out; on one on its way out, it goes already.
 #[test]
 fn esc_turns_a_hud_coming_in_back_and_leaves_one_going() {

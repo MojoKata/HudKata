@@ -34,7 +34,7 @@ use crate::toggle::{Act, Impulse, State, respond, way};
 /// A focus change settles in a quarter second (R3.3, R4.7).
 pub const SETTLE: Duration = Duration::from_millis(250);
 /// After a slide in or a change of Space, the focus moving doesn't count for this long, unless
-/// HudKata moved it (R4.7).
+/// HudKata moved it; it is judged once this is over (R4.7).
 pub const EARLY: Duration = Duration::from_millis(600);
 /// A moved window is put back once it has been still this long (R2.6, R5.2).
 pub const STILL: Duration = Duration::from_millis(400);
@@ -191,6 +191,10 @@ pub struct Hud {
     change_was_move: bool,
     size_before: (f64, f64),
     settle: u64,
+    /// Where the focus was as HudKata asked for it for this HUD on its arrival, while the HUD hasn't
+    /// had it since, until the focus is first judged after [`EARLY`]: still there then, the ask was
+    /// turned down, and is made once more (R4.7).
+    focus_asked_from: Option<Option<WindowRef>>,
     keyboard_had: Option<Pid>,
     frame_lowered: Option<bool>,
     /// The app in full screen its display had as it last slid in, that it slid in over (R6.4).
@@ -236,6 +240,7 @@ impl Hud {
             change_was_move: false,
             size_before: (0.0, 0.0),
             settle: 0,
+            focus_asked_from: None,
             keyboard_had: None,
             frame_lowered: None,
             over_full_screen: None,
@@ -1670,6 +1675,7 @@ impl<D: Driver> Manager<D> {
             self.take_picture(i)
         };
         self.hide_frame(i);
+        self.huds[i].focus_asked_from = None;
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
         let layer = self.huds[i].layer;
@@ -1966,8 +1972,13 @@ impl<D: Driver> Manager<D> {
             .huds
             .iter()
             .any(|h| h.asked > asked && matches!(h.state(), State::Shown | State::AnimatingIn));
+        self.huds[i].focus_asked_from = None;
         if !later {
+            let from = self.focused_now();
             self.give_focus(w, app);
+            if !self.has_focus(i) {
+                self.huds[i].focus_asked_from = Some(from);
+            }
         }
         let there = here || self.wait_in_view(i, 2.5);
         let layer = self.huds[i].layer;
@@ -1986,6 +1997,13 @@ impl<D: Driver> Manager<D> {
             (true, true) => self.decorate(i, Some(true)),
             (true, false) => self.hide_frame(i),
             (false, _) => self.decorate(i, None),
+        }
+        if !later {
+            // The focus asked for is judged once the early time is over, whether or not the
+            // platform tells of it moving (R4.7); by the settle number it has, so a focus move
+            // waiting to be judged still is.
+            let g = self.huds[i].settle;
+            self.judge_after_early(i, g);
         }
         self.watch_keyboard();
         self.apply_pending(i);
@@ -3234,6 +3252,10 @@ impl<D: Driver> Manager<D> {
         if !self.huds[i].shown || self.huds[i].window.is_none() {
             return;
         }
+        if self.has_focus(i) {
+            // The focus asked for came: where it goes from here is the user's.
+            self.huds[i].focus_asked_from = None;
+        }
         if !self.in_view(i) {
             self.hide_frame(i);
         } else if !self.early(i) && !self.has_keyboard() && !self.has_focus(i) {
@@ -3262,6 +3284,42 @@ impl<D: Driver> Manager<D> {
             <= EARLY
     }
 
+    /// HUD `i`'s focus judged again just after [`EARLY`] is over, by settle number `g` (R4.7):
+    /// what moved it in the meantime judges it instead.
+    fn judge_after_early(&mut self, i: usize, g: u64) {
+        let since = self
+            .driver
+            .now()
+            .saturating_sub(self.huds[i].last_slide_end);
+        let left = EARLY.saturating_sub(since) + Duration::from_millis(1);
+        self.driver.after(left, Timer::Settle(self.huds[i].id, g));
+    }
+
+    /// The focus HudKata asked for as HUD `i` arrived, never had, and still where it was then once
+    /// [`EARLY`] is over: the platform turned the ask down, so it is asked once more, and judged a
+    /// quarter second later, by settle number `g` (R4.7). False if there is nothing to ask again:
+    /// it was asked again already, the HUD had the focus since, the user pressed elsewhere, or the
+    /// focus has gone somewhere else; where it went then is the user's.
+    fn ask_again(&mut self, i: usize, g: u64) -> bool {
+        let Some(from) = self.huds[i].focus_asked_from.take() else {
+            return false;
+        };
+        if self.focused_now() != from {
+            return false;
+        }
+        let (w, app, id) = (
+            self.huds[i].window.expect("shown"),
+            self.huds[i].app,
+            self.huds[i].id,
+        );
+        self.give_focus(w, app);
+        self.note(format!(
+            "HUD {id}: the focus asked for as it came in never came; asked again"
+        ));
+        self.driver.after(SETTLE, Timer::Settle(id, g));
+        true
+    }
+
     fn settled(&mut self, id: HudId, g: u64) {
         let Some(i) = self.index(id) else { return };
         if self.huds[i].settle != g {
@@ -3278,16 +3336,24 @@ impl<D: Driver> Manager<D> {
             return self.put_away(i);
         }
         if self.has_focus(i) {
+            self.huds[i].focus_asked_from = None;
             return self.decorate(i, Some(false));
         }
+        let early = self.early(i);
+        if !early && self.ask_again(i, g) {
+            return;
+        }
         if self.huds[i].pinned {
+            if early {
+                self.judge_after_early(i, g);
+            }
             return self.decorate(i, Some(true));
         }
         self.hide_frame(i);
-        // Just after it came in, the system may still be settling the focus; a move HudKata made
-        // counts all the same (R4.7).
-        if self.early(i) && !self.focus_moved_by_us(i) {
-            return;
+        // Just after it came in, the system may still be settling the focus: judged once that is
+        // over. A move HudKata made counts at once (R4.7).
+        if early && !self.focus_moved_by_us(i) {
+            return self.judge_after_early(i, g);
         }
         if !self.huds[i].slide_out {
             return self.note(format!("HUD {id}: the focus left it; it stays, as set"));
@@ -3303,13 +3369,18 @@ impl<D: Driver> Manager<D> {
         for i in 0..self.huds.len() {
             let h = &self.huds[i];
             let Some(w) = h.window else { continue };
-            if !h.shown || h.frame_lowered != Some(false) {
+            if !h.shown || (h.frame_lowered != Some(false) && h.focus_asked_from.is_none()) {
                 continue;
             }
             if self.driver.press_target(at, h.app, w) == PressTarget::Keeps {
                 continue;
             }
-            let id = h.id;
+            // Pressed elsewhere: where the focus goes now is the user's, never asked for again.
+            self.huds[i].focus_asked_from = None;
+            if self.huds[i].frame_lowered != Some(false) {
+                continue;
+            }
+            let id = self.huds[i].id;
             if self.huds[i].pinned {
                 self.decorate(i, Some(true))
             } else {

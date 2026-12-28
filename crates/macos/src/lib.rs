@@ -14,6 +14,7 @@ mod draw;
 mod framing;
 mod hotkey;
 mod hudwindow;
+mod log;
 pub mod menus;
 pub mod missioncontrol;
 pub mod monitors;

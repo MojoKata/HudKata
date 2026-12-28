@@ -66,6 +66,8 @@ pub fn main(args: &[String]) -> i32 {
         mtm,
         store(),
         crate::paths::out_of_sight(),
+        crate::paths::log(),
+        crate::paths::read_settings().diagnostic_logging,
     ))));
     // A fade's length for the end-to-end tests, to watch one part way (R9.1).
     if let Some(ms) = std::env::var("HUDKATA_TEST_FADE_MS")
@@ -88,6 +90,10 @@ pub fn main(args: &[String]) -> i32 {
                 crate::paths::forget_pid();
             }
             let mut m = manager.borrow_mut();
+            // The diagnostic log, as the settings read say (R1.4).
+            if let Event::Configure(s, _) = &e {
+                m.driver_mut().set_logging(s.diagnostic_logging);
+            }
             m.handle(e);
             if let Some(path) = &report {
                 crate::paths::write_report(path, &m.report());

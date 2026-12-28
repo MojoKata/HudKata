@@ -105,6 +105,9 @@ pub struct Fake {
     pub mode: Option<Vec<SectorView>>,
     /// The HUD window pressed: it has the keyboard.
     pub hud_window_key: bool,
+    /// How many of the next asks to make an app active to turn down, as macOS may: the app stays
+    /// as it was (R4.7).
+    pub turn_down: usize,
     /// The id picker, if open.
     pub picker: Option<PickerView>,
     /// The rolodex, if open.
@@ -366,6 +369,10 @@ impl Driver for Fake {
         self.frontmost
     }
     fn activate(&mut self, app: Pid) {
+        if self.turn_down > 0 {
+            self.turn_down -= 1;
+            return self.call(format!("activate {app}: turned down"));
+        }
         self.call(format!("activate {app}"));
         self.frontmost = Some(app);
         self.keyboard = Some(app);

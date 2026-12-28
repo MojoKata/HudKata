@@ -1553,6 +1553,15 @@ mod mac {
             if let Some(b) = boxed {
                 synth::click((b.x + 8.0, b.y + b.h / 2.0));
             }
+            // R1.4: Diagnostic logging, on, turned off.
+            let mut logging = None;
+            waited("the Settings window's Diagnostic logging", || {
+                logging = ax::place(pid, "AXCheckBox", "Diagnostic logging");
+                logging.is_some()
+            });
+            if let Some(b) = logging {
+                synth::click((b.x + 8.0, b.y + b.h / 2.0));
+            }
             let save = waited("the Settings window's Save", || {
                 ax::shows(pid, "AXButton", "Save")
             });
@@ -1562,12 +1571,19 @@ mod mac {
             run.check(
                 "a change made, Save writes the settings and closes it",
                 save && closed
-                    && written
-                        .as_deref()
-                        .is_some_and(|w| w.contains("\"reduceMotion\": true")),
-                json!({ "box": boxed.map(|b| [b.x, b.y, b.w, b.h]), "save": save, "closed": closed, "settings": written }),
+                    && written.as_deref().is_some_and(|w| {
+                        w.contains("\"reduceMotion\": true")
+                            && w.contains("\"diagnosticLogging\": false")
+                    }),
+                json!({
+                    "box": boxed.map(|b| [b.x, b.y, b.w, b.h]),
+                    "logging": logging.map(|b| [b.x, b.y, b.w, b.h]),
+                    "save": save,
+                    "closed": closed,
+                    "settings": written,
+                }),
             );
-            // Reduce motion off again for what follows: its slides slide.
+            // Reduce motion off and Diagnostic logging on again for what follows.
             let _ = std::fs::remove_file(dir.join("settings.json"));
         }
 
@@ -1612,6 +1628,35 @@ mod mac {
         );
         let stopped = run.stop_app();
         run.check("HudKata quits", stopped, json!(null));
+
+        // Its log, beside its HUDs' file: every run's notes, as each printed them, after the time.
+        let log = std::fs::read_to_string(dir.join("hudkata.log")).unwrap_or_default();
+        let mut printed = 0;
+        let mut missing = Vec::new();
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("hudkata-") && name.ends_with(".log")) {
+                continue;
+            }
+            let said = std::fs::read_to_string(e.path()).unwrap_or_default();
+            for line in said.lines().filter(|l| !l.is_empty()) {
+                printed += 1;
+                if !log.contains(line) && missing.len() < 5 {
+                    missing.push(line.to_string());
+                }
+            }
+        }
+        // `2026-12-28 13:57:01.123 ` first.
+        let timed = |l: &str| {
+            let b = l.as_bytes();
+            b.len() > 24 && b[4] == b'-' && b[10] == b' ' && b[19] == b'.' && b[23] == b' '
+        };
+        let first = log.lines().next().unwrap_or_default();
+        run.check(
+            "its notes are kept in its log, each after its local time",
+            printed > 0 && missing.is_empty() && timed(first),
+            json!({ "printed": printed, "logged": log.lines().count(), "missing": missing, "first": first }),
+        );
 
         let mut errors = String::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

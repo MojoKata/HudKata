@@ -11,7 +11,8 @@ R7.2. **Settings.** One window, with:
   when the focus leaves** (R4.7), **Start the app when it isn't running** (R2.4), its title pattern
   (R2.3), and the way it slides (R5.5);
 - HudKata's own: the prefix (a modifier's double tap, Cmd, Ctrl or Option, and its side; one tap of
-  Scroll Lock or Pause; or None) (R3.6), **Start at login**, and **Reduce motion** (R9.1);
+  Scroll Lock or Pause; or None) (R3.6), **Start at login**, **Reduce motion** (R9.1), and on macOS
+  **Diagnostic logging**, on unless turned off, what it keeps and where in its tooltip (R1.4);
 - each permission HudKata uses on this platform, whether it has it, and a button that opens the
   system's setting for it (R8).
 

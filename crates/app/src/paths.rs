@@ -4,7 +4,8 @@
 //! each save, which HudKata takes); the windows it has out of sight (`out-of-sight.json`, R2.7; on
 //! Linux one for each X display, `out-of-sight_0.json` for `:0`, as one HudKata runs on each); and,
 //! while it runs, its process id (`hudkata.pid`), by which the Settings window tells it to read them.
-//! `HUDKATA_STORE` puts the HUDs' file elsewhere (the end-to-end tests), the rest beside it.
+//! On macOS, its log is in `~/Library/Logs/HudKata`. `HUDKATA_STORE` puts the HUDs' file elsewhere
+//! (the end-to-end tests), the rest beside it, the log included.
 
 use std::path::PathBuf;
 
@@ -67,6 +68,16 @@ pub fn display_part(display: Option<&str>) -> String {
         return String::new();
     }
     display.unwrap_or_default().replace([':', '/'], "_")
+}
+
+/// HudKata's log, on macOS: `~/Library/Logs/HudKata/hudkata.log`, where Console finds it; under
+/// `HUDKATA_STORE`, beside the HUDs' file (the end-to-end tests).
+#[cfg(target_os = "macos")]
+pub fn log() -> PathBuf {
+    if std::env::var_os("HUDKATA_STORE").is_some() {
+        return beside("hudkata.log");
+    }
+    home().join("Library/Logs/HudKata/hudkata.log")
 }
 
 /// The running HudKata's process id's file.

@@ -53,7 +53,13 @@ that app becoming the active one, as iTerm2's hotkey window does. The HUD window
 or the id picker (R10.6) taking the keyboard doesn't count: the HUD stays in view until they close,
 and the focus is judged then; nor does the focus moving in the 600 ms after the HUD slid in or the
 user changed Space, while the system settles it, unless HudKata moved it (HUD mode giving the focus
-back to the window it was opened from, say), which counts at once. A HUD that slides out this way,
+back to the window it was opened from, say), which counts at once. The focus is judged once those
+600 ms are over, whether or not the system tells of it moving, so a HUD is never left shown without
+the focus and without its frame. The focus HudKata asks for as a HUD comes in is a request, which
+macOS can turn down: if the HUD never had the focus and it is still where it was when asked for, it
+is asked for once more, and judged a quarter second later; once the HUD has had it, or the mouse was
+pressed on another window, it is never asked for again, as where it goes is the user's (the owner,
+Dec 28). A HUD that slides out this way,
 or as another HUD is brought in (R4.10), gives no focus back (R3.3): the focus has gone where the
 user put it (the owner, Dec 22). **Slide out when the focus leaves** turns it off for a HUD.
 Pinning a HUD (R4.9, R10.3) turns it off until the pin is taken away, through every slide in and out
