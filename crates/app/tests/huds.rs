@@ -159,66 +159,42 @@ mod mac {
         }
     }
 
-    /// `app` activated; whether it then has the keyboard, waited for. Not given it, the `wait` line
-    /// says who has it.
+    /// `app` activated; whether it then has the keyboard ([`keyboard_holder`]), waited for. Not given
+    /// it, the `wait` line says who has it.
     fn activate(app: &str) -> bool {
-        activate_looking(app, || {})
-    }
-
-    /// [`activate`], calling `look` at each look of its wait.
-    fn activate_looking(app: &str, mut look: impl FnMut()) -> bool {
         osascript(&format!("tell application \"{app}\" to activate"));
         let came = poll(CEILING, || {
-            look();
-            pid_of(app).is_some_and(|p| windows::keyboard_app() == Some(p))
+            pid_of(app).is_some_and(|p| keyboard_holder() == Some(p))
         });
         if !came {
             println!(
-                "wait {app} to have the keyboard: not within {CEILING} s, going on; it is {}'s, {app} {:?}",
-                who(windows::keyboard_app()),
+                "wait {app} to have the keyboard: not within {CEILING} s, going on; it is {}, {app} {:?}",
+                keyboard_seen(),
                 pid_of(app),
             );
         }
         came
     }
 
-    /// Who has the keyboard, as Accessibility names its app and as AppKit names the frontmost app.
-    fn keyboard_seen() -> Value {
-        let front = objc2_app_kit::NSWorkspace::sharedWorkspace()
+    /// The app AppKit has as the frontmost.
+    fn frontmost() -> Option<i32> {
+        objc2_app_kit::NSWorkspace::sharedWorkspace()
             .frontmostApplication()
-            .map(|a| a.processIdentifier());
-        json!({ "accessibility": who(windows::keyboard_app()), "front": who(front) })
+            .map(|a| a.processIdentifier())
     }
 
-    /// A probe of who has the keyboard as HudKata starts, printed as `probe` lines that no check
-    /// reads: right after it starts, Accessibility names no app as having the keyboard, and TextEdit
-    /// activated doesn't get it within 30 s (Dec 26, both Macs). Each look prints only a change,
-    /// with the time since the probe began.
-    struct KeyboardProbe {
-        since: Instant,
-        last: Value,
+    /// The app that has the keyboard, by HudKata's own rule: the one Accessibility names, or, naming
+    /// none, the frontmost. In the CI Macs Accessibility names no app for a while after the run
+    /// starts, even before HudKata does, with TextEdit frontmost (run 52212259001). A HudKata panel
+    /// holding the keyboard is read from its report's `keyboard`, which Accessibility may not show.
+    fn keyboard_holder() -> Option<i32> {
+        windows::keyboard_app().or_else(frontmost)
     }
 
-    impl KeyboardProbe {
-        fn new(what: &str) -> Self {
-            let last = keyboard_seen();
-            println!("probe keyboard {what}: {last}");
-            Self {
-                since: Instant::now(),
-                last,
-            }
-        }
-
-        fn look(&mut self, what: &str) {
-            let now = keyboard_seen();
-            if now != self.last {
-                println!(
-                    "probe keyboard {what}, at {} ms: {now}",
-                    self.since.elapsed().as_millis()
-                );
-                self.last = now;
-            }
-        }
+    /// Who has the keyboard, as Accessibility names its app and as AppKit names the frontmost app,
+    /// for a check's details.
+    fn keyboard_seen() -> Value {
+        json!({ "accessibility": who(windows::keyboard_app()), "front": who(frontmost()) })
     }
 
     /// Whether the mouse is at `at`, as the window server has it: a move posted has arrived.
@@ -408,11 +384,11 @@ mod mac {
             if !came {
                 let s = self.state();
                 println!(
-                    "wait {holder} to hold the keyboard: not within {CEILING} s, going on; {} holds it, modeOpen {}, picking {}, Accessibility names {}",
+                    "wait {holder} to hold the keyboard: not within {CEILING} s, going on; {} holds it, modeOpen {}, picking {}, the keyboard {}",
                     s["keyboard"],
                     s["modeOpen"],
                     s["picking"],
-                    who(windows::keyboard_app()),
+                    keyboard_seen(),
                 );
             }
             came
@@ -437,7 +413,7 @@ mod mac {
         /// keyboard waited for; ⌫ isn't sent if it doesn't get it (in the Intel VM, Dec 25, the
         /// keyboard was elsewhere after Mission Control, HudKata saw no prefix, and ⌫ did nothing).
         fn give_back(&mut self, what: &str, text: i32) -> bool {
-            let before = who(windows::keyboard_app());
+            let before = keyboard_seen();
             let focused = activate("TextEdit");
             let mut ready = false;
             let given = focused && {
@@ -449,8 +425,8 @@ mod mac {
                 "textEditHasTheKeyboard": focused,
                 "hudModeHadTheKeyboard": ready,
                 "hud": self.hud("1"),
-                "keyboardAppBefore": before,
-                "keyboardApp": who(windows::keyboard_app()),
+                "keyboardBefore": before,
+                "keyboard": keyboard_seen(),
                 "textEdit": text,
                 "events": self.state()["events"],
             });
@@ -531,16 +507,28 @@ mod mac {
         };
         let original = frame(text).expect("TextEdit's window");
 
-        let mut probe = KeyboardProbe::new("before HudKata starts");
+        let before = keyboard_holder();
+        let seen_before = keyboard_seen();
         run.start_app();
-        let started = run.until(|r| {
-            probe.look("as HudKata starts");
-            r.state() != Value::Null
-        });
-        probe.look("HudKata started");
+        let started = run.until(|r| r.state() != Value::Null);
         run.check("HudKata starts", started, json!(null));
-        activate_looking("TextEdit", || probe.look("TextEdit activated"));
-        probe.look("after TextEdit's activation");
+        // HudKata starting leaves the keyboard where it was: with TextEdit, opened last. A "nothing
+        // happens" check: it watches 1 s, HudKata up, for the keyboard leaving TextEdit.
+        watch(1000);
+        run.check(
+            "HudKata started, the app before it keeps the keyboard",
+            started
+                && before == Some(text)
+                && keyboard_holder() == Some(text)
+                && run.state()["keyboard"].is_null(),
+            json!({
+                "before": seen_before,
+                "now": keyboard_seen(),
+                "hudKataPanel": run.state()["keyboard"],
+                "textEdit": text,
+            }),
+        );
+        activate("TextEdit");
 
         // R3.6: Option, Option isn't the prefix; Cmd, Cmd is.
         synth::double_tap(code::OPTION);
@@ -606,11 +594,16 @@ mod mac {
         // R10.6: "As it closes, the focus goes back to the HUD's window, if the HUD is shown": the
         // keyboard too, none of it kept by HudKata (in the Intel VM, Dec 25, it kept it until HUD
         // mode next closed).
-        let back = run.until(|_| windows::keyboard_app() == Some(text));
+        let back =
+            run.until(|r| r.state()["keyboard"].is_null() && keyboard_holder() == Some(text));
         run.check(
             "Return closes the picker; the keyboard is back with TextEdit",
             back,
-            json!({ "keyboardApp": who(windows::keyboard_app()), "textEdit": text }),
+            json!({
+                "keyboard": keyboard_seen(),
+                "hudKataPanel": run.state()["keyboard"],
+                "textEdit": text,
+            }),
         );
 
         // R3.2: its id slides it out (its app hidden, its only window) and in again.
@@ -695,7 +688,7 @@ mod mac {
             let grown = |a: Rect| {
                 (a.w - (w.w + 80.0)).abs() < 4.0 && (a.h - (w.h + 30.0)).abs() < 4.0 && a.y < 60.0
             };
-            let grew = run.until(|_| frame(text).is_some_and(|a| grown(a)));
+            let grew = run.until(|_| frame(text).is_some_and(grown));
             let after = frame(text);
             let centered =
                 after.is_some_and(|a| ((a.x + a.w / 2.0) - (w.x + w.w / 2.0)).abs() < 3.0);
@@ -1024,7 +1017,7 @@ mod mac {
                 "events": run.state()["events"],
                 "keys": run.state()["keys"],
                 "secureInput": secure_input(),
-                "keyboardApp": who(windows::keyboard_app()),
+                "keyboard": keyboard_seen(),
                 "textEdit": text,
             }),
         );
@@ -1091,7 +1084,7 @@ mod mac {
                     "from": first,
                     "now": hudkata_macos::missioncontrol::active_space(),
                     "hudKataNoted": { "before": noted, "after": spaces_noted(&run) },
-                    "keyboardApp": who(windows::keyboard_app()),
+                    "keyboard": keyboard_seen(),
                     "seen": trace.seen,
                 }),
             );
@@ -1334,7 +1327,7 @@ mod mac {
         let reopened = run.until(|_| frame(text).is_some());
         waited(
             "TextEdit, its document opened again, to have the keyboard",
-            || windows::keyboard_app() == Some(text),
+            || keyboard_holder() == Some(text),
         );
         run.settle();
         run.mode();
