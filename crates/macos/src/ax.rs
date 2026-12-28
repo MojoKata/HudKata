@@ -259,6 +259,19 @@ pub fn children_frames(pid: libc::pid_t, role: &'static str) -> Result<Vec<Rect>
 /// in its windows: looked for breadth first, at most 4000 elements, each call waiting half a second
 /// at most. For the end-to-end tests, to click a button once it is there.
 pub fn shows(pid: libc::pid_t, role: &str, name: &str) -> bool {
+    find(pid, role, name).is_some()
+}
+
+/// Where that element is, as [`shows`] finds it: its frame (points, y down), to click it.
+pub fn place(pid: libc::pid_t, role: &str, name: &str) -> Option<Rect> {
+    let e = find(pid, role, name)?;
+    let origin: CGPoint = value(&*attribute(&e, "AXPosition").ok()?, AXValueType::CGPoint).ok()?;
+    let size: CGSize = value(&*attribute(&e, "AXSize").ok()?, AXValueType::CGSize).ok()?;
+    Some(convert::rect(CGRect { origin, size }))
+}
+
+/// The element [`shows`] looks for.
+fn find(pid: libc::pid_t, role: &str, name: &str) -> Option<CFRetained<AXUIElement>> {
     let text = |e: &AXUIElement, attr: &'static str| {
         attribute(e, attr)
             .ok()
@@ -274,13 +287,13 @@ pub fn shows(pid: libc::pid_t, role: &str, name: &str) -> bool {
     while let Some(e) = queue.pop_front() {
         seen += 1;
         if seen > 4000 {
-            return false;
+            return None;
         }
         if text(&e, "AXRole").as_deref() == Some(role)
             && (text(&e, "AXTitle").as_deref() == Some(name)
                 || text(&e, "AXDescription").as_deref() == Some(name))
         {
-            return true;
+            return Some(e);
         }
         let Ok(children) = attribute(&e, "AXChildren") else {
             continue;
@@ -293,5 +306,5 @@ pub fn shows(pid: libc::pid_t, role: &str, name: &str) -> bool {
             unsafe { CFRetained::cast_unchecked(children) };
         queue.extend(children.iter());
     }
-    false
+    None
 }

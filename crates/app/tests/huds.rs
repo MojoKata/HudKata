@@ -1469,7 +1469,8 @@ mod mac {
         }
 
         // R7.2: the Settings window, a program of its own (`hudkata settings`): it opens, drawn;
-        // Discard closes it with nothing written; Save writes the settings and closes it.
+        // nothing changed, Discard is off and Close closes it with nothing written; a change made,
+        // Save writes the settings and closes it.
         let _ = std::fs::remove_file(dir.join("settings.json"));
         let settings_window = |run: &Run, n: usize| {
             let file = std::fs::File::create(run.dir.join(format!("settings-{n}.err")))
@@ -1494,9 +1495,9 @@ mod mac {
             match found {
                 Some(frame) => {
                     // Laid out and drawn once its buttons are there, as Accessibility (AccessKit)
-                    // has them: then a click on one takes.
-                    waited("the Settings window's Save and Discard", || {
-                        ax::shows(pid, "AXButton", "Save") && ax::shows(pid, "AXButton", "Discard")
+                    // has them: then a click on one takes. Nothing changed yet, Save is Close.
+                    waited("the Settings window's Close and Discard", || {
+                        ax::shows(pid, "AXButton", "Close") && ax::shows(pid, "AXButton", "Discard")
                     });
                     Some((child, frame))
                 }
@@ -1506,7 +1507,7 @@ mod mac {
                 }
             }
         };
-        // Button `n` from the right (0, Save; 1, Discard), as the window lays them out.
+        // Button `n` from the right (0, Save or Close; 1, Discard), as the window lays them out.
         let button = |f: hudkata_core::geometry::Rect, n: f64| {
             let (bw, bh, margin, gap) = (84.0, 28.0, 12.0, 8.0);
             (
@@ -1530,22 +1531,44 @@ mod mac {
         if let Some((mut child, f)) = opened {
             run.shot("settings", (f.x, f.y, f.w, f.h));
             synth::click(button(f, 1.0));
+            // Watching for the window to close: Discard, off, mustn't close it.
+            watch(1000);
+            let stayed = matches!(child.try_wait(), Ok(None));
+            synth::click(button(f, 0.0));
             let closed = closes(&mut child);
             run.check(
-                "Discard closes it, nothing written",
-                closed && !dir.join("settings.json").exists(),
-                json!({ "closed": closed }),
+                "nothing changed, Discard is off and Close closes it, nothing written",
+                stayed && closed && !dir.join("settings.json").exists(),
+                json!({ "stayed": stayed, "closed": closed }),
             );
         }
         if let Some((mut child, f)) = settings_window(&run, 1) {
+            // A change: Reduce motion turned on; then the button is Save.
+            let pid = child.id() as i32;
+            let mut boxed = None;
+            waited("the Settings window's Reduce motion", || {
+                boxed = ax::place(pid, "AXCheckBox", "Reduce motion");
+                boxed.is_some()
+            });
+            if let Some(b) = boxed {
+                synth::click((b.x + 8.0, b.y + b.h / 2.0));
+            }
+            let save = waited("the Settings window's Save", || {
+                ax::shows(pid, "AXButton", "Save")
+            });
             synth::click(button(f, 0.0));
             let closed = closes(&mut child);
             let written = std::fs::read_to_string(dir.join("settings.json")).ok();
             run.check(
-                "Save writes the settings and closes it",
-                closed && written.is_some(),
-                json!({ "closed": closed, "settings": written }),
+                "a change made, Save writes the settings and closes it",
+                save && closed
+                    && written
+                        .as_deref()
+                        .is_some_and(|w| w.contains("\"reduceMotion\": true")),
+                json!({ "box": boxed.map(|b| [b.x, b.y, b.w, b.h]), "save": save, "closed": closed, "settings": written }),
             );
+            // Reduce motion off again for what follows: its slides slide.
+            let _ = std::fs::remove_file(dir.join("settings.json"));
         }
 
         // R2.4: a launcher for TextEdit, set up by a saved request (as Settings saves one); TextEdit
