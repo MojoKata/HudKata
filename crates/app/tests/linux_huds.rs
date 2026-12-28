@@ -556,6 +556,32 @@ mod linux {
         x.frame(w)
     }
 
+    /// A KWrite the test started, killed and waited for as it is dropped: on every path out, an early
+    /// return among them, it is never left running or unreaped.
+    struct KWrite(Child);
+
+    impl KWrite {
+        fn start(command: &mut Command, what: &str) -> Self {
+            Self(command.spawn().expect(what))
+        }
+
+        fn id(&self) -> u32 {
+            self.0.id()
+        }
+
+        /// Killed and waited for now.
+        fn end(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    impl Drop for KWrite {
+        fn drop(&mut self) {
+            self.end();
+        }
+    }
+
     fn start(dir: &Path, report: &Path, n: usize) -> Child {
         let file = |name: String| {
             std::fs::File::create(dir.join(name))
@@ -611,12 +637,13 @@ mod linux {
         let sw = x.size.0 as f64;
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
-        let mut kwrite = Command::new("kwrite")
-            .arg(&note)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("KWrite starts");
+        let mut kwrite = KWrite::start(
+            Command::new("kwrite")
+                .arg(&note)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+            "KWrite starts",
+        );
         let w = {
             let end = Instant::now() + CEILING;
             let mut found = None;
@@ -1471,8 +1498,7 @@ mod linux {
         let mut sixth = start(&dir, &report, 5);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
         let first_kwrite = kwrite.id();
-        let _ = kwrite.kill();
-        let _ = kwrite.wait();
+        kwrite.end();
         let lost = run.until(|_| frame(&x, w).is_none());
         save_settings(
             &dir,
@@ -1547,8 +1573,7 @@ mod linux {
             !errors.contains("panicked"),
             json!(errors.lines().last()),
         );
-        let _ = kwrite.kill();
-        let _ = kwrite.wait();
+        drop(kwrite);
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-huds.json"), out);
         if run.passed { 0 } else { 1 }
@@ -1891,12 +1916,13 @@ mod linux {
         let note = dir.join("second.txt");
         std::fs::write(&note, "A second HudKata test window.\n").expect("the second note");
         let before = x.clients();
-        let mut second = Command::new("kwrite")
-            .arg(&note)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("a second KWrite starts");
+        let mut second = KWrite::start(
+            Command::new("kwrite")
+                .arg(&note)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+            "a second KWrite starts",
+        );
         let w2 = {
             let end = Instant::now() + CEILING;
             let mut found = None;
@@ -1907,10 +1933,7 @@ mod linux {
             found
         };
         run.check("a second KWrite's window", w2.is_some(), json!(null));
-        let Some(w2) = w2 else {
-            let _ = second.kill();
-            return;
-        };
+        let Some(w2) = w2 else { return };
         let _ = x.move_to(w2, 500, 400);
         sleep(300);
         activate(x, w2);
@@ -2050,8 +2073,7 @@ mod linux {
         let _ = run.mode(true);
         tap(x, BACKSPACE);
         let gone = run.until(|r| r.hud("2").is_null());
-        let _ = second.kill();
-        let _ = second.wait();
+        second.end();
         sleep(400);
         if run.hud("1")["shown"] == false {
             prefix(x);
@@ -2113,13 +2135,14 @@ mod linux {
         // would open filling the display.
         let config = dir.join("full-screen-config");
         let _ = std::fs::remove_dir_all(&config);
-        let mut app = Command::new("kwrite")
-            .arg(&note)
-            .env("XDG_CONFIG_HOME", &config)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("a KWrite to put in full screen starts");
+        let mut app = KWrite::start(
+            Command::new("kwrite")
+                .arg(&note)
+                .env("XDG_CONFIG_HOME", &config)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+            "a KWrite to put in full screen starts",
+        );
         let fs = {
             let end = Instant::now() + CEILING;
             let mut found = None;
@@ -2131,8 +2154,6 @@ mod linux {
         };
         let Some(fs) = fs else {
             run.check("a KWrite to put in full screen", false, json!(null));
-            let _ = app.kill();
-            let _ = app.wait();
             return;
         };
         let display = hudkata_core::geometry::Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64);
@@ -2216,8 +2237,7 @@ mod linux {
             json!({ "hud": run.hud("1"), "active": x.active(), "it": managed(x, fs), "of": x.stacking().len(), "inFullScreen": x.full_screen(fs), "frame": format!("{:?}", frame(x, fs)) }),
         );
 
-        let _ = app.kill();
-        let _ = app.wait();
+        app.end();
         let _ = run.until(|_| !x.clients().contains(&fs));
         sleep(400);
         prefix(x);

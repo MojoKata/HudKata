@@ -189,8 +189,13 @@ jobs:
           key: cargo-unit-${{ matrix.os }}-${{ runner.environment }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Format
         run: cargo fmt --all --check
+      # With --all-targets cargo ignores --test, so the end-to-end tests (test = false, outside
+      # --all-targets) are linted by a second call of their own. On each OS the other's test builds
+      # as an empty main.
       - name: Lints
-        run: cargo clippy --workspace --all-targets --test huds --test linux_huds
+        run: |
+          cargo clippy --workspace --all-targets
+          cargo clippy -p hudkata-app --test huds --test linux_huds --test one_at_a_time
       - name: Unit tests
         run: cargo test --workspace
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
