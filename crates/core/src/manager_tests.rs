@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use crate::driver::{
-    Choice, DockSeen, Driver, Event, Key, KeyPress, MenuEntry, PressTarget, Timer, WindowRef,
+    Choice, DockSeen, Driver, Event, Key, KeyHolder, KeyPress, MenuEntry, PressTarget, Timer,
+    WindowRef,
 };
 use crate::fake::{Fake, Holder, US};
 use crate::geometry::Rect;
@@ -1165,6 +1166,30 @@ fn the_report_says_what_it_holds() {
     assert_eq!(r["huds"][0]["shown"], true);
     assert_eq!(r["modeOpen"], false);
     assert!(r["events"].as_array().unwrap().len() > 2);
+}
+
+/// The report names which of HudKata's own panels holds the keyboard, as the platform last said, so
+/// an end-to-end test sends a key only once the panel it is meant for can take it. A panel letting it
+/// go after another took it changes nothing.
+#[test]
+fn the_report_says_which_of_its_panels_holds_the_keyboard() {
+    let (mut m, _, _) = setup();
+    let keyboard = |m: &Manager<Fake>| {
+        serde_json::from_str::<serde_json::Value>(&m.report()).unwrap()["keyboard"].clone()
+    };
+    assert_eq!(keyboard(&m), serde_json::Value::Null);
+    m.handle(Event::Keyboard(KeyHolder::HudWindow, true));
+    assert_eq!(keyboard(&m), "hudWindow");
+    m.handle(Event::Keyboard(KeyHolder::Picker, true));
+    m.handle(Event::Keyboard(KeyHolder::HudWindow, false));
+    assert_eq!(keyboard(&m), "picker");
+    m.handle(Event::Keyboard(KeyHolder::Picker, false));
+    assert_eq!(keyboard(&m), serde_json::Value::Null);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "the keyboard: picker let it go")
+    );
 }
 
 /// A2.1: the report keeps the last modifiers' changes and keys seen, with their times, so an end-to-end

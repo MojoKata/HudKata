@@ -16,9 +16,9 @@
 use std::time::Duration;
 
 use crate::driver::{
-    CardView, Choice, Cover, DockSeen, Driver, Event, FrameView, Key, KeyPress, LayerRef,
-    MenuEntry, OverFullScreen, PickerView, PictureRef, Pid, PressTarget, RolodexView, SectorView,
-    Start, Timer, WindowRef,
+    CardView, Choice, Cover, DockSeen, Driver, Event, FrameView, Key, KeyHolder, KeyPress,
+    LayerRef, MenuEntry, OverFullScreen, PickerView, PictureRef, Pid, PressTarget, RolodexView,
+    SectorView, Start, Timer, WindowRef,
 };
 use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
@@ -313,6 +313,8 @@ pub struct Manager<D: Driver> {
     mode_gen: u64,
     /// HUD mode waits, not closing by itself: opened by a click, or the mouse on its rings (R10.5).
     mode_waits: bool,
+    /// Which of HudKata's own panels holds the keyboard, as the platform last said; none, none.
+    keyboard: Option<KeyHolder>,
     hovered: Option<HudId>,
     remembered: Option<(Pid, WindowRef)>,
     picking: Option<HudId>,
@@ -371,6 +373,7 @@ impl<D: Driver> Manager<D> {
             mode_open: false,
             mode_gen: 0,
             mode_waits: false,
+            keyboard: None,
             hovered: None,
             remembered: None,
             picking: None,
@@ -546,6 +549,8 @@ impl<D: Driver> Manager<D> {
             "dock": self.dock_seen.map(store::kept),
             "modeOpen": self.mode_open,
             "modeWaits": self.mode_open && self.mode_waits,
+            // Which of HudKata's own panels holds the keyboard; none, none of them.
+            "keyboard": self.keyboard.map(KeyHolder::name),
             "hovered": self.hovered.map(|h| h.to_string()),
             "hint": self.hovered.and_then(|h| self.index(h)).map(|i| self.hud_line(&self.huds[i])),
             "picking": self.picking.map(|p| p.to_string()),
@@ -799,6 +804,16 @@ impl<D: Driver> Manager<D> {
             Event::RolodexClick(None) => self.close_rolodex("a click outside", true),
             Event::RolodexScroll(by) => self.roll(by),
             Event::RolodexResigned => self.close_rolodex("another window took the keyboard", false),
+            Event::Keyboard(holder, true) => {
+                self.keyboard = Some(holder);
+                self.note(format!("the keyboard: {}", holder.name()));
+            }
+            Event::Keyboard(holder, false) => {
+                if self.keyboard == Some(holder) {
+                    self.keyboard = None;
+                    self.note(format!("the keyboard: {} let it go", holder.name()));
+                }
+            }
             Event::Moved(w) => self.changed(w, true),
             Event::Resized(w) => self.changed(w, false),
             Event::Closed(w) => {

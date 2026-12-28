@@ -69,10 +69,10 @@ pub fn double_tap(key: u16) {
     tap(key);
 }
 
-/// The prefix: Cmd, Cmd.
+/// The prefix: Cmd, Cmd. It is complete as the second tap is let go; what it opens comes after, so
+/// a caller waits on that (HUD mode open, its HUD window holding the keyboard), not on a time.
 pub fn prefix() {
     double_tap(code::CMD);
-    sleep(400);
 }
 
 /// A key pressed and let go, with `flags`.
