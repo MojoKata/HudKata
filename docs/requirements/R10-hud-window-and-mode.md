@@ -92,8 +92,10 @@ display's width, five-eighths as tall, or less to keep it to 45% of the display'
 kept, on the box's bottom. A HUD
 whose window has gone, or a launcher with none yet (R2.4), shows its app's icon, large, on a navy card
 bordered in its HUD's color. The
-selected card's HUD id is at the left of its picture, aligned to the picture's bottom: a navy tab, its
-left end LCARS orange, the id in the HUD's color.
+selected card's HUD id is at the left of its picture, aligned to the picture's bottom: its HUD's own
+tab (R4.9), larger (the owner, Dec 28): a circle in the HUD's muted color, bordered in its bright one,
+the id bright; the two flipped while the HUD is pinned. Its border and id are as wide and as large,
+for its size, as the HUD tab's.
 
 | Key or mouse | Does |
 |---|---|

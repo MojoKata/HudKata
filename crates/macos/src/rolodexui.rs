@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use block2::RcBlock;
 use hudkata_core::driver::{Event, KeyHolder};
+use hudkata_core::frame::{self, TAB_BORDER, TAB_INSET};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::rolodex::{BACKDROP, Frames, Roll, Stage, Wheel, alpha, placed};
@@ -22,11 +23,13 @@ use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSNotificationCenter, NSOperationQueue, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{
-    CALayer, CATextLayer, CATransaction, CATransform3D, kCAGravityResize, kCAGravityResizeAspect,
+    CALayer, CAShapeLayer, CATextLayer, CATransaction, CATransform3D, kCAGravityResize,
+    kCAGravityResizeAspect,
 };
 
 use crate::dispatch::post;
 use crate::draw::{self, NAVY, Path};
+use crate::framing::{TAB_TEXT, TAB_TEXT_BOX};
 use crate::panels::{self, KeyPanel};
 use crate::timers;
 
@@ -46,15 +49,47 @@ pub struct CardLook {
     pub picture: Option<(CFRetained<CGImage>, (f64, f64))>,
     /// Its app's icon, for a card with no picture.
     pub icon: Option<Retained<NSImage>>,
+    /// Pinned (R4.9): its id's tab has its colors flipped, as the HUD's own.
+    pub pinned: bool,
 }
 
-/// The selected card's id (R10.7): a navy tab, its left end orange, the id in the HUD's color.
+/// The selected card's id (R10.7): its HUD's own tab (R4.9), larger: a circle in the muted color,
+/// bordered in the bright one, the id bright; the two flipped while pinned.
 struct Tab {
     layer: Retained<CALayer>,
+    disc: Retained<CAShapeLayer>,
     text: RefCell<Retained<CATextLayer>>,
-    id: Cell<Option<HudId>>,
-    size: (f64, f64),
+    /// The HUD it shows, and whether pinned.
+    shows: Cell<Option<(HudId, bool)>>,
+    /// How far across.
+    side: f64,
     scale: f64,
+}
+
+impl Tab {
+    /// Shows HUD `id`'s, `pinned` or not.
+    fn show(&self, id: HudId, pinned: bool) {
+        if self.shows.replace(Some((id, pinned))) == Some((id, pinned)) {
+            return;
+        }
+        let rgb = draw::hud_color(id);
+        let (bright, muted) = (draw::color(rgb, 1.0), draw::muted(rgb));
+        self.disc
+            .setFillColor(Some(if pinned { &bright } else { &muted }));
+        self.disc.setStrokeColor(Some(&bright));
+        let at = |of: f64| frame::tab_scaled(of, self.side);
+        let label = draw::text(
+            &id.to_string(),
+            rect(0.0, at(TAB_TEXT_BOX.0), self.side, at(TAB_TEXT_BOX.1)),
+            at(TAB_TEXT),
+            None,
+            if pinned { &muted } else { &bright },
+            self.scale,
+        );
+        self.text.borrow().removeFromSuperlayer();
+        self.layer.addSublayer(&label);
+        *self.text.borrow_mut() = label;
+    }
 }
 
 /// The rolodex as it shows: where it is, its cards' layers (two each: one can be leaving the front as
@@ -63,6 +98,8 @@ struct Shown {
     stage: Stage,
     display: Rect,
     ids: Vec<HudId>,
+    /// Whether each card's HUD is pinned, for its id's tab.
+    pinned: Vec<bool>,
     rects: Vec<Rect>,
     layers: Vec<[Retained<CALayer>; 2]>,
     tab: Tab,
@@ -115,26 +152,11 @@ impl Shown {
                 let r = self.stage.label(&self.stage.pose(slot), self.rects[card]);
                 let (x, y) = self.to_view((r.x, r.y + r.h));
                 let t = &self.tab;
-                t.layer.setFrame(rect(x, y, t.size.0, t.size.1));
+                t.layer.setFrame(rect(x, y, t.side, t.side));
                 t.layer.setOpacity((1.0 - 2.0 * slot.abs()) as f32);
                 t.layer.setZPosition(10.0);
                 t.layer.setHidden(false);
-                let id = self.ids[card];
-                if t.id.replace(Some(id)) != Some(id) {
-                    let h = t.size.1;
-                    let cap = h * 0.32;
-                    let label = draw::text(
-                        &id.to_string(),
-                        rect(cap, h * 0.12, t.size.0 - cap, h * 0.8),
-                        h * 0.62,
-                        None,
-                        &draw::color(draw::hud_color(id), 1.0),
-                        t.scale,
-                    );
-                    t.text.borrow().removeFromSuperlayer();
-                    t.layer.addSublayer(&label);
-                    *t.text.borrow_mut() = label;
-                }
+                t.show(self.ids[card], self.pinned[card]);
             }
             None => self.tab.layer.setHidden(true),
         }
@@ -321,13 +343,14 @@ impl Rolodex {
         }
         let full = stage.fitted(None);
         let t = stage.label(&stage.pose(0.0), full);
-        let tab = tab_layer((t.w, t.h), scale);
+        let tab = tab_layer(t.w, scale);
         root.addSublayer(&tab.layer);
         CATransaction::commit();
         let shown = Rc::new(RefCell::new(Shown {
             stage,
             display,
             ids: cards.iter().map(|c| c.id).collect(),
+            pinned: cards.iter().map(|c| c.pinned).collect(),
             rects,
             layers,
             tab,
@@ -434,44 +457,29 @@ fn card_layer(c: &CardLook, r: Rect, scale: f64) -> Retained<CALayer> {
     l
 }
 
-/// The id's tab, `size` points: a navy pill, its left end orange; its text set as it shows.
-fn tab_layer(size: (f64, f64), scale: f64) -> Tab {
-    let (w, h) = size;
+/// The id's tab, `side` points across: the HUD tab's circle and border (R4.9), scaled; its colors and
+/// text set as it shows.
+fn tab_layer(side: f64, scale: f64) -> Tab {
     let layer = CALayer::new();
-    layer.setBounds(rect(0.0, 0.0, w, h));
+    layer.setBounds(rect(0.0, 0.0, side, side));
     layer.setAnchorPoint(CGPoint::new(0.0, 0.0));
-    let pill = draw::shape(
-        &Path::new().rounded(0.0, 0.0, w, h, h / 2.0),
-        Some(&draw::color(NAVY, 1.0)),
+    let inset = frame::tab_scaled(TAB_INSET, side);
+    let disc = draw::shape(
+        &Path::new().ellipse(inset, inset, side - 2.0 * inset, side - 2.0 * inset),
         None,
-        0.0,
-    );
-    layer.addSublayer(&pill);
-    let cap = draw::shape(
-        &Path::new()
-            .move_to(h / 2.0, h)
-            .arc(
-                h / 2.0,
-                h / 2.0,
-                h / 2.0,
-                std::f64::consts::FRAC_PI_2,
-                3.0 * std::f64::consts::FRAC_PI_2,
-                false,
-            )
-            .close(),
-        Some(&draw::color(ORANGE, 1.0)),
         None,
-        0.0,
+        frame::tab_scaled(TAB_BORDER, side),
     );
-    layer.addSublayer(&cap);
+    layer.addSublayer(&disc);
     let text = CATextLayer::new();
     layer.addSublayer(&text);
     layer.setHidden(true);
     Tab {
         layer,
+        disc,
         text: RefCell::new(text),
-        id: Cell::new(None),
-        size,
+        shows: Cell::new(None),
+        side,
         scale,
     }
 }

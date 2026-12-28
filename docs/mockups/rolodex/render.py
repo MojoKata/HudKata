@@ -2,8 +2,8 @@
 and stacked in depth, six at a time, as Windows' 3D Alt+Tab does, over a darkened backdrop.
 
 Its geometry is the core's own (crates/core/src/rolodex.rs: the box, the eye, the slots, the turn, the
-id's tab), drawn here with Pillow's perspective transform. Draws at 2x and scales down for smooth
-edges. Writes rolodex.png (HUD 1 selected; and a closeup of its card, rolodex-closeup.png) and
+id's tab, round as a HUD's own), drawn here with Pillow's perspective transform. Draws at 2x and
+scales down for smooth edges. Writes rolodex.png (HUD 1 selected; and a closeup of its card, rolodex-closeup.png) and
 rolodex-rolled.png (rolled on to HUD 2, an icon's card) beside this script, or into the folder given.
 """
 import math
@@ -26,7 +26,11 @@ WIDE, TALL = 0.40, 0.45
 EYE = 2.2
 FRONT = (0.30, 0.20, 0.0)
 STEP = (-0.28, -0.13, 0.55)
-TAB, TAB_WIDE, TAB_GAP = 0.12, 1.25, 0.025
+TAB, TAB_GAP = 0.12, 0.025
+# A HUD's own tab (crates/core/src/frame.rs, R4.9): 38 across, its circle inset 2, its border 4, the id
+# 16 bold; the rolodex's is the same, larger
+TAB_ACROSS, TAB_INSET, TAB_BORDER, TAB_TEXT = 38.0, 2.0, 4.0, 16.0
+PINNED = {"1"}  # HUD 1 is pinned: its tab's colors flipped
 
 # HUD colors (R2.2) and the HUD look
 PALETTE = [(0x5F, 0x94, 0xD5), (0xE2, 0xB1, 0x49), (0x8E, 0xB4, 0xC8), (0x65, 0x80, 0x9E), (0xBC, 0x6D, 0x68),
@@ -87,9 +91,8 @@ class Stage:
 
     def label(self, pose, r):
         x, y = self.project(pose, r[0], r[1] + r[3])
-        h = TAB * self.width
-        w = h * TAB_WIDE
-        return (x - TAB_GAP * self.width - w, y - h, w, h)
+        side = TAB * self.width
+        return (x - TAB_GAP * self.width - side, y - side, side, side)
 
     def bounds(self):
         full = self.fitted(None)
@@ -236,17 +239,27 @@ def draw_card(img, stage, slot, card, alpha=1.0):
     return pose, r
 
 
+def muted(c):
+    """A HUD's color darkened toward the night: its tab's fill (crates/linux/src/draw.rs)."""
+    return tuple(int(v * 0.38 + b * 0.62) for v, b in zip(c, (22, 24, 40))) + (240,)
+
+
 def id_tab(img, stage, pose, r, hud):
-    """The selected card's HUD id, left of its picture, on its bottom: a navy tab, its end LCARS orange,
-    the id in the HUD's color."""
-    x, y, w, h = stage.label(pose, r)
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([x * S, y * S, (x + w) * S, (y + h) * S], radius=h / 2 * S, fill=NAVY)
-    cap = h * 0.32
-    d.pieslice([x * S, y * S, (x + h) * S, (y + h) * S], 90, 270, fill=ORANGE)
-    d.rectangle([(x + h / 2) * S, y * S, (x + cap) * S, (y + h) * S], fill=ORANGE) if cap > h / 2 else None
-    d.text(((x + cap + (w - cap) / 2) * S, (y + h / 2) * S), hud, font=font(h * 0.62, "Bold"),
-           fill=PALETTE[(IDS.index(hud)) % 6], anchor="mm")
+    """The selected card's HUD id, left of its picture, on its bottom: the HUD's own tab (R4.9), larger:
+    a circle in its muted color, bordered in its bright one, the id bright; flipped while pinned."""
+    x, y, w, _ = stage.label(pose, r)
+    k = w / TAB_ACROSS
+    bright = PALETTE[(IDS.index(hud)) % 6]
+    fill, ink = (bright, muted(bright)) if hud in PINNED else (muted(bright), bright)
+    # The border centered on the circle: the ellipse's box out by half of it, its outline all of it.
+    inset, border = TAB_INSET * k, TAB_BORDER * k
+    out = inset - border / 2
+    tab = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(tab)
+    d.ellipse([(x + out) * S, (y + out) * S, (x + w - out) * S, (y + w - out) * S], fill=fill,
+              outline=bright, width=round(border * S))
+    d.text(((x + w / 2) * S, (y + w / 2) * S), hud, font=font(TAB_TEXT * k, "Bold"), fill=ink, anchor="mm")
+    img.alpha_composite(tab)
 
 
 IDS = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -279,7 +292,7 @@ def rolodex(selected, text):
     return img, stage, front
 
 
-img, stage, (pose, r, hud) = rolodex(0, "1. Ctrl, Ctrl, then TAB: every HUD a card, in id order, six at a time; HUD 1 selected, in front")
+img, stage, (pose, r, hud) = rolodex(0, "1. Ctrl, Ctrl, then TAB: every HUD a card, in id order, six at a time; HUD 1, pinned, selected, in front")
 img.resize((W, H), Image.LANCZOS).convert("RGB").save(OUT / "rolodex.png")
 x, y, w, h = stage.label(pose, r)
 q = stage.quad(pose, r)

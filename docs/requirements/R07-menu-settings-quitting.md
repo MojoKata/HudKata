@@ -18,15 +18,17 @@ R7.2. **Settings.** One window, with:
 It's opened from the menu bar item's menu and the HUD window's (**Settings…**); opened again while it
 is open, the window comes to the front. **Save**, at its bottom right, writes the changes, which take
 effect at once, and closes it; **Discard** beside it, or the window's close button, closes it with
-nothing written. **Start at login** is the system's own (an autostart entry on Linux, a login item
+nothing written. With nothing changed (or every change undone), **Discard** is disabled and **Save**
+reads **Close**, which closes it with nothing written (the owner, Dec 28). **Start at login** is the system's own (an autostart entry on Linux, a login item
 on macOS), read when the window opens, so the box can't say other than what will happen.
 
 Built (Dec 22, Reduce motion, the way it slides and the prefix's side Dec 23; `docs/mockups/settings`, and the mockups on #54 and #53): two tabs, **Settings**
 and **HUDs**, chosen at the top, with **Discard** and **Save** covering both, so the changes on both
-are kept or dropped together.
+are kept or dropped together. Its text is 15 points (egui's own 13 read small; the owner, Dec 28).
 
-- **Settings:** the prefix, its modifier's double tap, Scroll Lock, Pause or None, and for a
-  double tap its **Side**, **Either** (the default), **Left** or **Right** (R3.6), with R3.6's two
+- **Settings:** the prefix, a dropdown: its modifier's double tap, Scroll Lock, Pause or None; and
+  for a double tap its **Side**, a dropdown beside it: **Either** (the default), **Left** or
+  **Right** (R3.6); with R3.6's two
   notes on macOS beside it (Ctrl's double tap is also Dictation's; while secure input is on, read as
   the window opens, the taps can't be seen and a click on the HUD window still opens HUD mode);
   **Start at login**; **Reduce motion** (R9.1), on to reduce motion whatever the system says, off
@@ -40,7 +42,9 @@ are kept or dropped together.
   the way it slides on this platform (R5.5): on Linux **A live picture** (the best, the default)
   or **A still picture**, on macOS **A still picture** alone, shown with no choice, as it is the
   one way there; **Slide out when the focus leaves** (R4.7), title pattern (R2.3), and **Start the app when it isn't running**
-  (R2.4), kept with the HUD.
+  (R2.4), kept with the HUD. What the way it slides means, and how the title pattern is set
+  (learned, or by hand) and written (`*`, `?`, their escapes), are tooltips on their labels and
+  controls, not text below them (the owner, Dec 28).
 - **Launchers** (R2.4): a dim id, chosen, sets up a launcher there, its fields those above, with
   Start the app on. Its **App**'s **Choose…** lists the user's apps: on macOS the system's open
   panel, on Applications and limited to apps; on Linux the apps' desktop entries, from the XDG data

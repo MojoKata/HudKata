@@ -1624,6 +1624,20 @@ fn tab_opens_the_rolodex_with_every_hud_a_card() {
     assert!(hud(&m, '1').shown);
 }
 
+/// R10.7, R4.9: a card says whether its HUD is pinned, so its id's tab is the HUD's own, colors
+/// flipped while pinned.
+#[test]
+fn a_card_says_whether_its_hud_is_pinned() {
+    let (mut m, _, _) = three_huds();
+    m.handle(Event::Chose(Choice::Pin(id('1'))));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').pinned);
+    press(&mut m, Key::Tab);
+    let view = m.driver().rolodex.clone().expect("drawn");
+    let pinned: Vec<_> = view.cards.iter().map(|c| c.pinned).collect();
+    assert_eq!(pinned, [true, false, false]);
+}
+
 /// R10.7: ↓, TAB and the wheel roll forward, ↑ and Shift+TAB back, round the deck, each animated.
 #[test]
 fn the_keys_and_the_wheel_roll_the_rolodex_round() {

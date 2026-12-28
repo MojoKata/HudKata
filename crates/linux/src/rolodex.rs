@@ -10,6 +10,7 @@
 
 use std::time::Instant;
 
+use hudkata_core::frame::{self, TAB_BORDER, TAB_INSET};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::rolodex::{BACKDROP, Placed, Roll, Stage, alpha, placed};
@@ -24,6 +25,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use crate::draw::{self, Canvas, Fonts, NAVY, ORANGE, Rgba};
 use crate::hudwindow::{Icon, hud_color, icon_pixmap};
 use crate::panel::Panel;
+use crate::views;
 use crate::x::{Error, X};
 
 /// A strip's width on the display, about: thin enough that its map is within a fraction of a pixel.
@@ -40,19 +42,26 @@ pub struct Card {
     pub look: Pixmap,
     /// Where it is in its box.
     pub rect: Rect,
+    /// Pinned (R4.9): its id's tab has its colors flipped, as the HUD's own.
+    pub pinned: bool,
 }
 
 impl Card {
-    /// HUD `id`'s card: its look and where that is in its box; none to be had, a plain navy card
-    /// filling `full`, its box, so the cards are always one for each of the core's, in its order, and
-    /// a click or the card in front is the HUD the core has there.
-    pub fn new(id: HudId, look: Option<(Pixmap, Rect)>, full: Rect) -> Self {
+    /// HUD `id`'s card, `pinned` or not: its look and where that is in its box; none to be had, a
+    /// plain navy card filling `full`, its box, so the cards are always one for each of the core's, in
+    /// its order, and a click or the card in front is the HUD the core has there.
+    pub fn new(id: HudId, look: Option<(Pixmap, Rect)>, full: Rect, pinned: bool) -> Self {
         let (look, rect) = look.unwrap_or_else(|| {
             let mut plain = Pixmap::new(1, 1).expect("a pixel");
             plain.fill(tiny_skia::Color::from_rgba8(NAVY.0, NAVY.1, NAVY.2, 255));
             (plain, full)
         });
-        Self { id, look, rect }
+        Self {
+            id,
+            look,
+            rect,
+            pinned,
+        }
     }
 }
 
@@ -138,35 +147,30 @@ pub fn icon_look(id: HudId, icon: Option<&Icon>, to: Rect) -> Option<Pixmap> {
     Some(c.pixmap)
 }
 
-/// The selected card's id (R10.7), in `r` (the canvas's pixels): a navy tab, its left end LCARS
-/// orange, the id in the HUD's color; `fade`, how opaque.
-pub fn id_tab(c: &mut Canvas, fonts: &mut Fonts, id: HudId, r: Rect, fade: f64) {
+/// The selected card's id (R10.7), in `r` (the canvas's pixels, a square): its HUD's own tab (R4.9),
+/// larger: a circle in the muted color, bordered in the bright one, the id bright; the two flipped
+/// while `pinned`; `fade`, how opaque.
+pub fn id_tab(c: &mut Canvas, fonts: &mut Fonts, id: HudId, pinned: bool, r: Rect, fade: f64) {
     let a = (255.0 * fade.clamp(0.0, 1.0)).round() as u8;
     let with = |mut c: Rgba| {
         c.3 = (c.3 as f64 * a as f64 / 255.0).round() as u8;
         c
     };
-    if let Some(pill) = draw::rounded(r.x, r.y, r.w, r.h, r.h / 2.0, [true; 4]) {
-        c.fill(&pill, with(NAVY));
+    let at = |of: f64| frame::tab_scaled(of, r.w);
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let bright = hud_color(id);
+    let muted = draw::muted(bright);
+    if let Some(disc) = draw::circle(cx, cy, r.w / 2.0 - at(TAB_INSET)) {
+        c.fill(&disc, with(if pinned { bright } else { muted }));
+        c.stroke(&disc, with(bright), at(TAB_BORDER));
     }
-    if let Some(cap) = draw::rounded(
-        r.x,
-        r.y,
-        r.h * 0.5,
-        r.h,
-        r.h / 2.0,
-        [true, false, false, true],
-    ) {
-        c.fill(&cap, with(ORANGE));
-    }
-    let cap = r.h * 0.32;
     c.text(
         fonts,
         &id.to_string(),
-        r.h * 0.62,
+        at(views::TAB_TEXT),
         true,
-        with(hud_color(id)),
-        (r.x + cap + (r.w - cap) / 2.0, r.y + r.h / 2.0),
+        with(if pinned { muted } else { bright }),
+        (cx, cy),
     );
 }
 
@@ -217,7 +221,7 @@ pub fn draw_into(
         let card = &cards[p.card];
         let t = stage.label(&stage.pose(p.slot), card.rect);
         let t = Rect::new(t.x - area.x, t.y - area.y, t.w, t.h);
-        id_tab(c, fonts, card.id, t, fade);
+        id_tab(c, fonts, card.id, card.pinned, t, fade);
     }
 }
 
@@ -511,11 +515,13 @@ mod tests {
                 id: id('1'),
                 look: l0,
                 rect: r0,
+                pinned: true,
             },
             Card {
                 id: id('2'),
                 look: l1,
                 rect: r1,
+                pinned: false,
             },
         ];
         let mut fonts = Fonts::new();
@@ -536,14 +542,39 @@ mod tests {
         assert_eq!(at(&c, area, (behind[0].0 + 6.0, behind[0].1 + 6.0)), green);
         // Outside, clear.
         assert_eq!(c.at(1, area.h as u32 - 2).unwrap().3, 0);
-        // The id's tab: navy, its end orange.
+        // The id's tab, as HUD 1's own (R4.9), larger: round, bordered in its color; pinned, filled
+        // in it too. Outside its circle, clear.
         let t = s.label(&s.pose(0.0), r0);
-        let navy = at(&c, area, (t.x + t.w - t.h * 0.2, t.y + t.h / 2.0));
-        assert_eq!((navy.0, navy.1, navy.2), (NAVY.0, NAVY.1, NAVY.2));
-        assert_eq!(at(&c, area, (t.x + t.h * 0.3, t.y + t.h / 2.0)), ORANGE);
-        // Rolled on, the second card is in front.
+        let rgb = |p: Rgba| (p.0, p.1, p.2);
+        let near = |a: (u8, u8, u8), b: (u8, u8, u8)| {
+            a.0.abs_diff(b.0) <= 2 && a.1.abs_diff(b.1) <= 2 && a.2.abs_diff(b.2) <= 2
+        };
+        let (one, two) = (hud_color(id('1')), hud_color(id('2')));
+        let cy = t.y + t.h / 2.0;
+        let edge = t.x + frame::tab_scaled(TAB_INSET, t.w);
+        let fill = t.x + t.w * 0.25;
+        assert_eq!(rgb(at(&c, area, (edge, cy))), rgb(one), "its border");
+        assert_eq!(
+            rgb(at(&c, area, (fill, cy))),
+            rgb(one),
+            "pinned: filled bright"
+        );
+        assert_eq!(at(&c, area, (t.x + 1.0, t.y + 1.0)).3, 0, "round");
+        // Rolled on, the second card is in front, its tab unpinned: muted, bordered bright.
         let c = draw(&mut fonts, &s, area, &cards, 1.0).unwrap();
         assert_eq!(at(&c, area, mid(&front)), green);
+        let t = s.label(&s.pose(0.0), r1);
+        let (cy, edge, fill) = (
+            t.y + t.h / 2.0,
+            t.x + frame::tab_scaled(TAB_INSET, t.w),
+            t.x + t.w * 0.25,
+        );
+        assert_eq!(rgb(at(&c, area, (edge, cy))), rgb(two), "its border");
+        let muted = at(&c, area, (fill, cy));
+        assert!(
+            near(rgb(muted), rgb(draw::muted(two))),
+            "unpinned: muted, {muted:?}"
+        );
     }
 
     /// R10.7: a rolodex's one canvas, drawn again for the next frame, shows only that frame.
@@ -558,6 +589,7 @@ mod tests {
                     id: id(*ch),
                     look,
                     rect,
+                    pinned: false,
                 }
             })
             .collect();
@@ -590,6 +622,7 @@ mod tests {
                     id: id(*ch),
                     look,
                     rect,
+                    pinned: false,
                 }
             })
             .collect();
@@ -638,13 +671,13 @@ mod tests {
     fn a_card_with_no_look_is_plain_navy() {
         let (s, area) = stage();
         let full = s.fitted(None);
-        let card = Card::new(id('7'), None, full);
+        let card = Card::new(id('7'), None, full, false);
         assert_eq!((card.id, card.rect), (id('7'), full));
         let c = draw(&mut Fonts::new(), &s, area, &[card], 0.0).unwrap();
         let px = at(&c, area, mid(&s.quad(&s.pose(0.0), full)));
         assert_eq!(px, NAVY);
         let (look, rect) = solid(&s, (800.0, 500.0), Rgba(200, 30, 30, 255));
-        let card = Card::new(id('7'), Some((look, rect)), full);
+        let card = Card::new(id('7'), Some((look, rect)), full, false);
         assert_eq!((card.rect, card.look.width()), (rect, rect.w as u32));
     }
 
