@@ -1128,6 +1128,7 @@ impl<D: Driver> Manager<D> {
                     .as_ref()
                     .and_then(|s| s.bundle_id.clone())
                     .or_else(|| h.window.and_then(|_| self.driver.bundle(h.app))),
+                pinned: h.pinned,
             });
         }
         let selected = deck.selected();

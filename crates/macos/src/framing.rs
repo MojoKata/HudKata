@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ptr;
 
 use hudkata_core::driver::{Event, FrameView};
-use hudkata_core::frame::{self, CLICK_SLOP, RADIUS, TAB_RADIUS};
+use hudkata_core::frame::{self, CLICK_SLOP, RADIUS, TAB_BORDER, TAB_INSET, TAB_RADIUS};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use objc2::rc::Retained;
@@ -27,6 +27,12 @@ use objc2_quartz_core::{CALayer, CAShapeLayer, CATextLayer, CATransaction, kCAFi
 use crate::dispatch::post;
 use crate::draw::{self, Path};
 use crate::{cursor, displays, menus, panels};
+
+/// The tab's id (R4.9), on its 38 points: its size, bold. The rolodex's id tab is the same, larger
+/// (R10.7).
+pub const TAB_TEXT: f64 = 18.0;
+/// The tab's id's line's box: from the tab's bottom, and how tall (R4.9).
+pub const TAB_TEXT_BOX: (f64, f64) = (TAB_RADIUS - 12.0, 22.0);
 
 /// A strip's or the tab's state.
 #[derive(Default)]
@@ -235,8 +241,8 @@ impl Frames {
         }
         let number = draw::text(
             "",
-            rect(0.0, 0.0, 38.0, 22.0),
-            18.0,
+            rect(0.0, 0.0, TAB_RADIUS * 2.0, TAB_TEXT_BOX.1),
+            TAB_TEXT,
             None,
             &draw::rgba(1.0, 1.0, 1.0, 1.0),
             2.0,
@@ -288,11 +294,16 @@ impl Frames {
         // The tab: the muted fill, a 4-point border in the bright color, the id; the two flipped while
         // pinned; cut where the window lies over it.
         let t = f.tab;
-        let circle = Path::new().ellipse(2.0, 2.0, t.w - 4.0, t.h - 4.0);
+        let circle = Path::new().ellipse(
+            TAB_INSET,
+            TAB_INSET,
+            t.w - 2.0 * TAB_INSET,
+            t.h - 2.0 * TAB_INSET,
+        );
         d.lines[3].setPath(Some(circle.path()));
         let muted = draw::muted(color);
         d.lines[3].setFillColor(Some(if v.pinned { &bright } else { &muted }));
-        d.lines[3].setLineWidth(4.0);
+        d.lines[3].setLineWidth(TAB_BORDER);
         let w = v.window;
         let cut = rect(w.x - t.x, t.y + t.h - (w.y + w.h), w.w, w.h);
         let radius = window_radius();
@@ -321,7 +332,7 @@ impl Frames {
             .setForegroundColor(Some(if v.pinned { &muted } else { &bright }));
         d.number.setContentsScale(scale);
         d.number
-            .setFrame(rect(0.0, TAB_RADIUS - 12.0, TAB_RADIUS * 2.0, 22.0));
+            .setFrame(rect(0.0, TAB_TEXT_BOX.0, TAB_RADIUS * 2.0, TAB_TEXT_BOX.1));
         CATransaction::commit();
         for v in &d.views {
             if let Some(w) = v.window() {

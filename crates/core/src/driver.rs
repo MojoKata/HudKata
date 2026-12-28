@@ -405,6 +405,8 @@ pub struct CardView {
     pub app: Option<Pid>,
     /// Its app's bundle id, for the icon of a HUD whose window has gone.
     pub bundle: Option<String>,
+    /// Pinned (R4.9): its id's tab, as the HUD's own, has its colors flipped.
+    pub pinned: bool,
 }
 
 /// The rolodex as it opens (R10.7).

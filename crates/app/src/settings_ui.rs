@@ -1,15 +1,15 @@
 //! The Settings window (R7.2): `hudkata settings [--hud ID]`, a program of its own, so its toolkit
 //! (`egui`) runs its own event loop beside HudKata's. Two tabs:
 //!
-//! - **Settings:** the prefix (or none), and a modifier's side, with R3.6's notes on macOS (Ctrl's
-//!   double tap is also Dictation's; secure input on hides the taps), starting at login, Reduce
-//!   motion (R9.1), and on macOS the permissions HudKata uses (R8.1), each with whether it has it
+//! - **Settings:** the prefix (or none), and a modifier's side, each a dropdown, with R3.6's notes
+//!   on macOS (Ctrl's double tap is also Dictation's; secure input on hides the taps), starting at
+//!   login, Reduce motion (R9.1), and on macOS the permissions HudKata uses (R8.1), each with whether it has it
 //!   and a button to its place in System Settings.
 //! - **HUDs:** the id picker, drawn as the real one is (`hudkata_core::picker`), to choose a HUD, and
 //!   that HUD's fields: its app, its window's title, edge, display (when there is more than one),
 //!   pin, its slide's duration (R4.3), the way it slides (R5.5), whether it slides out when the
 //!   focus leaves (R4.7), its title pattern (R2.3), and whether its id starts its app when it isn't
-//!   running (R2.4). It opens on `--hud`'s HUD, the one whose window had the focus, else the
+//!   running (R2.4); what the way and the pattern mean, their tooltips. It opens on `--hud`'s HUD, the one whose window had the focus, else the
 //!   lowest. An id no HUD has, chosen, sets up a launcher (R2.4): a HUD with no window yet, its app
 //!   chosen with "Choose…" (on macOS an open panel of the applications; on Linux the apps' desktop
 //!   entries), which Save makes.
@@ -17,11 +17,13 @@
 //! Save writes the settings (`settings.json`), the HUDs' changes as requests (a file of their own),
 //! and starting at login to the system, tells the running HudKata to read them (SIGHUP), and closes;
 //! Discard, or the window's close button, closes it with nothing written. Both tabs are kept or
-//! dropped together. Styled after HUD mode: navy, with its orange.
+//! dropped together. With nothing changed (or a change undone), Discard is off and Save is Close,
+//! which closes it with nothing written. Styled after HUD mode: navy, with its orange; its text 15
+//! points.
 //!
 //! With `HUDKATA_SETTINGS_REPORT` set, it writes there what it shows, for the end-to-end tests: the
-//! tab, the HUD chosen, the HUDs changed, and where its controls are, in pixels from the window's top
-//! left.
+//! tab, the HUD chosen, the HUDs changed, whether anything is unsaved, and where its controls are, in
+//! pixels from the window's top left.
 
 use std::time::Instant;
 
@@ -48,6 +50,9 @@ pub const MARGIN: f32 = 12.0;
 const GAP: f32 = 8.0;
 /// A tab's size.
 const TAB: [f32; 2] = [96.0, 28.0];
+/// The text's size, and the chosen HUD's heading's, in points: egui's own 13 reads small.
+const TEXT: f32 = 15.0;
+const HEADING: f32 = 21.0;
 /// The picker's square: its disc, and a point round it for the border.
 const SIDE: f32 = (idpicker::RADIUS as f32 + 2.0) * 2.0;
 /// A piece lit, as on hover: this much toward white (R10.6).
@@ -426,6 +431,19 @@ fn first_chosen(rows: &[Row], asked: Option<HudId>) -> Option<HudId> {
         .or_else(|| rows.iter().map(|r| r.id).min())
 }
 
+/// Whether the window has changes to save (R7.2): HudKata's settings against those it opened with,
+/// starting at login wanted against the system's, or any HUD's fields against what's kept.
+fn unsaved(
+    (settings, kept): (&Settings, &Settings),
+    (login_wanted, login): (bool, &Login),
+    rows: &[Row],
+    main: &str,
+) -> bool {
+    settings != kept
+        || login_wanted != (*login != Login::Off)
+        || rows.iter().any(|r| !r.requests(main).is_empty())
+}
+
 /// The chosen HUD's pulse at `seconds`: 0 to 1 and back, 0.6 s each way.
 fn pulse(seconds: f64) -> f64 {
     (1.0 - (seconds * std::f64::consts::PI / PULSE_SECONDS).cos()) / 2.0
@@ -567,6 +585,8 @@ fn paint_piece(painter: &egui::Painter, p: &Piece, c: Pos2, look: Look) {
 
 struct Window {
     settings: Settings,
+    /// The settings as read when it opened: what `settings` is compared with for changes.
+    kept: Settings,
     rows: Vec<Row>,
     displays: Vec<(String, String)>,
     login: Login,
@@ -603,6 +623,7 @@ impl Window {
         let login = login::state();
         let chosen = first_chosen(&rows, asked);
         Self {
+            kept: settings.clone(),
             settings,
             rows,
             login_wanted: login != Login::Off,
@@ -643,6 +664,17 @@ impl Window {
             .collect()
     }
 
+    /// Whether anything differs from what it opened with: HudKata's settings, starting at login, or a
+    /// HUD's fields. A change undone is none. With none, Discard is off and Save is Close.
+    fn unsaved(&self) -> bool {
+        unsaved(
+            (&self.settings, &self.kept),
+            (self.login_wanted, &self.login),
+            &self.rows,
+            self.main_display(),
+        )
+    }
+
     /// Writes it all and tells HudKata: false, with why said, if something couldn't be written.
     fn save(&mut self) -> bool {
         if let Err(e) = paths::write_settings(&self.settings) {
@@ -676,6 +708,8 @@ impl Window {
 
     // MARK: The Settings tab
 
+    /// The prefix, and for a modifier's double tap its side, each a dropdown. Choosing what it already
+    /// is changes nothing, so the default chosen isn't a change to save.
     fn prefix(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("The prefix").strong());
         let current = self
@@ -684,35 +718,41 @@ impl Window {
             .clone()
             .map(|p| if p == "off" { "none".into() } else { p })
             .unwrap_or_else(|| default_prefix().into());
-        ui.horizontal_wrapped(|ui| {
-            for (key, name) in prefixes() {
-                if ui.radio(current == key, name).clicked() {
-                    self.settings.prefix = Some(key.into());
-                }
+        let side = self.settings.side();
+        ui.horizontal(|ui| {
+            let shown = prefixes()
+                .into_iter()
+                .find(|p| p.0 == current)
+                .map_or(current.clone(), |p| p.1.to_string());
+            let c = egui::ComboBox::from_id_salt("prefix")
+                .selected_text(shown)
+                .width(160.0)
+                .show_ui(ui, |ui| {
+                    for (key, name) in prefixes() {
+                        if ui.selectable_label(current == key, name).clicked() && current != key {
+                            self.settings.prefix = Some(key.into());
+                        }
+                    }
+                });
+            self.places.push(("prefix", c.response.rect));
+            // R3.6: a modifier's side, left, right or either, for its double tap alone.
+            if double_tap(&current) {
+                ui.add_space(16.0);
+                ui.label("Side");
+                let c = egui::ComboBox::from_id_salt("side")
+                    .selected_text(side_text(side))
+                    .width(100.0)
+                    .show_ui(ui, |ui| {
+                        for s in Side::ALL {
+                            if ui.selectable_label(side == s, side_text(s)).clicked() && side != s {
+                                self.settings.prefix_side =
+                                    (s != Side::Either).then(|| s.name().to_string());
+                            }
+                        }
+                    });
+                self.places.push(("side", c.response.rect));
             }
         });
-        // R3.6: a modifier's side, left, right or either, for its double tap alone.
-        let side = self.settings.side();
-        if double_tap(&current) {
-            ui.horizontal(|ui| {
-                ui.label("Side");
-                for s in Side::ALL {
-                    let b = ui.radio(side == s, side_text(s));
-                    self.places.push((
-                        match s {
-                            Side::Either => "side.either",
-                            Side::Left => "side.left",
-                            Side::Right => "side.right",
-                        },
-                        b.rect,
-                    ));
-                    if b.clicked() {
-                        self.settings.prefix_side =
-                            (s != Side::Either).then(|| s.name().to_string());
-                    }
-                }
-            });
-        }
         ui.label(RichText::new(how_to_tap(&current, side)).weak());
         // R3.6: a double tap of Ctrl is macOS's Dictation shortcut on a keyboard without a Globe key.
         if cfg!(target_os = "macos") && current == "ctrl" {
@@ -940,7 +980,7 @@ impl Window {
         let rgb = r.id.color();
         ui.label(
             RichText::new(format!("HUD {}", r.id))
-                .size(18.0)
+                .size(HEADING)
                 .strong()
                 .color(Color32::from_rgb(rgb.r, rgb.g, rgb.b)),
         );
@@ -1020,11 +1060,22 @@ impl Window {
                 });
                 ui.end_row();
 
-                // R5.5: the way it slides on this platform, and those further down R5.1's list.
-                ui.label("Slides by");
+                // R5.5: the way it slides on this platform, and those further down R5.1's list; what
+                // each means, its tooltip.
+                let ways = ways();
+                let now = Way::pick(r.way, ways);
+                let means = |w: Way| {
+                    let mut said = way_text(w).1.to_string();
+                    if ways.len() == 1 {
+                        said.push_str(" The one way on this platform.");
+                    }
+                    said
+                };
+                let l = ui.label("Slides by");
+                if let Some(w) = now {
+                    l.on_hover_text(means(w));
+                }
                 ui.vertical(|ui| {
-                    let ways = ways();
-                    let now = Way::pick(r.way, ways);
                     if ways.len() > 1 {
                         for &w in ways {
                             let b = ui.radio(now == Some(w), way_text(w).0);
@@ -1035,19 +1086,12 @@ impl Window {
                                 },
                                 b.rect,
                             ));
-                            if b.clicked() {
+                            if b.on_hover_text(means(w)).clicked() {
                                 r.way = (ways.first() != Some(&w)).then_some(w);
                             }
                         }
                     } else if let Some(w) = now {
-                        ui.label(way_text(w).0);
-                    }
-                    if let Some(w) = now {
-                        let mut said = way_text(w).1.to_string();
-                        if ways.len() == 1 {
-                            said.push_str(" The one way on this platform.");
-                        }
-                        ui.label(RichText::new(said).weak());
+                        ui.label(way_text(w).0).on_hover_text(means(w));
                     }
                 });
                 ui.end_row();
@@ -1058,29 +1102,24 @@ impl Window {
                 places.push(("slideOut", b.rect));
                 ui.end_row();
 
-                // R2.3.
-                ui.label("Title pattern");
-                ui.vertical(|ui| {
-                    let e = ui.add(
-                        egui::TextEdit::singleline(&mut r.pattern)
-                            .desired_width(220.0)
-                            .hint_text(RichText::new("learned from its titles").weak()),
-                    );
-                    places.push(("pattern", e.rect));
-                    r.pattern_edited |= e.changed();
-                    let how = if r.kept.pattern_set {
+                // R2.3: how it's set, and how it's written, its tooltip.
+                let how = format!(
+                    "{}\n* any text, ? one character, any case; \\* and \\? themselves.",
+                    if r.kept.pattern_set {
                         "Set by hand; empty it to have it learned again."
                     } else {
                         "Learned from its titles; type to set your own."
-                    };
-                    ui.label(RichText::new(how).weak());
-                    ui.label(
-                        RichText::new(
-                            "* any text, ? one character, any case; \\* and \\? themselves.",
-                        )
-                        .weak(),
-                    );
-                });
+                    }
+                );
+                ui.label("Title pattern").on_hover_text(&how);
+                let e = ui.add(
+                    egui::TextEdit::singleline(&mut r.pattern)
+                        .desired_width(220.0)
+                        .hint_text(RichText::new("learned from its titles").weak()),
+                );
+                places.push(("pattern", e.rect));
+                r.pattern_edited |= e.changed();
+                e.on_hover_text(how);
                 ui.end_row();
 
                 // R2.4.
@@ -1129,7 +1168,7 @@ impl Window {
             .collect::<Vec<_>>()
             .join(",");
         let text = format!(
-            "{{\"tab\":\"{}\",\"chosen\":{},\"changed\":[{}],\"places\":{{{places}}}}}",
+            "{{\"tab\":\"{}\",\"chosen\":{},\"changed\":[{}],\"unsaved\":{},\"places\":{{{places}}}}}",
             match self.tab {
                 Tab::Settings => "settings",
                 Tab::Huds => "huds",
@@ -1138,6 +1177,7 @@ impl Window {
                 .map(|c| format!("\"{c}\""))
                 .unwrap_or("null".into()),
             ids(&self.changed()),
+            self.unsaved(),
         );
         if text != self.reported {
             let tmp = path.with_extension("part");
@@ -1170,14 +1210,21 @@ impl eframe::App for Window {
             .show(root, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    let save =
-                        egui::Button::new(RichText::new("Save").strong()).min_size(BUTTON.into());
+                    // With nothing changed, Save is Close, writing nothing, and Discard is off.
+                    let unsaved = self.unsaved();
+                    let save = egui::Button::new(
+                        RichText::new(if unsaved { "Save" } else { "Close" }).strong(),
+                    )
+                    .min_size(BUTTON.into());
                     let save = ui.add(save);
                     self.places.push(("save", save.rect));
-                    if save.clicked() && self.save() {
+                    if save.clicked() && (!unsaved || self.save()) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                    let discard = ui.add(egui::Button::new("Discard").min_size(BUTTON.into()));
+                    let discard = ui.add_enabled(
+                        unsaved,
+                        egui::Button::new("Discard").min_size(BUTTON.into()),
+                    );
                     self.places.push(("discard", discard.rect));
                     if discard.clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1245,7 +1292,21 @@ pub fn run(hud: Option<&str>) -> i32 {
     match eframe::run_native(
         "HudKata Settings",
         options,
-        Box::new(move |_| Ok(Box::new(Window::new(asked)))),
+        Box::new(move |cc| {
+            cc.egui_ctx.all_styles_mut(|s| {
+                for (style, font) in s.text_styles.iter_mut() {
+                    if matches!(
+                        style,
+                        egui::TextStyle::Body
+                            | egui::TextStyle::Button
+                            | egui::TextStyle::Monospace
+                    ) {
+                        font.size = TEXT;
+                    }
+                }
+            });
+            Ok(Box::new(Window::new(asked)))
+        }),
     ) {
         Ok(()) => 0,
         Err(e) => {
@@ -1443,6 +1504,28 @@ mod tests {
         }
         assert_eq!(way_text(Way::Live).0, "A live picture");
         assert_eq!(way_text(Way::Still).0, "A still picture");
+    }
+
+    /// R7.2: with nothing changed, or a change undone, there's nothing to save (Discard off, Save
+    /// Close); a setting, starting at login or a HUD's field changed, there is.
+    #[test]
+    fn only_a_change_is_unsaved() {
+        let opened = Settings::default();
+        let mut rows: Vec<Row> = Row::new(kept("1"), "main").into_iter().collect();
+        let mut settings = opened.clone();
+        let none = |s: &Settings, w: bool, rows: &[Row]| {
+            !unsaved((s, &opened), (w, &Login::On), rows, "main")
+        };
+        assert!(none(&settings, true, &rows));
+        settings.reduce_motion = true;
+        assert!(!none(&settings, true, &rows));
+        settings.reduce_motion = false;
+        assert!(none(&settings, true, &rows), "undone");
+        assert!(!none(&settings, false, &rows), "Start at login turned off");
+        rows[0].duration_ms = 0;
+        assert!(!none(&settings, true, &rows), "a HUD's field");
+        rows[0].duration_ms = rows[0].kept.duration_ms;
+        assert!(none(&settings, true, &rows));
     }
 
     /// R3.6: the prefix's tap said with its side; a single-tap key, or none, has none.

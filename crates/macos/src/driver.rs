@@ -604,6 +604,7 @@ impl Driver for MacDriver {
                     id: c.id,
                     picture,
                     icon,
+                    pinned: c.pinned,
                 }
             })
             .collect();

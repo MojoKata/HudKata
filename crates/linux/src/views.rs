@@ -2,7 +2,7 @@
 //! (R4.9), the id picker (R10.6), and a sector's label (R10.3). Each is a pure drawing, a
 //! [`Canvas`] from what to show, tested apart from X.
 
-use hudkata_core::frame::{self, RADIUS, STRIP, TAB_RADIUS};
+use hudkata_core::frame::{self, RADIUS, STRIP, TAB_BORDER, TAB_INSET, TAB_RADIUS};
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::picker::{self, Shape};
@@ -10,6 +10,9 @@ use hudkata_core::slide::Edge;
 
 use crate::draw::{self, Canvas, Fonts, NAVY, Rgba};
 use crate::hudwindow::hud_color;
+
+/// The tab's id (R4.9), bold, on its 38 pixels. The rolodex's id tab is the same, larger (R10.7).
+pub const TAB_TEXT: f64 = 16.0;
 
 /// A shown HUD's frame (R4.9): the line round the window's three free sides, in its HUD's color, and
 /// the round tab with its id at the corner, muted (or, pinned, bright), cut where the window lies
@@ -49,14 +52,14 @@ pub fn frame(
     }
     let t = f.tab;
     let (tx, ty) = at((t.x + t.w / 2.0, t.y + t.h / 2.0));
-    let disc = draw::circle(tx, ty, TAB_RADIUS - 2.0)?;
+    let disc = draw::circle(tx, ty, TAB_RADIUS - TAB_INSET)?;
     let muted = draw::muted(bright);
     c.fill(&disc, if pinned { bright } else { muted });
-    c.stroke(&disc, bright, 4.0);
+    c.stroke(&disc, bright, TAB_BORDER);
     c.text(
         fonts,
         &id.to_string(),
-        16.0,
+        TAB_TEXT,
         true,
         if pinned { muted } else { bright },
         (tx, ty),

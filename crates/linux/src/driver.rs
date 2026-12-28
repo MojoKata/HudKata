@@ -1909,7 +1909,7 @@ impl Driver for LinuxDriver {
                 rolodex::icon_look(c.id, icon.as_ref(), full).map(|l| (l, full))
             });
             // A card for every one of the core's, in its order, a plain one if need be.
-            cards.push(Card::new(c.id, look, full));
+            cards.push(Card::new(c.id, look, full, c.pinned));
         }
         match RolodexUi::open(
             &self.x,

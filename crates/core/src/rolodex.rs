@@ -37,9 +37,9 @@ const EYE: f64 = 2.2;
 /// The front card's middle, and each card's further back, in box widths (x, y, z).
 const FRONT: (f64, f64, f64) = (0.30, 0.20, 0.0);
 const STEP: (f64, f64, f64) = (-0.28, -0.13, 0.55);
-/// The id's tab (R10.7): its height in box widths, its width for its height, and its gap to the card.
+/// The id's tab (R10.7), round as a HUD's own (R4.9): how far across, in box widths, and its gap to
+/// the card.
 const TAB: f64 = 0.12;
-const TAB_WIDE: f64 = 1.25;
 const TAB_GAP: f64 = 0.025;
 
 /// The cards a deck shows: the HUDs, in id order, one of them selected (R10.7). The manager's own:
@@ -339,13 +339,12 @@ impl Stage {
             .map(|p| p.card)
     }
 
-    /// Where the selected card's id goes (R10.7): a tab at the left of its picture `r`, at `pose`, its
-    /// bottom on the picture's bottom.
+    /// Where the selected card's id goes (R10.7): the square of a round tab, as a HUD's own (R4.9), at
+    /// the left of its picture `r`, at `pose`, its bottom on the picture's bottom.
     pub fn label(&self, pose: &Pose, r: Rect) -> Rect {
         let (x, y) = self.project(pose, r.x, r.y + r.h);
-        let h = TAB * self.width;
-        let w = h * TAB_WIDE;
-        Rect::new(x - TAB_GAP * self.width - w, y - h, w, h)
+        let side = TAB * self.width;
+        Rect::new(x - TAB_GAP * self.width - side, y - side, side, side)
     }
 }
 
@@ -721,7 +720,8 @@ mod tests {
         assert_eq!(s.hit(4, 1.0, &[], mid(&front)), None);
     }
 
-    /// R10.7: the id's tab is left of the picture, its bottom on the picture's.
+    /// R10.7: the id's tab is left of the picture, its bottom on the picture's, round as a HUD's own:
+    /// a square.
     #[test]
     fn the_id_sits_left_of_the_picture_on_its_bottom() {
         let s = stage();
@@ -731,7 +731,7 @@ mod tests {
         let bl = s.project(&pose, r.x, r.y + r.h);
         assert!((t.y + t.h - bl.1).abs() < 1e-9);
         assert!(t.x + t.w < bl.0);
-        assert!(t.h > 0.0 && t.w > t.h);
+        assert!(t.h > 0.0 && t.w == t.h);
     }
 
     #[test]

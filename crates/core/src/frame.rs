@@ -13,6 +13,17 @@ pub const RADIUS: f64 = 14.0;
 pub const STRIP: f64 = 12.0;
 /// The tab's radius: 38 points across.
 pub const TAB_RADIUS: f64 = 19.0;
+/// The tab's circle: inset this far in its square (R4.9). The rolodex's id tab is the same, larger
+/// (R10.7): see [`tab_scaled`].
+pub const TAB_INSET: f64 = 2.0;
+/// The tab's border: this wide, centered on its circle (R4.9).
+pub const TAB_BORDER: f64 = 4.0;
+
+/// A length on the tab, `of` points on its 38, on a tab `across` points across instead: the
+/// rolodex's id tab (R10.7).
+pub fn tab_scaled(of: f64, across: f64) -> f64 {
+    of * across / (TAB_RADIUS * 2.0)
+}
 /// The least a window is made by its tab.
 pub const LEAST: (f64, f64) = (160.0, 120.0);
 /// How far a press may move and still be the tab's click (R4.9).

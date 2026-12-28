@@ -913,15 +913,46 @@ mod linux {
             again && front.len() == 1 && x.active() == shown,
             json!({ "again": again, "windows": front.len(), "active": x.active(), "settings": shown }),
         );
+        // R7.2: nothing changed, Discard is off: clicked, it does nothing; Save is Close, which closes
+        // it with nothing written.
+        let unchanged = shows_until(&dir, |v| v["unsaved"] == false);
         let discard = shown.and_then(|s| settings_button(&x, s, 1.0));
+        if let Some(at) = discard {
+            click(&x, at);
+        }
+        // A fixed wait: the check is that the click does nothing.
+        sleep(1000);
+        let stayed = settings_windows(&x).len() == 1;
+        let close = shown.and_then(|s| settings_button(&x, s, 0.0));
+        if let Some(at) = close {
+            click(&x, at);
+        }
+        let gone = settings_count(&x, 0);
+        run.check(
+            "nothing changed, Discard is off and Close closes it, nothing written",
+            unchanged && stayed && gone && !dir.join("settings.json").exists() && entry.exists(),
+            json!({ "unchanged": unchanged, "stayed": stayed, "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists(), "shows": shows(&dir) }),
+        );
+        // R7.2: a change, then Discard, closes it with nothing written.
+        let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
+        let window = settings_windows(&x).first().copied();
+        let mut changed = false;
+        if let Some(s) = window {
+            let _ = shows_until(&dir, |v| v["places"]["reduceMotion"].is_array());
+            if let Some(at) = control(&x, s, &dir, "reduceMotion", Some(8.0)) {
+                click(&x, at);
+            }
+            changed = shows_until(&dir, |v| v["unsaved"] == true);
+        }
+        let discard = window.and_then(|s| settings_button(&x, s, 1.0));
         if let Some(at) = discard {
             click(&x, at);
         }
         let gone = settings_count(&x, 0);
         run.check(
-            "Discard closes it, nothing written",
-            gone && !dir.join("settings.json").exists() && entry.exists(),
-            json!({ "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists() }),
+            "a change made, Discard closes it, nothing written",
+            opened && changed && gone && !dir.join("settings.json").exists(),
+            json!({ "opened": opened, "changed": changed, "closed": gone, "settings": dir.join("settings.json").exists(), "shows": shows(&dir) }),
         );
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
         let window = settings_windows(&x).first().copied();
@@ -985,6 +1016,8 @@ mod linux {
             }
             changed = shows_until(&dir, |v| v["changed"] == json!(["1"]));
         }
+        // Changes made: the button is Save.
+        let unsaved = shows_until(&dir, |v| v["unsaved"] == true);
         let save = window.and_then(|s| settings_button(&x, s, 0.0));
         if let Some(at) = save {
             sleep(600);
@@ -993,8 +1026,8 @@ mod linux {
         let gone = settings_count(&x, 0);
         run.check(
             "Save writes the settings and closes it; Start at login stays on, as its box showed",
-            opened && gone && dir.join("settings.json").exists() && entry.exists(),
-            json!({ "opened": opened, "closed": gone, "settings": std::fs::read_to_string(dir.join("settings.json")).ok(), "entry": entry.exists() }),
+            opened && unsaved && gone && dir.join("settings.json").exists() && entry.exists(),
+            json!({ "opened": opened, "unsaved": unsaved, "closed": gone, "settings": std::fs::read_to_string(dir.join("settings.json")).ok(), "entry": entry.exists() }),
         );
         // R9.1: Reduce motion turned on there, saved, and taken.
         let written = std::fs::read_to_string(dir.join("settings.json")).unwrap_or_default();
