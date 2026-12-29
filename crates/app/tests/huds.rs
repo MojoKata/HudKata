@@ -33,7 +33,7 @@ mod mac {
     use hudkata_core::rings;
     use hudkata_core::slide::Edge;
     use hudkata_macos::synth::{self, code};
-    use hudkata_macos::{ax, windows};
+    use hudkata_macos::{ax, keywatch, windows};
     use objc2_core_graphics::CGEventFlags;
     use serde_json::{Value, json};
 
@@ -405,8 +405,27 @@ mod mac {
         /// The prefix, then HUD mode open with its HUD window holding the keyboard, waited for,
         /// before a key HUD mode reads; whether both came.
         fn mode(&self) -> bool {
+            let sent = keywatch::uptime_ms();
             synth::prefix();
-            self.keyed("hudWindow", |r| r.state()["modeOpen"] == true)
+            let came = self.keyed("hudWindow", |r| r.state()["modeOpen"] == true);
+            if !came {
+                self.probe_prefix(sent);
+            }
+            came
+        }
+
+        /// What became of a prefix sent at `sent` (ms since the system started) that opened no HUD
+        /// mode: the modifier changes the system passed through the session (the test's own tap),
+        /// those HudKata's monitors gave it (its report's `keys`, on the same clock), and who had the
+        /// keyboard. The system passing none on is a press it dropped; passing them on with HudKata
+        /// given none, its monitors missed them (the Intel VM, Dec 28, with Finder half activated).
+        fn probe_prefix(&self, sent: u64) {
+            println!(
+                "probe: the prefix sent at {sent} ms; the system passed on {:?}; HudKata was given {}; the keyboard {}",
+                keywatch::since(sent),
+                self.state()["keys"],
+                keyboard_seen(),
+            );
         }
 
         /// HUD `n` in or out by its id in HUD mode; whether it came to be `shown`.
@@ -483,6 +502,12 @@ mod mac {
             passed: true,
             seen: Vec::new(),
         };
+        // The test's own tap of the modifiers, for a prefix HudKata doesn't see (`mode`).
+        let tapped = keywatch::start();
+        println!(
+            "the test's tap of the modifiers: {}",
+            tapped.unwrap_or("none given")
+        );
         // A run before this one's windows out of sight gone: none is brought back as it starts.
         let list = dir.join("out-of-sight.json");
         let _ = std::fs::remove_file(&list);
@@ -1685,6 +1710,10 @@ mod mac {
         );
         quit_app("TextEdit");
         osascript("tell application \"Finder\" to close every window");
+        println!(
+            "the test's tap of the modifiers saw {} changes",
+            keywatch::count()
+        );
         let _ = std::fs::write(
             dir.join("huds.json"),
             serde_json::to_string_pretty(&run.seen).unwrap_or_default(),
