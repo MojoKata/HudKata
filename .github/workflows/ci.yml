@@ -31,7 +31,8 @@
 # (the pull request merged into its base) a passing run of its head or of the head's parents
 # already tested, as when master is merged into a stacked pull request after the squash below it,
 # the other jobs are skipped and `ci` passes; each passing pull request run keeps its tree as the
-# artifact `tested-tree`, and a push to master always runs in full.
+# artifact `tested-tree` (and a skipped one, the run it matched), and a push to master always runs
+# in full.
 # Each Mac's runs of `unit` and `macos` can go to a Mac of the owner's own, each to a fresh macOS 26
 # VM there, cloned for the job from one no job runs in and deleted after it, with a just-in-time
 # runner for that one job and no reach into the Mac's local network (mac/runner.sh, in its own
@@ -97,6 +98,8 @@ jobs:
     outputs:
       tree: ${{ steps.tested.outputs.tree }}
       tested: ${{ steps.tested.outputs.tested }}
+      # when `tested` is true, the run whose tree this one matched
+      tested_run: ${{ steps.tested.outputs.tested_run }}
       # on a pull request, whether it changes Mac code: true, false, or empty when not known
       mac_code: ${{ steps.mac-code.outputs.mac_code }}
       # the Apple silicon Mac jobs' runner, as JSON: the owner's (above), or GitHub's "macos-26"
@@ -549,15 +552,21 @@ jobs:
           echo "$RESULTS"
           if [ "$TESTED" = true ]; then echo "this tree passed already: the jobs were skipped"; exit 0; fi
           python3 scripts/ci_gate.py
+      # its tree, and on a run the shortcut passed, the run whose tree it matched (`run`): such a
+      # run builds nothing, so a tool after what a full run built follows `run`
       - name: The tree this run passed
         if: github.event_name == 'pull_request'
         env:
           TREE: ${{ needs.tested.outputs.tree }}
-        run: mkdir -p "$RUNNER_TEMP/tested" && echo "$TREE" > "$RUNNER_TEMP/tested/tree"
+          TESTED: ${{ needs.tested.outputs.tested }}
+          TESTED_RUN: ${{ needs.tested.outputs.tested_run }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tested" && echo "$TREE" > "$RUNNER_TEMP/tested/tree"
+          if [ "$TESTED" = true ]; then echo "$TESTED_RUN" > "$RUNNER_TEMP/tested/run"; fi
       - name: Keep the tree
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tested-tree
-          path: ${{ runner.temp }}/tested/tree
+          path: ${{ runner.temp }}/tested/
           retention-days: 30
