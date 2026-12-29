@@ -248,7 +248,9 @@ its `ci` job is the one check the master branch requires.
   which `ci` passes to the gate; when git can't say, it counts as Mac code. A run `tested` passed
   (`true`) still passes before the gate. If master's Mac job gets no runner, its run is started again by hand
   (`workflow_dispatch`), or the owner's Macs take its jobs (above). On a pull
-  request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads; a
-  failed run keeps none, so the run after it runs in full.
+  request it then keeps the tree it passed as the artifact `tested-tree`, which `tested` reads, and
+  on a run `tested` passed, also `run`, the run whose tree it matched: such a run builds nothing, so
+  a tool after what a full run built follows `run`; a failed run keeps none, so the run after it
+  runs in full.
 
 The `deep` workflow (`.github/workflows/deep.yml`) runs the property tests deep, weekly.
