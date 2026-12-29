@@ -176,6 +176,14 @@ mod mac {
         came
     }
 
+    /// Whether `f` lies wholly on the main display, as the window server has it.
+    fn on_the_main_display(f: Option<Rect>) -> bool {
+        let main = hudkata_macos::virtualdisplay::frames()
+            .first()
+            .map(|(_, m)| *m);
+        matches!((main, f), (Some(m), Some(f)) if m.contains(f))
+    }
+
     /// The app AppKit has as the frontmost.
     fn frontmost() -> Option<i32> {
         objc2_app_kit::NSWorkspace::sharedWorkspace()
@@ -1312,10 +1320,14 @@ mod mac {
         };
         let asked = run.until(said);
         let given = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true));
+        // R6.5: on the main display, the second one gone. TextEdit may put its new window where the
+        // second display was, while AppKit still lists it (the Intel VM, Dec 28): HudKata docks it on
+        // the main display all the same.
+        let on_main = run.until(|_| on_the_main_display(frame(text)));
         run.check(
             "its window closed, its id asks TextEdit for a window and slides it in",
-            lost && asked && given,
-            run.hud("1"),
+            lost && asked && given && on_main,
+            json!({ "hud": run.hud("1"), "window": format!("{:?}", frame(text)), "displays": format!("{:?}", hudkata_macos::virtualdisplay::frames()) }),
         );
         run.settle();
         let closed = windows::focused_window(text).is_some_and(windows::close);
@@ -1333,7 +1345,9 @@ mod mac {
         run.mode();
         id_key(1);
         let found = run.until(|r| r.hud("1")["bound"] == true && r.shown("1") == Some(true))
-            && run.until(|_| frame(text).is_some_and(|f| f.y < 60.0));
+            && run.until(|_| {
+                frame(text).is_some_and(|f| f.y < 60.0) && on_the_main_display(frame(text))
+            });
         run.check(
             "opened again, its id finds it and slides it in",
             reopened && found,
