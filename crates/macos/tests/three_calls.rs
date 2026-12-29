@@ -19,6 +19,7 @@ mod mac {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
+    use hudkata_core::geometry::Rect;
     use hudkata_macos::{ax, cursor, still};
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSScreen;
@@ -78,15 +79,44 @@ mod mac {
         }
     }
 
+    /// How long TextEdit is given to answer for its window's frame. Just opened, or just moved, it
+    /// can be busy for a second or two on a slow Mac (AXError -25204, it can't complete): far past
+    /// that, as a wait's limit should be.
+    const ANSWER_LIMIT: f64 = 10.0;
+
+    /// The window's frame, once TextEdit answers for it, and how long that took (ms), recorded in
+    /// OUT as `answered_ms`; a failure naming what it waited for, and the last error, if it never
+    /// does within [`ANSWER_LIMIT`].
+    fn frame_once_answered(window: &ax::Window, out: &mut Outcome) -> Option<Rect> {
+        let start = Instant::now();
+        let mut last = None;
+        let frame = wait_for(ANSWER_LIMIT, || match window.frame() {
+            Ok(f) => Some(f),
+            Err(e) => {
+                last = Some(e);
+                None
+            }
+        });
+        match frame {
+            Some(f) => {
+                out.field("answered_ms", ms(start));
+                Some(f)
+            }
+            None => {
+                let last = last.map_or("none".to_string(), |e| e.to_string());
+                out.fail(format!(
+                    "TextEdit didn't answer for its window's frame within {ANSWER_LIMIT} s (the last error: {last})"
+                ));
+                None
+            }
+        }
+    }
+
     /// Call 2: an Accessibility observer, its notifications on the main run loop.
     fn observer(pid: libc::pid_t, window: &ax::Window) -> Outcome {
         let mut out = Outcome::new();
-        let frame = match window.frame() {
-            Ok(f) => f,
-            Err(e) => {
-                out.fail(e);
-                return out;
-            }
+        let Some(frame) = frame_once_answered(window, &mut out) else {
+            return out;
         };
         let seen: Rc<RefCell<Vec<(String, f64)>>> = Rc::default();
         let started: Rc<RefCell<Option<Instant>>> = Rc::default();
@@ -127,12 +157,8 @@ mod mac {
     /// Call 1: the still of a window, answered later on another thread.
     fn still(pid: libc::pid_t, window: &ax::Window, scale: f64) -> Outcome {
         let mut out = Outcome::new();
-        let frame = match window.frame() {
-            Ok(f) => f,
-            Err(e) => {
-                out.fail(e);
-                return out;
-            }
+        let Some(frame) = frame_once_answered(window, &mut out) else {
+            return out;
         };
         let m = still::SHADOW_MARGIN;
         let want = (
