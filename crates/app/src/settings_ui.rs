@@ -865,7 +865,8 @@ impl Window {
             .checkbox(&mut self.settings.diagnostic_logging, "Diagnostic logging")
             .on_hover_text(
                 "HudKata keeps a log of what it does, window titles included, in \
-                 ~/Library/Logs/HudKata, to look at or send when something goes wrong. It never \
+                 ~/Library/Logs/HudKata, to look at or send when something goes wrong: the \
+                 modifier keys and the prefix's presses too, never what is typed. It never \
                  leaves this Mac. Off, nothing more is written; what was written stays.",
             );
         self.places.push(("diagnosticLogging", b.rect));

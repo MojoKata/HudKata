@@ -24,7 +24,7 @@ use crate::fingerprint::{self, Candidate, Fingerprint, Score};
 use crate::geometry::Rect;
 use crate::id::HudId;
 use crate::places::{self, Display, HUD_WINDOW};
-use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey, Side};
+use crate::prefix::{Modifier, Modifiers, Prefix, PrefixKey, Side, Step};
 use crate::rings;
 use crate::rolodex::Deck;
 use crate::slide::{Direction, Edge, FADE, Slide, SlideDuration, Way};
@@ -577,8 +577,34 @@ impl<D: Driver> Manager<D> {
     }
 
     /// A modifiers' change or a key, kept among the last [`KEYS_SEEN`] seen.
-    fn key_seen(&mut self, event: &Event) {
-        let seen = match event {
+    fn key_seen(&mut self, seen: String) {
+        if self.keys_seen.len() == KEYS_SEEN {
+            self.keys_seen.pop_front();
+        }
+        self.keys_seen.push_back(seen);
+    }
+
+    /// A key event's line in the log (R1.4), with what it did to the prefix: none with no prefix
+    /// to watch for. A key that did nothing to it has none either: which key went down is never
+    /// known, and that one did is only typing.
+    fn key_logged(&mut self, keys: Option<String>, step: Option<Step>, key_down: bool) {
+        let (Some(keys), Some(step)) = (keys, step) else {
+            return;
+        };
+        let line = match step.said() {
+            Some(said) => format!("keys: {keys}: {said}"),
+            None if key_down => return,
+            None => format!("keys: {keys}"),
+        };
+        self.driver.log(&line);
+        if step == Step::Prefix {
+            self.prefixed();
+        }
+    }
+
+    /// How the report and the log name a modifiers' change or a key; none for another event.
+    fn keys_of(event: &Event) -> Option<String> {
+        Some(match event {
             Event::Flags(held, at) => {
                 let names = [
                     (held.cmd, "cmd"),
@@ -601,12 +627,8 @@ impl<D: Driver> Manager<D> {
                 at.as_millis()
             ),
             Event::KeyDown => "a key".to_string(),
-            _ => return,
-        };
-        if self.keys_seen.len() == KEYS_SEEN {
-            self.keys_seen.pop_front();
-        }
-        self.keys_seen.push_back(seen);
+            _ => return None,
+        })
     }
 
     fn note(&mut self, s: String) {
@@ -704,28 +726,24 @@ impl<D: Driver> Manager<D> {
 
     /// Handles one event.
     pub fn handle(&mut self, event: Event) {
-        self.key_seen(&event);
+        let keys = Self::keys_of(&event);
+        if let Some(seen) = &keys {
+            self.key_seen(seen.clone());
+        }
         match event {
             // Timed by when the keys moved, which the event says: handled late (a slow draw before
             // it), a quick tap is still one.
             Event::Flags(held, at) => {
-                if self.prefix.as_mut().is_some_and(|p| p.flags(held, at)) {
-                    self.prefixed();
-                }
+                let step = self.prefix.as_mut().map(|p| p.flags(held, at));
+                self.key_logged(keys, step, false);
             }
             Event::Solo(key, down, at) => {
-                if self
-                    .prefix
-                    .as_mut()
-                    .is_some_and(|p| p.solo_key(key, down, at))
-                {
-                    self.prefixed();
-                }
+                let step = self.prefix.as_mut().map(|p| p.solo_key(key, down, at));
+                self.key_logged(keys, step, false);
             }
             Event::KeyDown => {
-                if let Some(p) = self.prefix.as_mut() {
-                    p.key();
-                }
+                let step = self.prefix.as_mut().map(Prefix::key);
+                self.key_logged(keys, step, true);
             }
             Event::HudWindowClick => {
                 if self.rolodex.is_some() {

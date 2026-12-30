@@ -25,7 +25,7 @@ mod linux {
 
     use hudkata_core::geometry::Rect;
     use hudkata_core::id::HudId;
-    use hudkata_core::prefix::{Modifier, Prefix};
+    use hudkata_core::prefix::{Modifier, Prefix, Step};
     use hudkata_core::rings;
     use hudkata_core::slide::{Edge, SlideDuration};
     use hudkata_linux::draw::Fonts;
@@ -428,9 +428,11 @@ mod linux {
                     Ok(Some(e)) => match keys.read(&e) {
                         Some(Raw::Flags(held, at)) => {
                             heard.push(at.as_millis() as u64);
-                            fired = prefix.flags(held, at);
+                            fired = prefix.flags(held, at) == Step::Prefix;
                         }
-                        Some(Raw::KeyDown) => prefix.key(),
+                        Some(Raw::KeyDown) => {
+                            prefix.key();
+                        }
                         Some(Raw::Press | Raw::Solo(..)) => {}
                         None => {}
                     },

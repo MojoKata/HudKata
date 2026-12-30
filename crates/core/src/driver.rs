@@ -427,7 +427,7 @@ pub struct RolodexView {
 pub trait Driver {
     /// Now, on a clock that only goes forward.
     fn now(&self) -> Duration;
-    /// Says what happened, for a developer (R1.4: to standard output, never to a file).
+    /// Says what happened (R1.4): to standard output, and on macOS to the diagnostic log too.
     fn log(&mut self, text: &str);
     /// Wakes HudKata with `timer` after `delay`.
     fn after(&mut self, delay: Duration, timer: Timer);
