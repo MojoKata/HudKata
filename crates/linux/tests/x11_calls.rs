@@ -125,13 +125,25 @@ mod linux {
         r.map_or(Value::Null, |r| json!([r.x, r.y, r.w, r.h]))
     }
 
-    fn open(program: &str, args: &[&str]) -> Option<Child> {
+    /// A program the test started, killed and waited for however the test ends, a return on a
+    /// failed check included, so none is left running.
+    struct Started(Child);
+
+    impl Drop for Started {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn open(program: &str, args: &[&str]) -> Option<Started> {
         Command::new(program)
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .ok()
+            .map(Started)
     }
 
     /// The client window of the process `pid`.
@@ -329,10 +341,10 @@ mod linux {
         run.measure("the display", json!([sw, sh]));
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
-        let mut kwrite = open("kwrite", &[note.to_str().unwrap()]).expect("KWrite starts");
-        let mut other = open("xmessage", &["-geometry", "+1300+700", "The other window"])
+        let kwrite = open("kwrite", &[note.to_str().unwrap()]).expect("KWrite starts");
+        let other = open("xmessage", &["-geometry", "+1300+700", "The other window"])
             .expect("xmessage starts");
-        let w = window_of(&x, kwrite.id());
+        let w = window_of(&x, kwrite.0.id());
         run.check("KWrite's window is listed", w.is_some(), json!(null));
         let Some(w) = w else { return 1 };
         // xmessage doesn't say its process (`_NET_WM_PID`): found by its title.
@@ -864,10 +876,7 @@ mod linux {
 
         full_screen(&mut run, &x, &dir, o);
 
-        let _ = kwrite.kill();
-        let _ = other.kill();
-        let _ = kwrite.wait();
-        let _ = other.wait();
+        drop((kwrite, other));
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("x11-calls.json"), out);
         if run.passed { 0 } else { 1 }
