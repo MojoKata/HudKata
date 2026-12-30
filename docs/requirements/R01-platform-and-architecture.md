@@ -22,7 +22,12 @@ nothing else but its diagnostic log: no pictures (R8.4). What it does, window ti
 to its standard output (nowhere when it is opened as an app; for a developer running it from a
 terminal, where Ctrl+C brings every window back and quits), and on macOS to its diagnostic log as
 well, `~/Library/Logs/HudKata/hudkata.log`, each line after its local time, for the user to look at
-or send when something goes wrong; it never leaves the Mac. Past 4 MB the log is kept as
+or send when something goes wrong; it never leaves the Mac. While a prefix is set (R3.6), that
+includes a line for each change in the modifiers held and each press or release of the single-tap
+key, with the system's time for it and what it did to the prefix: its key down, a tap, the prefix,
+or the taps let go and why (held past a tap's time, too long after the last, another key or
+modifier with it). A key going down has a line only when it lets the taps go, and never says which
+key, so nothing typed is kept (the owner, Dec 29). Past 4 MB the log is kept as
 `hudkata.1.log`, over the one kept before, and a new one started. It is on unless **Diagnostic
 logging** is turned off in the Settings window (R7.2); off, nothing more is written, and what was
 written stays (the owner, Dec 28).

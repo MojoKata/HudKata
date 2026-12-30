@@ -1696,6 +1696,13 @@ mod mac {
             printed > 0 && missing.is_empty() && timed(first),
             json!({ "printed": printed, "logged": log.lines().count(), "missing": missing, "first": first }),
         );
+        // R1.4: the prefix's keys are in it too, each with what it did to the prefix.
+        let keys: Vec<&str> = log.lines().filter(|l| l.contains(" keys: ")).collect();
+        run.check(
+            "its log has the prefix's keys, each with what it did",
+            keys.iter().any(|l| l.ends_with(": the prefix")),
+            json!({ "lines": keys.len(), "first": keys.iter().take(4).collect::<Vec<_>>() }),
+        );
 
         let mut errors = String::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

@@ -1,4 +1,5 @@
-//! HudKata's diagnostic log on macOS (R1.4): each note of the manager's, on a line of its own after
+//! HudKata's diagnostic log on macOS (R1.4): each line the manager logs (its notes, and the keys
+//! the prefix watches with what each did to it), on a line of its own after
 //! its local time, appended to a file (`~/Library/Logs/HudKata/hudkata.log`), so what HudKata did
 //! can be looked at afterwards: started from the Finder or at login, what it prints goes nowhere.
 //! On unless **Diagnostic logging** is turned off in the Settings window (R7.2): off, nothing is

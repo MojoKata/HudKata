@@ -1235,6 +1235,121 @@ fn the_report_keeps_the_last_keys_seen() {
     );
 }
 
+/// The log's lines about keys.
+fn key_lines(m: &Manager<Fake>) -> Vec<String> {
+    m.driver()
+        .logs
+        .iter()
+        .filter(|l| l.starts_with("keys: "))
+        .cloned()
+        .collect()
+}
+
+/// R1.4, R3.6: the log has a line for each modifiers' change and single-tap key, with what it did
+/// to the prefix, so a prefix missed on a user's Mac can be traced; a key that went down has one
+/// only when it let the taps go, and with no prefix there are none.
+#[test]
+fn the_log_says_what_each_key_did_to_the_prefix() {
+    let (mut m, _, _) = setup();
+    let s = m.driver().now.as_millis();
+    m.driver_mut().logs.clear();
+    prefix(&mut m);
+    assert_eq!(
+        key_lines(&m),
+        [
+            format!("keys: cmd at {s} ms: the prefix's key down"),
+            format!(
+                "keys: none at {} ms: a tap: the second is waited for",
+                s + 50
+            ),
+            format!("keys: cmd at {} ms: the prefix's key down", s + 150),
+            format!("keys: none at {} ms: the prefix", s + 200),
+        ]
+    );
+    let logs = &m.driver().logs;
+    let fired = logs
+        .iter()
+        .position(|l| l.ends_with(": the prefix"))
+        .unwrap();
+    assert_eq!(
+        logs[fired + 1],
+        "prefix",
+        "the prefix's note follows its key's line"
+    );
+    assert!(m.mode_open());
+
+    m.driver_mut().logs.clear();
+    m.handle(Event::KeyDown);
+    assert_eq!(
+        key_lines(&m),
+        Vec::<String>::new(),
+        "a key that did nothing to it"
+    );
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(50);
+    flags(&mut m, Modifiers::NONE);
+    m.handle(Event::KeyDown);
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::NONE
+    };
+    flags(&mut m, shift);
+    flags(&mut m, Modifiers::NONE);
+    flags(&mut m, Modifiers::CMD);
+    m.driver_mut().now += ms(300);
+    flags(&mut m, Modifiers::NONE);
+    assert_eq!(
+        key_lines(&m),
+        [
+            format!("keys: cmd at {} ms: the prefix's key down", s + 300),
+            format!(
+                "keys: none at {} ms: a tap: the second is waited for",
+                s + 350
+            ),
+            "keys: a key: a key went down: not the prefix".to_string(),
+            format!("keys: shift at {} ms", s + 350),
+            format!("keys: none at {} ms", s + 350),
+            format!("keys: cmd at {} ms: the prefix's key down", s + 350),
+            format!(
+                "keys: none at {} ms: held 300 ms, past a tap's 250 ms: not the prefix",
+                s + 650
+            ),
+        ]
+    );
+
+    // The single-tap key's presses, the same.
+    use crate::prefix::Solo;
+    let pause = crate::settings::Settings {
+        prefix: Some("pause".into()),
+        ..Default::default()
+    };
+    m.handle(Event::Configure(pause, crate::prefix::Modifier::Cmd));
+    m.driver_mut().logs.clear();
+    m.handle(Event::Solo(Solo::Pause, true, ms(7)));
+    m.handle(Event::Solo(Solo::Pause, false, ms(9)));
+    assert_eq!(
+        key_lines(&m),
+        [
+            "keys: Pause down at 7 ms: the prefix's key down",
+            "keys: Pause up at 9 ms: the prefix",
+        ]
+    );
+
+    let none = crate::settings::Settings {
+        prefix: Some("none".into()),
+        ..Default::default()
+    };
+    m.handle(Event::Configure(none, crate::prefix::Modifier::Cmd));
+    m.driver_mut().logs.clear();
+    prefix(&mut m);
+    m.handle(Event::KeyDown);
+    assert_eq!(
+        key_lines(&m),
+        Vec::<String>::new(),
+        "no prefix to watch for"
+    );
+}
+
 /// R4.8, R5.3: the picture over the window without its shadow, then with it as the window goes; back
 /// in, the window's own shadow back before the picture goes.
 #[test]
