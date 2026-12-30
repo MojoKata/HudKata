@@ -1,6 +1,6 @@
 #!/bin/sh
-# linux.sh [COMMAND...]: HudKata's Linux tests, on any machine with Docker, as CI's linux and
-# linux-mint jobs run them (A4.1, #54, #59). It builds the test machine's image, tagged by what it's
+# linux.sh [COMMAND...]: HudKata's Linux tests, on any machine with Docker, as CI's linux,
+# linux-mint and appimage-mint jobs run them (A4.1, #54, #59). It builds the test machine's image, tagged by what it's
 # made from so a change rebuilds it, and runs in it, with this checkout at /work, in an X11 session
 # (scripts/linux-session.sh):
 #
