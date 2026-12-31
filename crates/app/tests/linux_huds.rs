@@ -21,6 +21,7 @@ mod linux {
 
     use hudkata_core::slide::Edge;
     use hudkata_linux::keys;
+    use hudkata_linux::known_gaps::{KnownGaps, Verdict};
     use hudkata_linux::x::X;
     use serde_json::{Value, json};
     use x11rb::protocol::xproto::Window;
@@ -46,16 +47,36 @@ mod linux {
         passed: bool,
         seen: serde_json::Map<String, Value>,
         report: PathBuf,
+        gaps: KnownGaps,
     }
 
     impl Run {
         fn check(&mut self, name: &str, ok: bool, seen: Value) {
-            println!("{} {name}", if ok { "ok  " } else { "FAIL" });
+            let verdict = self.gaps.verdict(name, ok);
+            match &verdict {
+                Verdict::Passed => println!("ok   {name}"),
+                Verdict::Known(why) => println!("KNOWN {name}: {why}"),
+                Verdict::Failed => println!("FAIL {name}"),
+                Verdict::NowPasses => {
+                    println!("FAIL {name}: it passes now, so it comes off the known gaps")
+                }
+            }
             if !ok {
                 println!("     saw {seen}");
+            }
+            if !verdict.ok() {
                 self.passed = false;
             }
             self.seen.insert(name.into(), seen);
+        }
+
+        /// Whether the run passed: every check as it should be, and every known gap reached.
+        fn finish(&mut self) -> i32 {
+            for name in self.gaps.unseen() {
+                println!("FAIL {name}: a known gap the run never reached");
+                self.passed = false;
+            }
+            if self.passed { 0 } else { 1 }
         }
 
         fn state(&self) -> Value {
@@ -625,6 +646,13 @@ mod linux {
             passed: true,
             seen: Default::default(),
             report: report.clone(),
+            gaps: KnownGaps::for_test(
+                std::path::Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/linux/known-gaps"
+                )),
+                "linux_huds",
+            ),
         };
         let Ok(x) = X::connect() else {
             run.check(
@@ -1612,9 +1640,10 @@ mod linux {
             json!(errors.lines().last()),
         );
         drop(kwrite);
+        let code = run.finish();
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-huds.json"), out);
-        if run.passed { 0 } else { 1 }
+        code
     }
 
     /// Shift+TAB, as a keyboard would: Shift held while TAB is tapped.

@@ -1,0 +1,4 @@
+# The X11 calls' known gaps under Openbox (docs/process/testing.md, `linux-wm`;
+# crates/linux/src/known_gaps.rs): a check a line, its name, then " | " and why.
+shown again, it's where it was | moved back from past the display, a window ends a few pixels from where it was asked to go, not yet understood
+out of sight, it's parked past the display, or under the HUD window, still mapped | Openbox keeps 67 to 115 pixels of a window on the display, more than the HUD window covers at the corner

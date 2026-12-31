@@ -31,6 +31,7 @@ mod linux {
     use hudkata_linux::draw::Fonts;
     use hudkata_linux::hudwindow::{self, HudWindow, SectorView};
     use hudkata_linux::keys::{self, Keys, Raw};
+    use hudkata_linux::known_gaps::{KnownGaps, Verdict};
     use hudkata_linux::overlay::{self, Overlay};
     use hudkata_linux::panel::Panel;
     use hudkata_linux::slide::{self, Measured};
@@ -48,16 +49,36 @@ mod linux {
     struct Run {
         passed: bool,
         seen: serde_json::Map<String, Value>,
+        gaps: KnownGaps,
     }
 
     impl Run {
         fn check(&mut self, name: &str, ok: bool, seen: Value) {
-            println!("{} {name}", if ok { "ok  " } else { "FAIL" });
+            let verdict = self.gaps.verdict(name, ok);
+            match &verdict {
+                Verdict::Passed => println!("ok   {name}"),
+                Verdict::Known(why) => println!("KNOWN {name}: {why}"),
+                Verdict::Failed => println!("FAIL {name}"),
+                Verdict::NowPasses => {
+                    println!("FAIL {name}: it passes now, so it comes off the known gaps")
+                }
+            }
             if !ok {
                 println!("     saw {seen}");
+            }
+            if !verdict.ok() {
                 self.passed = false;
             }
             self.seen.insert(name.into(), seen);
+        }
+
+        /// Whether the run passed: every check as it should be, and every known gap reached.
+        fn finish(&mut self) -> i32 {
+            for name in self.gaps.unseen() {
+                println!("FAIL {name}: a known gap the run never reached");
+                self.passed = false;
+            }
+            if self.passed { 0 } else { 1 }
         }
 
         fn measure(&mut self, name: &str, seen: Value) {
@@ -328,6 +349,13 @@ mod linux {
         let mut run = Run {
             passed: true,
             seen: Default::default(),
+            gaps: KnownGaps::for_test(
+                std::path::Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/linux/known-gaps"
+                )),
+                "x11_calls",
+            ),
         };
         let Ok(x) = X::connect() else {
             run.check(
@@ -896,8 +924,9 @@ mod linux {
         full_screen(&mut run, &x, &dir, o);
 
         drop((kwrite, other));
+        let code = run.finish();
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("x11-calls.json"), out);
-        if run.passed { 0 } else { 1 }
+        code
     }
 }
