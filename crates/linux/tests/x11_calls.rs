@@ -6,7 +6,8 @@
 //! smaller on the X server through XRender, as the rolodex's cards are; its slide out of the top edge
 //! and back in HudKata's overlay, whose colormaps go with its windows; staying docked when moved; and
 //! HudKata's own HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results),
-//! with KWrite's icon. Each check prints `ok` or `FAIL`; what was measured goes to the results folder
+//! with KWrite's icon; and, for R5.2's proof of concept, windows withdrawn and mapped again
+//! (`withdrawn`). Each check prints `ok` or `FAIL`; what was measured goes to the results folder
 //! given (or `results`) as `x11-calls.json`. Give it a full path: `cargo test` runs it from
 //! `crates/linux`. Exits with 1 if a check failed.
 
@@ -15,6 +16,10 @@ fn main() {}
 
 #[cfg(target_os = "linux")]
 fn main() {
+    // Run again as a child of its own by R5.2's proof of concept (`linux::child`).
+    if let Ok(what) = std::env::var("HUDKATA_PROBE_CHILD") {
+        std::process::exit(linux::child(&what));
+    }
     std::process::exit(linux::run());
 }
 
@@ -88,8 +93,14 @@ mod linux {
         }
     }
 
-    fn until<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
-        let end = Instant::now() + CEILING;
+    fn until<T>(f: impl FnMut() -> Option<T>) -> Option<T> {
+        until_within(CEILING, f)
+    }
+
+    /// [`until`] with a ceiling of its own, for what takes far longer than a window manager's
+    /// answer.
+    fn until_within<T>(within: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+        let end = Instant::now() + within;
         while Instant::now() < end {
             if let Some(v) = f() {
                 return Some(v);
@@ -210,15 +221,53 @@ mod linux {
         last
     }
 
+    /// What one of R5.2's proof-of-concept rounds measured, by name.
+    type Seen = serde_json::Map<String, Value>;
+
+    /// Where a withdrawn window's client is placed before it's mapped again.
+    const ASKED: (i32, i32) = (400, 300);
+
+    /// The longest an app is given to start and show its window: a browser's first start in a
+    /// container takes far longer than any window manager's answer (only a failure reaches it).
+    const APP_START: Duration = Duration::from_secs(90);
+
+    /// A request's source, for EWMH: a pager, as HudKata acts for the user.
+    const PAGER: u32 = 2;
+
     /// R5.2's proof of concept for a window manager that keeps a window wholly on the display
-    /// (Muffin, Marco; the owner, Dec 30): KWrite's window withdrawn as a client withdraws its own
-    /// (ICCCM 4.1.4: unmapped, and a synthetic UnmapNotify to the root), then mapped again at a
-    /// place set while no window manager holds it; twice: as it is, then with its size hints
-    /// (WM_NORMAL_HINTS) saying the user set that place (USPosition), which ICCCM has a window
-    /// manager keep, the hints put back as they were after. Measured, not checked, under each
-    /// window manager: whether it lets the window go (out of its client list), how long that
-    /// takes, whether KWrite lives on with its title, where the window comes back, and how long.
-    fn withdrawn(run: &mut Run, x: &X, w: Window, pid: u32) {
+    /// (Muffin, Marco; and Openbox, which keeps a strip of it in view; the owner, Dec 30): a window
+    /// withdrawn as a client withdraws its own (ICCCM 4.1.4: unmapped, and a synthetic UnmapNotify
+    /// to the root), then mapped again at a place set while no window manager holds it. Measured,
+    /// not checked, under each window manager, in these rounds:
+    ///
+    /// 1. KWrite's window, as it is: whether the window manager lets it go (out of its client
+    ///    list), how long that takes, whether KWrite lives on with its title, where the window
+    ///    comes back, and how long.
+    /// 2. The same, with its size hints (WM_NORMAL_HINTS) saying the user set that place
+    ///    (USPosition), which ICCCM has a window manager keep; the app's hints put back after.
+    /// 3. Its state across withdrawing: maximized, kept on top, and on another workspace (two
+    ///    asked for, as a pager asks, where there's one), each set as a pager sets it. What the
+    ///    window's `_NET_WM_STATE` and `_NET_WM_DESKTOP` hold once it's let go (EWMH has the window
+    ///    manager take them off), then what it has once it's mapped again: as it is, then with the
+    ///    state it had written on it before mapping, as EWMH lets a client ask for its first state.
+    ///    The window is put back to normal, and to its size, after each.
+    /// 4. HudKata dying while a window is withdrawn: a child process (this test, run again with
+    ///    HUDKATA_PROBE_CHILD) withdraws KWrite's window on a connection of its own, puts it in that
+    ///    connection's save-set, places it with USPosition and marks it (`_HUDKATA_WITHDRAWN`, its
+    ///    frame before), then is killed. Whether the X server maps it again (the save-set), whether
+    ///    the window manager manages it, how long each takes, where it lands, whether the mark is
+    ///    still there for a HudKata started again to find, and whether KWrite lives on.
+    /// 5. Other kinds of apps, each started afresh (its own settings, in a scratch folder) and
+    ///    withdrawn with USPosition: GNOME Text Editor (GTK 4, its own title bar), Xed (GTK 3),
+    ///    Firefox and Chromium; `{"installed": false}` for one not on PATH. Besides round 2's
+    ///    figures: whether it maps itself again while withdrawn (watched for a fixed 2 s), whether
+    ///    it lives on, whether it keeps drawing (its picture before and after, saved in the results
+    ///    folder, compared at 16 by 16 points), its frame's extents, and GTK's (`_GTK_FRAME_EXTENTS`,
+    ///    its shadows).
+    ///
+    /// gnome-text-editor, xed, firefox and chromium are in scripts/linux-packages-mint27.txt for this
+    /// proof of concept only.
+    fn withdrawn(run: &mut Run, x: &X, w: Window, pid: u32, dir: &std::path::Path) {
         for (round, user_set) in [
             ("withdrawn, then mapped again", false),
             (
@@ -226,20 +275,70 @@ mod linux {
                 true,
             ),
         ] {
-            let seen = withdraw_once(x, w, pid, user_set);
-            run.measure(&format!("{round} (R5.2's proof of concept)"), seen);
+            let seen = withdraw_once(x, w, "KWrite", &|| alive(pid), user_set, &mut |_| {});
+            run.measure(
+                &format!("{round} (R5.2's proof of concept)"),
+                Value::Object(seen),
+            );
         }
+        states_withdrawn(run, x, w);
+        withdrawn_by_the_dead(run, x, w, pid);
+        apps_withdrawn(run, x, dir);
     }
 
-    fn withdraw_once(x: &X, w: Window, pid: u32, user_set: bool) -> Value {
-        use x11rb::protocol::xproto::{
-            AtomEnum, ConfigureWindowAux, EventMask, PropMode, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
-        };
-        use x11rb::wrapper::ConnectionExt as _;
-        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    /// One round of withdrawing `w` and mapping it again (see [`withdrawn`]), whatever app's: `app`
+    /// names it in what's measured, and `lives` says whether it runs. `during` measures more while
+    /// it's withdrawn, before its place is set.
+    fn withdraw_once(
+        x: &X,
+        w: Window,
+        app: &str,
+        lives: &dyn Fn() -> bool,
+        user_set: bool,
+        during: &mut dyn FnMut(&mut Seen),
+    ) -> Seen {
         let before = moved(x, w, (300, 200));
         let title = x.title(w);
-        let start = Instant::now();
+        let (gone, gone_ms) = let_go(x, w);
+        let alive = lives();
+        let lives_on = format!("{app} lives on");
+        let parent = x
+            .conn
+            .query_tree(w)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|t| t.parent == x.root);
+        let mut seen = Seen::new();
+        during(&mut seen);
+        let hints = size_hints(x, w);
+        place(x, w, user_set, hints.as_deref());
+        let (back, back_ms, landed) = map_again(x, w);
+        if user_set {
+            put_hints(x, w, hints.as_deref());
+        }
+        for (k, v) in [
+            ("before", rect(before)),
+            ("let go", json!(gone)),
+            ("let go, ms", json!(gone_ms)),
+            ("on the root while withdrawn", json!(parent)),
+            (lives_on.as_str(), json!(alive)),
+            ("its title the same after", json!(x.title(w) == title)),
+            ("managed again", json!(back)),
+            ("managed again, ms", json!(back_ms)),
+            ("its client asked at", json!([ASKED.0, ASKED.1])),
+            ("its client after", json!(client_at(x, w))),
+            ("its frame after", rect(landed)),
+            ("its extents", json!(x.extents(w))),
+        ] {
+            seen.insert(k.into(), v);
+        }
+        seen
+    }
+
+    /// Withdraws `w` as a client withdraws its own (ICCCM 4.1.4): unmapped, and a synthetic
+    /// UnmapNotify sent to the root, for a window the window manager has unmapped already.
+    fn withdraw(x: &X, w: Window) {
+        use x11rb::protocol::xproto::{EventMask, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent};
         let _ = x.conn.unmap_window(w);
         let event = UnmapNotifyEvent {
             response_type: UNMAP_NOTIFY_EVENT,
@@ -255,23 +354,25 @@ mod linux {
             event,
         );
         let _ = x.conn.flush();
+    }
+
+    /// Withdraws `w` and waits for the window manager to let it go (out of its client list):
+    /// whether it did, and how long it took, in milliseconds.
+    fn let_go(x: &X, w: Window) -> (bool, f64) {
+        let start = Instant::now();
+        withdraw(x, w);
         let gone = until(|| (!x.clients().contains(&w)).then_some(()));
-        let gone_ms = ms(start);
-        let alive = std::path::Path::new(&format!("/proc/{pid}")).exists();
-        let parent = x
-            .conn
-            .query_tree(w)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .map(|t| t.parent == x.root);
-        // Its place, set while no window manager holds it, then mapped.
-        let asked = (400, 300);
-        let _ = x
-            .conn
-            .configure_window(w, &ConfigureWindowAux::new().x(asked.0).y(asked.1));
-        // WM_SIZE_HINTS: 18 values, the flags first, then x and y; USPosition is the first flag.
-        let hints: Option<Vec<u32>> = x
-            .conn
+        (gone.is_some(), ms(start))
+    }
+
+    fn ms(t: Instant) -> f64 {
+        t.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// `w`'s size hints (WM_SIZE_HINTS: 18 values, the flags first, then x and y), as the app set them.
+    fn size_hints(x: &X, w: Window) -> Option<Vec<u32>> {
+        use x11rb::protocol::xproto::AtomEnum;
+        x.conn
             .get_property(
                 false,
                 w,
@@ -282,13 +383,24 @@ mod linux {
             )
             .ok()
             .and_then(|c| c.reply().ok())
-            .and_then(|r| r.value32().map(|v| v.collect()));
+            .and_then(|r| r.value32().map(|v| v.collect()))
+    }
+
+    /// Places withdrawn `w`'s client at [`ASKED`], while no window manager holds it; with
+    /// `user_set`, its size hints (the app's `hints` otherwise kept) say the user set that place
+    /// (USPosition, the first flag).
+    fn place(x: &X, w: Window, user_set: bool, hints: Option<&[u32]>) {
+        use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, PropMode};
+        use x11rb::wrapper::ConnectionExt as _;
+        let _ = x
+            .conn
+            .configure_window(w, &ConfigureWindowAux::new().x(ASKED.0).y(ASKED.1));
         if user_set {
-            let mut h = hints.clone().unwrap_or_default();
+            let mut h = hints.map(<[u32]>::to_vec).unwrap_or_default();
             h.resize(18, 0);
             h[0] |= 1;
-            h[1] = asked.0 as u32;
-            h[2] = asked.1 as u32;
+            h[1] = ASKED.0 as u32;
+            h[2] = ASKED.1 as u32;
             let _ = x.conn.change_property32(
                 PropMode::REPLACE,
                 w,
@@ -297,34 +409,748 @@ mod linux {
                 &h,
             );
         }
-        let start = Instant::now();
-        let _ = x.conn.map_window(w);
         let _ = x.conn.flush();
-        let back = until(|| x.clients().contains(&w).then_some(()));
-        let back_ms = ms(start);
-        let landed = settled(x, w);
-        // The app's own hints back as they were.
-        if let (true, Some(h)) = (user_set, &hints) {
-            let _ = x.conn.change_property32(
+    }
+
+    /// The app's own size hints back as they were: none, if it had none.
+    fn put_hints(x: &X, w: Window, hints: Option<&[u32]>) {
+        use x11rb::protocol::xproto::{AtomEnum, PropMode};
+        use x11rb::wrapper::ConnectionExt as _;
+        let _ = match hints {
+            Some(h) => x.conn.change_property32(
                 PropMode::REPLACE,
                 w,
                 AtomEnum::WM_NORMAL_HINTS,
                 AtomEnum::WM_SIZE_HINTS,
                 h,
-            );
-            let _ = x.conn.flush();
-        }
-        json!({
-            "before": rect(before),
-            "let go": gone.is_some(), "let go, ms": gone_ms,
-            "on the root while withdrawn": parent,
-            "KWrite lives on": alive,
-            "its title the same after": x.title(w) == title,
-            "managed again": back.is_some(), "managed again, ms": back_ms,
-            "its client asked at": [asked.0, asked.1],
-            "its frame after": rect(landed),
-            "its extents": x.extents(w),
+            ),
+            None => x.conn.delete_property(w, AtomEnum::WM_NORMAL_HINTS.into()),
+        };
+        let _ = x.conn.flush();
+    }
+
+    /// Maps withdrawn `w` and waits for the window manager to manage it: whether it did, how long
+    /// it took, in milliseconds, and where its frame settled.
+    fn map_again(x: &X, w: Window) -> (bool, f64, Option<Rect>) {
+        let start = Instant::now();
+        let _ = x.conn.map_window(w);
+        let _ = x.conn.flush();
+        let back = until(|| x.clients().contains(&w).then_some(()));
+        let back_ms = ms(start);
+        (back.is_some(), back_ms, settled(x, w))
+    }
+
+    /// Whether the process `pid` runs: there, and not a zombie waiting to be reaped.
+    fn alive(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| {
+                s.rsplit_once(") ")
+                    .map(|(_, rest)| !rest.starts_with(['Z', 'X']))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Whether the X server still has window `w`.
+    fn exists(x: &X, w: Window) -> bool {
+        x.conn
+            .get_window_attributes(w)
+            .ok()
+            .is_some_and(|c| c.reply().is_ok())
+    }
+
+    /// `w`'s own map state: unmapped, unviewable (mapped, its parent not) or viewable; none if
+    /// it's gone.
+    fn map_state(x: &X, w: Window) -> Option<&'static str> {
+        let a = x.conn.get_window_attributes(w).ok()?.reply().ok()?;
+        Some(match a.map_state {
+            MapState::UNMAPPED => "unmapped",
+            MapState::UNVIEWABLE => "unviewable",
+            _ => "viewable",
         })
+    }
+
+    /// Where `w`'s client window is, on the screen.
+    fn client_at(x: &X, w: Window) -> Option<[i16; 2]> {
+        let at = x
+            .conn
+            .translate_coordinates(w, x.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some([at.dst_x, at.dst_y])
+    }
+
+    /// The atom named `name`, made if the X server hasn't one yet.
+    fn atom(x: &X, name: &str) -> u32 {
+        x.conn
+            .intern_atom(false, name.as_bytes())
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or(0, |r| r.atom)
+    }
+
+    /// `w`'s 32-bit property `prop`, of any type; none if it isn't set.
+    fn property(x: &X, w: Window, prop: u32) -> Option<Vec<u32>> {
+        use x11rb::protocol::xproto::AtomEnum;
+        x.conn
+            .get_property(false, w, prop, AtomEnum::ANY, 0, 1024)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()
+            .map(|v| v.collect())
+    }
+
+    /// The names of `atoms`, to read in the results.
+    fn names(x: &X, atoms: &[u32]) -> Vec<String> {
+        atoms
+            .iter()
+            .map(|a| {
+                x.conn
+                    .get_atom_name(*a)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .map_or_else(
+                        || a.to_string(),
+                        |r| String::from_utf8_lossy(&r.name).into(),
+                    )
+            })
+            .collect()
+    }
+
+    /// Asks the window manager, as a pager does: a client message about `w` to the root.
+    fn tell(x: &X, w: Window, kind: u32, data: [u32; 5]) {
+        use x11rb::protocol::xproto::{ClientMessageEvent, EventMask};
+        let e = ClientMessageEvent::new(32, w, kind, data);
+        let _ = x.conn.send_event(
+            false,
+            x.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            e,
+        );
+        let _ = x.conn.flush();
+    }
+
+    /// A state of a window that withdrawing might lose: states in `_NET_WM_STATE`, or a workspace.
+    enum Kept {
+        States(Vec<u32>),
+        Desktop(u32),
+    }
+
+    /// Round 3 of [`withdrawn`]: KWrite's window maximized, kept on top and on another workspace,
+    /// each withdrawn and mapped again, as it is and then with its state written on it.
+    fn states_withdrawn(run: &mut Run, x: &X, w: Window) {
+        let state = x.atoms._NET_WM_STATE;
+        let desktop = atom(x, "_NET_WM_DESKTOP");
+        let number = atom(x, "_NET_NUMBER_OF_DESKTOPS");
+        let size = x.frame(w);
+        let desktops = || property(x, x.root, number).and_then(|v| v.first().copied());
+        let had = desktops();
+        let asked_more = had.is_none_or(|n| n < 2);
+        if asked_more {
+            tell(x, x.root, number, [2, 0, 0, 0, 0]);
+        }
+        let have = until(|| desktops().filter(|n| *n >= 2)).or_else(desktops);
+        let mut kinds = vec![
+            (
+                "maximized",
+                Kept::States(vec![
+                    atom(x, "_NET_WM_STATE_MAXIMIZED_VERT"),
+                    atom(x, "_NET_WM_STATE_MAXIMIZED_HORZ"),
+                ]),
+            ),
+            (
+                "kept on top",
+                Kept::States(vec![atom(x, "_NET_WM_STATE_ABOVE")]),
+            ),
+        ];
+        if have.is_some_and(|n| n >= 2) {
+            kinds.push(("on another workspace", Kept::Desktop(1)));
+        } else {
+            run.measure(
+                "withdrawn on another workspace, then mapped again (R5.2's proof of concept)",
+                json!({ "desktops": have, "had": had, "asked for 2": asked_more }),
+            );
+        }
+        let read = |x: &X| {
+            json!({
+                "state": property(x, w, state).map(|s| names(x, &s)),
+                "desktop": property(x, w, desktop),
+            })
+        };
+        for (name, kind) in kinds {
+            // Set as a pager sets it (EWMH): its states added, or its workspace changed.
+            let set = |x: &X| {
+                let start = Instant::now();
+                match &kind {
+                    Kept::States(s) => tell(
+                        x,
+                        w,
+                        state,
+                        [1, s[0], s.get(1).copied().unwrap_or(0), PAGER, 0],
+                    ),
+                    Kept::Desktop(d) => tell(x, w, desktop, [*d, PAGER, 0, 0, 0]),
+                }
+                let done = until(|| {
+                    let on = match &kind {
+                        Kept::States(s) => {
+                            let now = x.states(w);
+                            s.iter().all(|a| now.contains(a))
+                        }
+                        Kept::Desktop(d) => property(x, w, desktop) == Some(vec![*d]),
+                    };
+                    on.then_some(())
+                });
+                json!({ "set": done.is_some(), "ms": ms(start) })
+            };
+            let mut seen = Seen::new();
+            seen.insert("set".into(), set(x));
+            seen.insert("before".into(), read(x));
+            let saved = (property(x, w, state), property(x, w, desktop));
+            let hints = size_hints(x, w);
+            for (round, written) in [("as it is", false), ("its state written on it", true)] {
+                let mut r = Seen::new();
+                if written {
+                    // Set again, if mapping it as it was took it away.
+                    r.insert("set again".into(), set(x));
+                }
+                let (gone, gone_ms) = let_go(x, w);
+                r.insert("let go".into(), json!(gone));
+                r.insert("let go, ms".into(), json!(gone_ms));
+                r.insert("just after it's let go".into(), read(x));
+                if written {
+                    write_state(x, w, state, desktop, &saved);
+                }
+                place(x, w, true, hints.as_deref());
+                let (back, back_ms, landed) = map_again(x, w);
+                put_hints(x, w, hints.as_deref());
+                r.insert("managed again".into(), json!(back));
+                r.insert("managed again, ms".into(), json!(back_ms));
+                r.insert("after".into(), read(x));
+                r.insert("its frame after".into(), rect(landed));
+                r.insert("its client after".into(), json!(client_at(x, w)));
+                r.insert("viewable after".into(), json!(x.viewable(w)));
+                seen.insert(round.into(), Value::Object(r));
+            }
+            // Back to normal: its states taken off, on the first workspace, its size as before.
+            match &kind {
+                Kept::States(s) => tell(
+                    x,
+                    w,
+                    state,
+                    [0, s[0], s.get(1).copied().unwrap_or(0), PAGER, 0],
+                ),
+                Kept::Desktop(_) => tell(x, w, desktop, [0, PAGER, 0, 0, 0]),
+            }
+            let normal = until(|| {
+                let off = match &kind {
+                    Kept::States(s) => {
+                        let now = x.states(w);
+                        s.iter().all(|a| !now.contains(a))
+                    }
+                    Kept::Desktop(_) => property(x, w, desktop) == Some(vec![0]),
+                };
+                off.then_some(())
+            });
+            seen.insert("back to normal".into(), json!(normal.is_some()));
+            if let Some(f) = size {
+                back_to(x, w, f);
+            }
+            run.measure(
+                &format!("withdrawn {name}, then mapped again (R5.2's proof of concept)"),
+                Value::Object(seen),
+            );
+        }
+        if let (true, Some(n)) = (asked_more, had) {
+            tell(x, x.root, number, [n, 0, 0, 0, 0]);
+        }
+    }
+
+    /// Writes the window's `saved` state and workspace on withdrawn `w`, as EWMH lets a client ask
+    /// for its first state before mapping it.
+    fn write_state(
+        x: &X,
+        w: Window,
+        state: u32,
+        desktop: u32,
+        saved: &(Option<Vec<u32>>, Option<Vec<u32>>),
+    ) {
+        use x11rb::protocol::xproto::{AtomEnum, PropMode};
+        use x11rb::wrapper::ConnectionExt as _;
+        if let Some(s) = &saved.0 {
+            let _ = x
+                .conn
+                .change_property32(PropMode::REPLACE, w, state, AtomEnum::ATOM, s);
+        }
+        if let Some(d) = &saved.1 {
+            let _ = x
+                .conn
+                .change_property32(PropMode::REPLACE, w, desktop, AtomEnum::CARDINAL, d);
+        }
+        let _ = x.conn.flush();
+    }
+
+    /// `w` back to the frame `f` it had: its size, then its place.
+    fn back_to(x: &X, w: Window, f: Rect) {
+        let same = |x: &X| x.frame(w).is_some_and(|n| n.w == f.w && n.h == f.h);
+        if !same(x) {
+            let _ = x.resize(w, f.w as u32, f.h as u32);
+            let _ = until(|| same(x).then_some(()));
+        }
+        moved(x, w, (f.x as i32, f.y as i32));
+    }
+
+    /// Round 4 of [`withdrawn`]: KWrite's window withdrawn by a client that is then killed.
+    fn withdrawn_by_the_dead(run: &mut Run, x: &X, w: Window, pid: u32) {
+        use std::io::BufRead as _;
+        let name = "withdrawn by a client then killed, the window in its save-set (R5.2's proof of concept)";
+        let marker = atom(x, "_HUDKATA_WITHDRAWN");
+        let hints = size_hints(x, w);
+        let before = moved(x, w, (300, 200));
+        let started = std::env::current_exe().and_then(|exe| {
+            Command::new(exe)
+                .arg(w.to_string())
+                .env("HUDKATA_PROBE_CHILD", "withdraw")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+        let mut child = match started {
+            Ok(c) => c,
+            Err(e) => return run.measure(name, json!({ "child started": e.to_string() })),
+        };
+        // What it says once it has withdrawn the window, or nothing if it ends first.
+        let out = child.stdout.take();
+        let child = Started(child);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            if let Some(o) = out {
+                let _ = std::io::BufReader::new(o).read_line(&mut line);
+            }
+            let _ = tx.send(line);
+        });
+        let said = rx.recv_timeout(CEILING * 2).unwrap_or_default();
+        let at_kill = json!({
+            "managed": x.clients().contains(&w),
+            "map state": map_state(x, w),
+            "client at": client_at(x, w),
+        });
+        let killed = Instant::now();
+        // SIGKILL: its connection closes as a crash closes it, nothing undone.
+        drop(child);
+        let mapped = until(|| (map_state(x, w) != Some("unmapped")).then_some(()));
+        let mapped_ms = ms(killed);
+        let back = until(|| x.clients().contains(&w).then_some(()));
+        let back_ms = ms(killed);
+        let landed = back.and_then(|()| settled(x, w));
+        let mark =
+            property(x, w, marker).map(|v| v.into_iter().map(|c| c as i32).collect::<Vec<_>>());
+        let lives = alive(pid);
+        // Mapped by the test, if nothing did, for what follows; the mark and the hints taken off.
+        let mapped_by_the_test = back.is_none();
+        if mapped_by_the_test {
+            let _ = map_again(x, w);
+        }
+        let _ = x.conn.delete_property(w, marker);
+        put_hints(x, w, hints.as_deref());
+        run.measure(
+            name,
+            json!({
+                "before": rect(before),
+                "the child said": said.trim(),
+                "when it was killed": at_kill,
+                "mapped again (save-set)": mapped.is_some(), "mapped again, ms": mapped_ms,
+                "managed again": back.is_some(), "managed again, ms": back_ms,
+                "its client asked at": [ASKED.0, ASKED.1],
+                "its client after": client_at(x, w),
+                "its frame after": rect(landed),
+                "its extents": x.extents(w),
+                "its mark after": mark,
+                "KWrite lives on": lives,
+                "mapped by the test": mapped_by_the_test,
+            }),
+        );
+    }
+
+    /// The child of round 4 (HUDKATA_PROBE_CHILD=withdraw, the window's id its argument): on a
+    /// connection of its own, it puts the window in its save-set, withdraws it, places it with
+    /// USPosition, and marks it with its frame before (`_HUDKATA_WITHDRAWN`). It says
+    /// `withdrawn <ms>` once the window manager has let it go, then waits to be killed, or for its
+    /// parent to close its input.
+    pub fn child(what: &str) -> i32 {
+        use std::io::{Read as _, Write as _};
+        use x11rb::protocol::xproto::{AtomEnum, PropMode, SetMode};
+        use x11rb::wrapper::ConnectionExt as _;
+        let w: Option<Window> = std::env::args().nth(1).and_then(|a| a.parse().ok());
+        let (Some(w), "withdraw", Ok(x)) = (w, what, X::connect()) else {
+            println!("not started");
+            return 1;
+        };
+        let frame = x.frame(w);
+        let _ = x.conn.change_save_set(SetMode::INSERT, w);
+        let (gone, gone_ms) = let_go(&x, w);
+        if gone {
+            place(&x, w, true, size_hints(&x, w).as_deref());
+            if let Some(f) = frame {
+                let mark = [f.x as i32, f.y as i32, f.w as i32, f.h as i32].map(|v| v as u32);
+                let marker = atom(&x, "_HUDKATA_WITHDRAWN");
+                let _ = x.conn.change_property32(
+                    PropMode::REPLACE,
+                    w,
+                    marker,
+                    AtomEnum::CARDINAL,
+                    &mark,
+                );
+            }
+            // Done on the X server before it says so.
+            let _ = x.conn.get_input_focus().ok().map(|c| c.reply());
+            println!("withdrawn {gone_ms:.0}");
+        } else {
+            println!("not let go");
+        }
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        0
+    }
+
+    /// An app of round 5: its name, the programs that start it (the first on PATH), the words its
+    /// window's WM_CLASS has (lowercase), and the ways to start it, tried in turn until one shows
+    /// a window.
+    struct App {
+        name: &'static str,
+        programs: &'static [&'static str],
+        class: &'static [&'static str],
+        ways: fn(&Scratch) -> Vec<Vec<String>>,
+    }
+
+    /// An app's scratch folder, and the files it opens.
+    struct Scratch {
+        dir: std::path::PathBuf,
+        note: std::path::PathBuf,
+        page: String,
+    }
+
+    const APPS: [App; 4] = [
+        App {
+            name: "GNOME Text Editor",
+            programs: &["gnome-text-editor"],
+            class: &["gnome-text-editor", "texteditor"],
+            ways: |s| {
+                let note = s.note.display().to_string();
+                // Its own instance, not one found on the session's D-Bus; without it if it hasn't
+                // the option.
+                vec![vec!["--standalone".into(), note.clone()], vec![note]]
+            },
+        },
+        App {
+            name: "Xed",
+            programs: &["xed"],
+            class: &["xed"],
+            ways: |s| vec![vec![s.note.display().to_string()]],
+        },
+        App {
+            name: "Firefox",
+            programs: &["firefox"],
+            class: &["firefox", "navigator"],
+            ways: |s| {
+                let profile = s.dir.join("profile");
+                let _ = std::fs::create_dir_all(&profile);
+                // No first-run pages, default-browser question or data-policy bar over the page.
+                let _ = std::fs::write(
+                    profile.join("user.js"),
+                    "user_pref(\"browser.shell.checkDefaultBrowser\", false);\n\
+                     user_pref(\"browser.aboutwelcome.enabled\", false);\n\
+                     user_pref(\"startup.homepage_welcome_url\", \"\");\n\
+                     user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\n",
+                );
+                vec![vec![
+                    "--new-instance".into(),
+                    "--profile".into(),
+                    profile.display().to_string(),
+                    s.page.clone(),
+                ]]
+            },
+        },
+        App {
+            name: "Chromium",
+            programs: &["chromium", "chromium-browser"],
+            class: &["chromium"],
+            ways: |s| {
+                let mut args = vec![
+                    format!("--user-data-dir={}", s.dir.join("profile").display()),
+                    "--no-first-run".into(),
+                    "--no-default-browser-check".into(),
+                    "--password-store=basic".into(),
+                    // A container's /dev/shm is small.
+                    "--disable-dev-shm-usage".into(),
+                    s.page.clone(),
+                ];
+                let sandboxed = args.clone();
+                // Its sandbox needs user namespaces, which a container may not give it: then
+                // without, and the results say so.
+                args.insert(0, "--no-sandbox".into());
+                vec![sandboxed, args]
+            },
+        },
+    ];
+
+    /// Where `program` is on PATH, if it's there and runs.
+    fn on_path(program: &str) -> Option<std::path::PathBuf> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .map(|d| d.join(program))
+            .find(|p| {
+                std::fs::metadata(p)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+    }
+
+    /// A program started in a process group of its own, which is killed whole however the test
+    /// ends: a browser's other processes go with it.
+    struct Group(Child);
+
+    impl Drop for Group {
+        fn drop(&mut self) {
+            if let Ok(pid) = i32::try_from(self.0.id()) {
+                // SAFETY: kill(2) on the group the child leads, which only signals.
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+            let _ = self.0.wait();
+        }
+    }
+
+    /// How an app's window was found.
+    #[derive(Clone, Copy)]
+    enum Found {
+        Window(Window, &'static str),
+        Exited(Option<i32>),
+    }
+
+    /// Round 5 of [`withdrawn`]: each of [`APPS`] started, withdrawn and mapped again, then stopped.
+    fn apps_withdrawn(run: &mut Run, x: &X, dir: &std::path::Path) {
+        let root = std::env::temp_dir().join(format!("hudkata-probe-{}", std::process::id()));
+        for app in &APPS {
+            let seen = app_withdrawn(x, dir, &root, app);
+            run.measure(
+                &format!(
+                    "{}, withdrawn, then mapped again, its place the user's (USPosition) (R5.2's proof of concept)",
+                    app.name
+                ),
+                Value::Object(seen),
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn app_withdrawn(x: &X, dir: &std::path::Path, root: &std::path::Path, app: &App) -> Seen {
+        use std::os::unix::process::CommandExt as _;
+        let mut seen = Seen::new();
+        let Some(program) = app.programs.iter().find_map(|p| on_path(p)) else {
+            seen.insert("installed".into(), json!(false));
+            seen.insert("looked for".into(), json!(app.programs));
+            return seen;
+        };
+        seen.insert("installed".into(), json!(true));
+        seen.insert("program".into(), json!(program.display().to_string()));
+        let slug = app.name.to_lowercase().replace(' ', "-");
+        let scratch = Scratch {
+            dir: root.join(&slug),
+            note: root.join(&slug).join("note.txt"),
+            page: format!("file://{}", root.join(&slug).join("page.html").display()),
+        };
+        let _ = std::fs::create_dir_all(&scratch.dir);
+        let _ = std::fs::write(&scratch.note, "A HudKata test window, withdrawn.\n");
+        let _ = std::fs::write(
+            scratch.dir.join("page.html"),
+            "<!DOCTYPE html><html><head><title>A HudKata test page</title></head>\
+             <body style=\"margin:0;background:#2a6\">\
+             <div style=\"height:180px;background:#c33\"></div>\
+             <p style=\"font:40px sans-serif;margin:20px\">A HudKata test page, withdrawn.</p>\
+             <div style=\"height:180px;background:linear-gradient(90deg,#03c,#fc0)\"></div>\
+             </body></html>\n",
+        );
+        let before: Vec<Window> = x.clients();
+        let mut tried = Vec::new();
+        let mut found = None;
+        for (i, args) in (app.ways)(&scratch).into_iter().enumerate() {
+            let log = std::fs::File::create(dir.join(format!("{slug}-{i}.log")));
+            let xdg = |d: &str| scratch.dir.join(format!("{d}-{i}"));
+            let started = Command::new(&program)
+                .args(&args)
+                .env("XDG_CONFIG_HOME", xdg("config"))
+                .env("XDG_DATA_HOME", xdg("data"))
+                .env("XDG_CACHE_HOME", xdg("cache"))
+                .env("XDG_STATE_HOME", xdg("state"))
+                .env("GDK_BACKEND", "x11")
+                .env("NO_AT_BRIDGE", "1")
+                .stdout(Stdio::null())
+                .stderr(log.map_or_else(|_| Stdio::null(), Stdio::from))
+                .process_group(0)
+                .spawn();
+            let Ok(child) = started else {
+                tried.push(json!({ "args": args, "started": false }));
+                continue;
+            };
+            let mut group = Group(child);
+            let pid = group.0.id();
+            let start = Instant::now();
+            // Found by its process where its window says it (_NET_WM_PID), else by its WM_CLASS: a
+            // browser's window may be another process's. Or it ends with an error: then the next way.
+            let got = until_within(APP_START, || {
+                let new: Vec<Window> = x
+                    .clients()
+                    .into_iter()
+                    .filter(|c| !before.contains(c) && !x.secondary(*c))
+                    .collect();
+                if let Some(w) = new.iter().find(|c| x.pid(**c) == Some(pid)) {
+                    return Some(Found::Window(*w, "its process (_NET_WM_PID)"));
+                }
+                let classed = |c: &&Window| {
+                    x.wm_class(**c).is_some_and(|(i, k)| {
+                        let (i, k) = (i.to_lowercase(), k.to_lowercase());
+                        app.class.iter().any(|n| i.contains(n) || k.contains(n))
+                    })
+                };
+                if let Some(w) = new.iter().find(classed) {
+                    return Some(Found::Window(*w, "its WM_CLASS"));
+                }
+                match group.0.try_wait() {
+                    Ok(Some(s)) if !s.success() => Some(Found::Exited(s.code())),
+                    _ => None,
+                }
+            });
+            let shown: Result<(Window, &str), &str> = match got {
+                Some(Found::Window(w, by)) => until(|| x.frame(w).filter(|f| f.w > 100.0))
+                    .map(|_| (w, by))
+                    .ok_or("no frame wider than 100 pixels"),
+                Some(Found::Exited(_)) => Err("it ended with an error"),
+                None => Err("no window"),
+            };
+            tried.push(json!({
+                "args": args,
+                "started": true,
+                "window, ms": ms(start),
+                "outcome": match (&shown, &got) {
+                    (Ok(_), _) => json!("a window"),
+                    (Err(why), Some(Found::Exited(code))) => json!({ "why": why, "exit": code }),
+                    (Err(why), _) => json!(why),
+                },
+            }));
+            if let Ok((w, by)) = shown {
+                found = Some((group, w, by));
+                break;
+            }
+        }
+        seen.insert("started as".into(), json!(tried));
+        let Some((group, w, by)) = found else {
+            seen.insert("shown".into(), json!(false));
+            return seen;
+        };
+        seen.insert("shown".into(), json!(true));
+        seen.insert("found by".into(), json!(by));
+        seen.insert("its WM_CLASS".into(), json!(x.wm_class(w)));
+        let gtk = atom(x, "_GTK_FRAME_EXTENTS");
+        seen.insert("its GTK frame extents".into(), json!(property(x, w, gtk)));
+        let started = group.0.id();
+        let pid = x.pid(w).unwrap_or(started);
+        seen.insert(
+            "its window's process is the one started".into(),
+            json!(pid == started),
+        );
+        let lives = || alive(pid) && exists(x, w);
+        let (shot, steady, shot_ms) = drawn(x, w);
+        if let Some(p) = &shot {
+            let _ = p.save_png(&dir.join(format!("withdrawn-{slug}-before.png")));
+        }
+        seen.insert(
+            "its picture before".into(),
+            json!({ "size": shot.as_ref().map(|p| [p.size.0, p.size.1]), "steady": steady, "ms": shot_ms }),
+        );
+        let round = withdraw_once(x, w, app.name, &lives, true, &mut |m| {
+            // A check that nothing happens: a fixed 2 s, watched every 50 ms, for the app mapping
+            // its window again by itself, or the window manager taking it back.
+            let end = Instant::now() + Duration::from_secs(2);
+            let (mut mapped, mut managed, mut gone) = (false, false, false);
+            while Instant::now() < end {
+                match map_state(x, w) {
+                    None => gone = true,
+                    Some("unmapped") => {}
+                    Some(_) => mapped = true,
+                }
+                managed |= x.clients().contains(&w);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            m.insert(
+                "it stays unmapped while withdrawn (2 s)".into(),
+                json!(!mapped && !gone),
+            );
+            m.insert("mapped itself again".into(), json!(mapped));
+            m.insert("managed again by itself".into(), json!(managed));
+            m.insert("window gone while withdrawn".into(), json!(gone));
+            m.insert("lives while withdrawn".into(), json!(lives()));
+        });
+        seen.extend(round);
+        let (after, steady, after_ms) = drawn(x, w);
+        if let Some(p) = &after {
+            let _ = p.save_png(&dir.join(format!("withdrawn-{slug}-after.png")));
+        }
+        let differ = shot.as_ref().zip(after.as_ref()).map(|(a, b)| {
+            let (a, b) = (grid(a), grid(b));
+            a.iter().zip(&b).filter(|(p, q)| p != q).count()
+        });
+        seen.insert(
+            "keeps drawing".into(),
+            json!({
+                "not one flat color after": after.as_ref().is_some_and(|p| p.colors(16) > 1),
+                "colors after (up to 16)": after.as_ref().map(|p| p.colors(16)),
+                "size after": after.as_ref().map(|p| [p.size.0, p.size.1]),
+                "steady": steady,
+                "ms": after_ms,
+                "points that differ from before (of 256)": differ,
+            }),
+        );
+        seen.insert(
+            "its GTK frame extents after".into(),
+            json!(property(x, w, gtk)),
+        );
+        seen.insert("lives".into(), json!(lives()));
+        seen.insert("it is still listed".into(), json!(x.clients().contains(&w)));
+        drop(group);
+        seen
+    }
+
+    /// The colors of `p` at 16 by 16 points spread evenly over it: red, green, blue.
+    fn grid(p: &picture::Picture) -> Vec<[u8; 3]> {
+        let (w, h) = (u32::from(p.size.0), u32::from(p.size.1));
+        (0..16)
+            .flat_map(|j| (0..16).map(move |i| ((2 * i + 1) * w / 32, (2 * j + 1) * h / 32)))
+            .map(|(px, py)| pixel(p, px, py).map_or([0; 3], |c| [c[0], c[1], c[2]]))
+            .collect()
+    }
+
+    /// `w`'s picture once it has drawn: not one flat color, and the same at [`grid`]'s points for
+    /// ten polls in a row; or the last one taken, if it never steadies. Whether it steadied, and
+    /// how long it took, in milliseconds.
+    fn drawn(x: &X, w: Window) -> (Option<picture::Picture>, bool, f64) {
+        let start = Instant::now();
+        let (mut last, mut still, mut kept) = (None, 0, None);
+        let steady = until(|| {
+            let p = picture::picture(x, w).ok()?;
+            let g = grid(&p);
+            still = if p.colors(16) > 1 && last.as_ref() == Some(&g) {
+                still + 1
+            } else {
+                0
+            };
+            last = Some(g);
+            kept = Some(p);
+            (still >= 10).then_some(())
+        });
+        (kept, steady.is_some(), ms(start))
     }
 
     /// The color the screen shows at `(px, py)`, as the compositor drew it: red, green, blue.
@@ -1057,7 +1883,7 @@ mod linux {
         }
 
         full_screen(&mut run, &x, &dir, o);
-        withdrawn(&mut run, &x, w, kwrite.0.id());
+        withdrawn(&mut run, &x, w, kwrite.0.id(), &dir);
 
         drop((kwrite, other));
         let code = run.finish();

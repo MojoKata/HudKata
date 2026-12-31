@@ -25,3 +25,7 @@ marco
 openbox
 mate-settings-daemon-common
 cinnamon-settings-daemon
+gnome-text-editor
+xed
+firefox
+chromium
