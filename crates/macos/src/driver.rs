@@ -221,6 +221,20 @@ impl Driver for MacDriver {
         hudkata_core::places::parking_corner(displays)
     }
     fn set_listed(&mut self, _w: WindowRef, _listed: bool) {}
+    /// macOS can't withdraw another app's window (R5.2): a parked one is kept in its corner, under
+    /// the HUD window, and never withdrawn.
+    fn can_withdraw(&self) -> bool {
+        false
+    }
+    fn withdraw(&mut self, _w: WindowRef, _shown: Rect) -> bool {
+        false
+    }
+    fn map_back(&mut self, _w: WindowRef, _frame: Rect) -> bool {
+        false
+    }
+    fn parked_in_view(&self) -> Option<bool> {
+        None
+    }
     fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
         if windows::app_hidden(app) == hidden {
             return;

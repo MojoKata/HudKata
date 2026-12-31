@@ -464,31 +464,23 @@ pub trait Driver {
     /// Whether the platform can withdraw a window (A4.1): unmap it, as its own app would, so the
     /// window manager lets it go, and map it back. Where it can, a window parked that stays in view,
     /// more of it than the HUD window covers, is withdrawn instead (R5.2). macOS can't.
-    fn can_withdraw(&self) -> bool {
-        false
-    }
+    fn can_withdraw(&self) -> bool;
     /// Whether the window manager keeps a parked window in view, more of it than the HUD window
     /// covers (R5.2, A4.1), as the driver found with a window of its own as HudKata started, and
     /// again when the window manager was replaced: true, a HUD's window is withdrawn from its first
     /// park; false, it's moved. None, not known (the driver's window was never managed). False or
     /// none, each window moved is looked at, and one still in view is withdrawn, and every one after.
-    fn parked_in_view(&self) -> Option<bool> {
-        None
-    }
+    fn parked_in_view(&self) -> Option<bool>;
     /// Withdraws `w`, shown at `shown` (A4.1): out of sight, let go by the window manager, and what
     /// the window manager forgets written on the window, so it comes back at `shown` as it was, by
     /// [`Driver::map_back`], or by itself should HudKata die. Its pictures, live ones, become stills
     /// of it as it is now (R5.1). Whether it was: false, it is as it was.
-    fn withdraw(&mut self, _w: WindowRef, _shown: Rect) -> bool {
-        false
-    }
+    fn withdraw(&mut self, w: WindowRef, shown: Rect) -> bool;
     /// `w` back from being withdrawn (A4.1), by this HudKata or one before it: mapped at `frame`
     /// and waited for until the window manager manages it there, if it's still unmapped; then,
     /// mapped already or not, what withdrawing it changed put back. A window not withdrawn is left
     /// as it is. Whether it is managed now.
-    fn map_back(&mut self, _w: WindowRef, _frame: Rect) -> bool {
-        false
-    }
+    fn map_back(&mut self, w: WindowRef, frame: Rect) -> bool;
     /// `app`'s name.
     fn app_name(&self, app: Pid) -> Option<String>;
     /// `app`'s bundle id.

@@ -1738,11 +1738,8 @@ impl<D: Driver> Manager<D> {
 
     /// HUD `i`'s window withdrawn, to come back where it showed (A4.1): whether it was.
     fn withdraw(&mut self, i: usize) -> bool {
-        let Some(w) = self.huds[i].window else {
-            return false;
-        };
-        let shown = self.huds[i].frame;
-        let done = self.driver.withdraw(w, shown);
+        let (w, shown) = (self.huds[i].window, self.huds[i].frame);
+        let done = w.is_some_and(|w| self.driver.withdraw(w, shown));
         if done {
             self.huds[i].away = Away::Withdrawn;
             self.huds[i].parked_at = None;

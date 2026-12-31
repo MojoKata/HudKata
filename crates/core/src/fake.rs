@@ -184,6 +184,10 @@ pub struct Fake {
     /// Whether the window manager keeps a parked window in view, as the Linux driver finds with a
     /// window of its own as HudKata starts (R5.2); none, it couldn't tell.
     pub parked_in_view: Option<bool>,
+    /// Withdrawing fails, the window left as it was (A4.1).
+    pub fail_withdraw: bool,
+    /// Mapping back isn't waited out: not managed yet, and at a size its app chose, half its own.
+    pub fail_map_back: bool,
 }
 
 /// An app that can be started, in the fake.
@@ -419,7 +423,8 @@ impl Driver for Fake {
         self.parked_in_view
     }
     fn withdraw(&mut self, w: WindowRef, shown: Rect) -> bool {
-        if !self.plays_linux || self.window(w).is_none() {
+        if !self.plays_linux || self.fail_withdraw || self.window(w).is_none() {
+            self.call(format!("withdraw {} failed", w.0));
             return false;
         }
         self.call(format!("withdraw {} shown at {shown:?}", w.0));
@@ -427,10 +432,14 @@ impl Driver for Fake {
         self.withdrawn.push(w);
         // Its live pictures stills now; it is where the Linux driver says a withdrawn window is,
         // past every display.
-        for (p, of) in &self.picture_windows {
-            if *of == w {
-                self.picture_ways.insert(*p, Way::Still);
-            }
+        let of_it: Vec<PictureRef> = self
+            .picture_windows
+            .iter()
+            .filter(|(_, of)| **of == w)
+            .map(|(p, _)| *p)
+            .collect();
+        for p in of_it {
+            self.picture_ways.insert(p, Way::Still);
         }
         let right = self
             .displays
@@ -448,8 +457,14 @@ impl Driver for Fake {
         }
         self.call(format!("map back {} at {frame:?}", w.0));
         self.withdrawn.retain(|x| *x != w);
-        self.win_mut(w).w.frame = frame;
-        true
+        let late = self.fail_map_back;
+        let f = &mut self.win_mut(w).w.frame;
+        *f = frame;
+        if late {
+            f.w /= 2.0;
+            f.h /= 2.0;
+        }
+        !late
     }
     fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
         if let Some(a) = self.apps.get_mut(&app)

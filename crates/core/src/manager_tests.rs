@@ -5584,6 +5584,77 @@ fn the_answer_found_again_for_a_new_window_manager_is_taken_at_the_next_park() {
     assert_eq!(hud(&m, '1').away, Away::Parked, "moved again");
 }
 
+/// R5.2, R2.7: withdrawing failing, a window is parked by moving instead, as it was: settled and
+/// left out of the taskbar, its entry (withdrawn, which brings one moved back too) kept; the next
+/// park, the session withdrawing, tries again, then moves it again.
+#[test]
+fn a_window_that_cant_be_withdrawn_is_parked_by_moving() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().fail_withdraw = true;
+    bind(&mut m);
+    for _ in 0..2 {
+        m.driver_mut().calls.clear();
+        press(&mut m, Key::Char('1'));
+        let calls = &m.driver().calls;
+        assert!(
+            calls.contains(&format!("withdraw {} failed", note.0)),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with(&format!("move {} to 1540", note.0)))
+        );
+        assert_eq!(hud(&m, '1').away, Away::Parked);
+        assert!(m.driver().unlisted.contains(&note));
+        assert!(away(&m)[0].withdrawn);
+        press(&mut m, Key::Char('1'));
+        assert!(hud(&m, '1').shown);
+    }
+}
+
+/// R5.2, R5.6: mapped back, a window not yet managed is noted, and given the size it had, its app
+/// having taken another.
+#[test]
+fn a_window_mapped_back_at_another_size_is_given_its_own() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().fail_map_back = true;
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: not managed again at once, mapped back"),
+        "{:?}",
+        m.events
+    );
+}
+
+/// R5.2: a withdrawn window its app maps again, that can't be withdrawn again, is noted so.
+#[test]
+fn a_window_mapped_again_that_cant_be_withdrawn_again_is_noted() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().fail_withdraw = true;
+    mapped_again_by_its_app(&mut m, note, docked);
+    wait(&mut m, 700);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: mapped again by its app, not withdrawn again"),
+        "{:?}",
+        m.events
+    );
+}
+
 /// The fake's app mapping its withdrawn window `w` again by itself, as the Linux driver reports it:
 /// the window manager manages it where HudKata set it, and it moved (A4.1).
 fn mapped_again_by_its_app(m: &mut Manager<Fake>, w: WindowRef, at: Rect) {
