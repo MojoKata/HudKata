@@ -213,13 +213,29 @@ mod linux {
     /// R5.2's proof of concept for a window manager that keeps a window wholly on the display
     /// (Muffin, Marco; the owner, Dec 30): KWrite's window withdrawn as a client withdraws its own
     /// (ICCCM 4.1.4: unmapped, and a synthetic UnmapNotify to the root), then mapped again at a
-    /// place set while no window manager holds it. Measured, not checked, under each window
-    /// manager: whether it lets the window go (out of its client list), how long that takes,
-    /// whether KWrite lives on with its title, where the window comes back, and how long that takes.
+    /// place set while no window manager holds it; twice: as it is, then with its size hints
+    /// (WM_NORMAL_HINTS) saying the user set that place (USPosition), which ICCCM has a window
+    /// manager keep, the hints put back as they were after. Measured, not checked, under each
+    /// window manager: whether it lets the window go (out of its client list), how long that
+    /// takes, whether KWrite lives on with its title, where the window comes back, and how long.
     fn withdrawn(run: &mut Run, x: &X, w: Window, pid: u32) {
+        for (round, user_set) in [
+            ("withdrawn, then mapped again", false),
+            (
+                "withdrawn, then mapped again, its place the user's (USPosition)",
+                true,
+            ),
+        ] {
+            let seen = withdraw_once(x, w, pid, user_set);
+            run.measure(&format!("{round} (R5.2's proof of concept)"), seen);
+        }
+    }
+
+    fn withdraw_once(x: &X, w: Window, pid: u32, user_set: bool) -> Value {
         use x11rb::protocol::xproto::{
-            ConfigureWindowAux, EventMask, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
+            AtomEnum, ConfigureWindowAux, EventMask, PropMode, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
         };
+        use x11rb::wrapper::ConnectionExt as _;
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
         let before = moved(x, w, (300, 200));
         let title = x.title(w);
@@ -253,25 +269,62 @@ mod linux {
         let _ = x
             .conn
             .configure_window(w, &ConfigureWindowAux::new().x(asked.0).y(asked.1));
+        // WM_SIZE_HINTS: 18 values, the flags first, then x and y; USPosition is the first flag.
+        let hints: Option<Vec<u32>> = x
+            .conn
+            .get_property(
+                false,
+                w,
+                AtomEnum::WM_NORMAL_HINTS,
+                AtomEnum::WM_SIZE_HINTS,
+                0,
+                18,
+            )
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect()));
+        if user_set {
+            let mut h = hints.clone().unwrap_or_default();
+            h.resize(18, 0);
+            h[0] |= 1;
+            h[1] = asked.0 as u32;
+            h[2] = asked.1 as u32;
+            let _ = x.conn.change_property32(
+                PropMode::REPLACE,
+                w,
+                AtomEnum::WM_NORMAL_HINTS,
+                AtomEnum::WM_SIZE_HINTS,
+                &h,
+            );
+        }
         let start = Instant::now();
         let _ = x.conn.map_window(w);
         let _ = x.conn.flush();
         let back = until(|| x.clients().contains(&w).then_some(()));
         let back_ms = ms(start);
         let landed = settled(x, w);
-        run.measure(
-            "withdrawn, then mapped again (R5.2's proof of concept)",
-            json!({
-                "before": rect(before),
-                "let go": gone.is_some(), "let go, ms": gone_ms,
-                "on the root while withdrawn": parent,
-                "KWrite lives on": alive,
-                "its title the same after": x.title(w) == title,
-                "managed again": back.is_some(), "managed again, ms": back_ms,
-                "its client asked at": [asked.0, asked.1],
-                "its frame after": rect(landed),
-            }),
-        );
+        // The app's own hints back as they were.
+        if let (true, Some(h)) = (user_set, &hints) {
+            let _ = x.conn.change_property32(
+                PropMode::REPLACE,
+                w,
+                AtomEnum::WM_NORMAL_HINTS,
+                AtomEnum::WM_SIZE_HINTS,
+                h,
+            );
+            let _ = x.conn.flush();
+        }
+        json!({
+            "before": rect(before),
+            "let go": gone.is_some(), "let go, ms": gone_ms,
+            "on the root while withdrawn": parent,
+            "KWrite lives on": alive,
+            "its title the same after": x.title(w) == title,
+            "managed again": back.is_some(), "managed again, ms": back_ms,
+            "its client asked at": [asked.0, asked.1],
+            "its frame after": rect(landed),
+            "its extents": x.extents(w),
+        })
     }
 
     /// The color the screen shows at `(px, py)`, as the compositor drew it: red, green, blue.
