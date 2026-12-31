@@ -31,9 +31,13 @@ of the taskbar, the pager and the window switcher while it's there, so nothing l
 can't be seen (the owner, Dec 21). Where the window manager keeps more of a parked window in view
 than the HUD window covers there (Openbox keeps more, Muffin and Marco all of it), the window is
 withdrawn instead, as its own app would withdraw it, so that no window manager holds it or lists
-it. Which window managers do so is found by what they do, never by their names: the first window
-parked is moved, then looked at, and once one shows past the HUD window, every window parked after
-it, for the rest of the session, is withdrawn at once, never moved first. A withdrawn window slides
+it. Which window managers do so is found by what they do, never by their names, as HudKata starts
+and again whenever the window manager is replaced: with a window of HudKata's own, parked as a
+HUD's window would be, so no app's window ever shows at the corner. Where it shows past the HUD
+window, every HUD's window is withdrawn from its very first park, never moved first (the owner,
+Dec 31). Should that not be found (HudKata's window never managed), the first window parked is
+moved, then looked at, and once one shows past the HUD window, every window parked after it, for
+the rest of the session, is withdrawn at once. A withdrawn window slides
 in by a still picture (R5.1), taken as it slid out, and is mapped back at its shown frame under the
 picture, as it was: its size, its states (maximized, kept on top) and its workspace (the owner,
 Dec 31). A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each

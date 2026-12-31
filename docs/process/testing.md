@@ -171,7 +171,9 @@ its `ci` job is the one check the master branch requires.
   They open KWrite and check what HudKata relies on (its frame, moving it, minimizing and showing
   it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, and made smaller on
   the X server as the rolodex's cards are, a still of it, its pixmap copied into one of HudKata's,
-  showing what it shows (R5.4), its slide out of the top and back in HudKata's overlay, parked, or,
+  showing what it shows (R5.4), first the window manager's way with a parked window, found as the
+  driver finds it with a window of HudKata's own (moved under KWin and xfwm4, withdrawn under
+  Muffin, Marco and Openbox), then its slide out of the top and back in HudKata's overlay, parked, or,
   where the window manager keeps a parked window in view, withdrawn and mapped back at its frame
   under a still of it (R5.2), staying docked when moved, and in full screen: filling the display,
   HudKata's own window showing over it, another window given the focus going over it as it stays in
@@ -183,7 +185,8 @@ its `ci` job is the one check the master branch requires.
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
   and ↑ bind it, its title its title pattern, its id slides it out (parked past the display, out of
-  the taskbar, or withdrawn where the window manager keeps a parked window in view, and then,
+  the taskbar, or withdrawn where the window manager keeps a parked window in view, at once, its
+  frame, watched from a connection of the test's, never moved toward the corner first, and then,
   mapped again by the test as its app would, withdrawn again once still) and back, a click
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,

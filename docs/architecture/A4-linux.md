@@ -49,10 +49,23 @@ slide.
 - **Withdrawn** (R5.2, `crates/linux/src/withdraw.rs`, the core's `places::shows_past_hud_window`,
   Dec 31): where the window manager keeps a parked window in view, more of it than the HUD window
   covers, HudKata withdraws it, as its own app would. Which window managers do is found by what
-  they do: the first window parked is moved to the corner and settled there, then its frame is
-  measured against the HUD window's rectangle at the corner, and any part of it on a display outside
-  that rectangle has it withdrawn, and every window after it, for the rest of the session, at once,
-  never moved first. KWin lets a window go wholly past, and xfwm4's 29 pixels are under the HUD
+  they do, with a window of HudKata's own (`withdraw::parked_in_view`), as the driver starts and
+  again whenever the window manager is replaced (the root's `_NET_SUPPORTING_WM_CHECK` names
+  another window), so no app's window ever shows at the corner: a normal window (it's managed, as
+  an app's is), 400 by 300 points, undecorated (`_MOTIF_WM_HINTS`), out of the taskbar and the
+  pager before it's mapped, taking neither clicks (an empty input shape) nor the focus (`WM_HINTS`
+  input false, `_NET_WM_USER_TIME` 0), and clear where a compositor runs (a 32-bit visual cleared to
+  nothing, `_NET_WM_WINDOW_OPACITY` 0); under Openbox, with none, it shows a moment at the
+  display's corner, once, as HudKata starts. It's mapped at the bottom-right corner, waited for
+  until it's managed (5 s at most), moved past the parking corner as a HUD's window is, waited for
+  until its frame settles (2 s at most), its frame measured against the HUD window's rectangle at
+  the corner, and destroyed: any part of it on a display outside that rectangle, and every HUD's
+  window is withdrawn from its first park, never moved first; none, moved. The core asks the
+  driver as each window parks (`Driver::parked_in_view`). Should the driver not know (its window
+  was never managed in time, or no window manager says it runs yet), the core falls back on the
+  first window parked: moved to the corner and settled there, then measured so, and, shown past the
+  HUD window, withdrawn, and every window after it, for the rest of the session, at once; so it is
+  never worse than finding it on an app's window. KWin lets a window go wholly past, and xfwm4's 29 pixels are under the HUD
   window, so they never withdraw; Openbox's 115 by 67 is wider than the HUD window's 64, and Muffin
   and Marco keep all of it. #115's two proofs of concept measured what follows under all six window
   managers in CI (KWin 5.24 and 6.6, Muffin, xfwm4, Marco, Openbox), with KWrite, GNOME Text Editor,
