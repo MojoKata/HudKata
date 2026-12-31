@@ -111,7 +111,14 @@ slide.
     the end the window is mapped at its shown frame under the picture, HudKata's own windows raised
     over it again (its window manager stacks a window it maps on top), and waited for until it's
     managed and its frame is there; then the picture goes and the window gets the focus, as from
-    parked. Its frame, which its window manager destroys as it lets it go, is no longer watched
+    parked. Before it's mapped, its user time (`_NET_WM_USER_TIME`, on its user-time window if it
+    names one, as Qt's do) is stamped with the X time of the user's latest input, the hotkey that
+    asked for it: Muffin, as Mutter's family does, denies the focus to a window mapped with an
+    older user time than the focused one's and places it out of that one's way, centered, which it
+    did once the Settings window had come and gone (CI, Dec 31). As a safety net the core puts the
+    window at its frame should it be elsewhere, once mapped and again once it has the focus and is
+    in view, before the picture goes, as Muffin moved one a moment after (the driver logs where a
+    window mapped back landed when that isn't where it was asked to). Its frame, which its window manager destroys as it lets it go, is no longer watched
     (nor redirected, under Openbox), and the client is watched for its closing; the core is told it
     is where a parked window would be, past every display; no window manager lists it, so it isn't
     asked to leave the taskbar. A window moved back from past the display (KWin, xfwm4) keeps its

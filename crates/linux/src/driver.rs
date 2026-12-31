@@ -290,6 +290,9 @@ pub struct LinuxDriver {
     withdrawn: HashMap<XWindow, bool>,
     /// The withdrawn window HudKata is mapping back itself, while it does: its map isn't its app's.
     mapping_back: Option<XWindow>,
+    /// The X time of the latest event that carries one, the user's input among them: a window
+    /// mapped back takes it as its user time (A4.1).
+    latest_time: u32,
     /// Whether the window manager keeps a parked window in view (R5.2), found with a window of
     /// HudKata's own as it started ([`crate::withdraw::parked_in_view`]), and the window manager's
     /// check window it was found under, to find it again when that changes.
@@ -392,6 +395,7 @@ impl LinuxDriver {
             watched: HashMap::new(),
             withdrawn: HashMap::new(),
             mapping_back: None,
+            latest_time: 0,
             parked_in_view: None,
             wm_check: None,
             pictures: HashMap::new(),
@@ -842,6 +846,9 @@ impl LinuxDriver {
 
     /// What `e` means to the core, if anything: the events to post.
     pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
+        if let Some(t) = time_of(e) {
+            self.latest_time = t;
+        }
         // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
         // as its raw release doesn't while it is grabbed.
         if let Some((key, code)) = self.solo {
@@ -1484,6 +1491,21 @@ impl LinuxDriver {
     }
 }
 
+/// The X time `e` carries, if it carries one: the user's keys and buttons, the pointer, a property
+/// changed. None, none (0 is X's "now", never a time).
+fn time_of(e: &XEvent) -> Option<u32> {
+    let t = match e {
+        XEvent::XinputRawKeyPress(k) | XEvent::XinputRawKeyRelease(k) => k.time,
+        XEvent::XinputRawButtonPress(b) | XEvent::XinputRawButtonRelease(b) => b.time,
+        XEvent::KeyPress(k) | XEvent::KeyRelease(k) => k.time,
+        XEvent::ButtonPress(b) | XEvent::ButtonRelease(b) => b.time,
+        XEvent::MotionNotify(m) => m.time,
+        XEvent::PropertyNotify(p) => p.time,
+        _ => return None,
+    };
+    (t != 0).then_some(t)
+}
+
 /// A fade's alpha (R9.1) from `from`, at `progress` of a slide `direction` (0 to 1 in, 1 to 0 out):
 /// toward whole in, toward clear out, eased as the slide is.
 fn faded(from: f64, direction: Direction, progress: f64) -> f64 {
@@ -1689,16 +1711,33 @@ impl Driver for LinuxDriver {
         let px = self.scale.rect_pixels(frame);
         // Its map HudKata's own, not its app's, while it waits on it (R5.2).
         self.mapping_back = Some(c);
+        // Its user time the user's latest input's, which asked for it, so the window manager maps
+        // it where it's asked, with the focus, rather than out of the focused window's way.
+        if self.latest_time != 0
+            && crate::withdraw::map_state(&self.x, c)
+                == Some(x11rb::protocol::xproto::MapState::UNMAPPED)
+            && let Err(e) = withdraw::stamp_user_time(&self.x, c, self.latest_time)
+        {
+            println!("HudKata: {c}'s user time not stamped: {e}");
+        }
         let back = withdraw::start_map_back(&self.x, c, px);
         let mark = match back {
             Ok(Back::Mapped(mark)) => {
                 let managed = self.wait_for(withdraw::LET_GO, |x| withdraw::managed(x, c));
                 self.raise_ours();
-                self.wait_for(withdraw::THERE, |x| {
+                let there = self.wait_for(withdraw::THERE, |x| {
                     x.frame(c).is_some_and(|f| withdraw::near(f, px))
                 });
                 if !managed {
                     println!("HudKata: {c} mapped back, not managed yet");
+                }
+                if !there {
+                    println!(
+                        "HudKata: {c} mapped back at {:?}, asked at {:?} (its user time {})",
+                        self.x.frame(c).map(|f| [f.x, f.y, f.w, f.h]),
+                        [px.x, px.y, px.w, px.h],
+                        self.latest_time
+                    );
                 }
                 Some(mark)
             }

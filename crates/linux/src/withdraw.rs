@@ -372,6 +372,27 @@ pub fn put_back(x: &X, c: Window, mark: &Mark) -> Result<(), Error> {
     Ok(())
 }
 
+/// `c`'s user time (`_NET_WM_USER_TIME`) stamped `time`, the X time of the user's input that asked
+/// for it back, on its user-time window if it names one (`_NET_WM_USER_TIME_WINDOW`, as Qt's do),
+/// per EWMH: so a window manager that denies the focus to a window mapped with an older user time
+/// than the focused one's, and places it out of that one's way (Mutter's family, Muffin), maps it
+/// where it's asked, with the focus.
+pub fn stamp_user_time(x: &X, c: Window, time: u32) -> Result<(), Error> {
+    let a = &x.atoms;
+    let on = values32(x, c, a._NET_WM_USER_TIME_WINDOW)
+        .and_then(|v| v.first().copied())
+        .filter(|w| *w != 0)
+        .unwrap_or(c);
+    x.conn.change_property32(
+        PropMode::REPLACE,
+        on,
+        a._NET_WM_USER_TIME,
+        AtomEnum::CARDINAL,
+        &[time],
+    )?;
+    Ok(())
+}
+
 /// How a window starts back from being withdrawn ([`start_map_back`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Back {

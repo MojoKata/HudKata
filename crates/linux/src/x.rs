@@ -41,6 +41,7 @@ mod atoms {
             _NET_WM_WINDOW_TYPE_NORMAL,
             _NET_WM_WINDOW_OPACITY,
             _NET_WM_USER_TIME,
+            _NET_WM_USER_TIME_WINDOW,
             WM_CHANGE_STATE,
             WM_STATE,
             UTF8_STRING,
