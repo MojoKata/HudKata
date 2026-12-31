@@ -471,9 +471,17 @@ mod linux {
                 json!({ "on before": on, "managed": round, "states": x.states(w),
                         "frame": rect(after), "before": rect(before) }),
             );
+            // Back to normal, and to its size and place: a window manager that let it go forgets the
+            // size it had before it was maximized.
             set_states(x, w, false, states);
             let _ = until(|| (!has(x)).then_some(()));
             let _ = settled(x, w);
+            let _ = x.resize(w, shown.w as u32, shown.h as u32);
+            let _ = until(|| {
+                x.frame(w)
+                    .filter(|f| (f.w - shown.w).abs() <= 1.0 && (f.h - shown.h).abs() <= 1.0)
+            });
+            let _ = moved(x, w, (shown.x as i32, shown.y as i32));
         }
         killed(run, x, w);
     }

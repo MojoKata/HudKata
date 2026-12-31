@@ -138,7 +138,10 @@ pub fn slide_out(
     let displays = crate::driver::displays(x, crate::scale::Scale::ONE);
     let away = if kept.is_some_and(|f| hudkata_core::places::shows_past_hud_window(&displays, f)) {
         let still = crate::overlay::hold_still(x, top)?;
-        let (let_go, saved) = crate::withdraw::withdraw(x, w, shown)?;
+        // Not withdrawn, the still goes: nothing would let it go.
+        let (let_go, saved) = crate::withdraw::withdraw(x, w, shown).inspect_err(|_| {
+            let _ = crate::overlay::release(x, still);
+        })?;
         Away::Withdrawn {
             kept,
             still,
