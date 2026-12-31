@@ -609,7 +609,8 @@ jobs:
           if-no-files-found: ignore
 
   # HudKata's own windows at a desktop's scale of 2 (R6.6), in linux-mint's container with KWin:
-  # scripts/linux-session.sh sets Xft.dpi to 192 before KWin starts (HUDKATA_SCALE), and linux_huds,
+  # scripts/linux-session.sh sets Xft.dpi to 192 (HUDKATA_SCALE), again once KWin, which clears the
+  # X resources as it starts, is up, and linux_huds,
   # seeing the scale, checks only those windows: the HUD window 128 x 216 pixels in the corner while
   # HudKata's report says 64 x 108 points, HUD mode and the HUD window's menu twice their points, each
   # drawn at 2x. What it saw kept as the run's `linux-scale-results`.

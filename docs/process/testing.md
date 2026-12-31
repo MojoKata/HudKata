@@ -258,8 +258,9 @@ its `ci` job is the one check the master branch requires.
     where it was asked to go.
 - **`linux-scale`,** HudKata's own windows at a desktop's display scale of 2 (R6.6), in the same
   Mint 27 container with KWin: `scripts/linux-session.sh` sets `Xft.dpi` to 192 among the root
-  window's X resources before KWin starts (`HUDKATA_SCALE=2`, which `scripts/linux.sh` passes on), as
-  KDE, GNOME and Cinnamon set a desktop's scale, and `crates/app/tests/linux_huds.rs`, seeing the
+  window's X resources (`HUDKATA_SCALE=2`, which `scripts/linux.sh` passes on), as KDE, GNOME and
+  Cinnamon set a desktop's scale: before KWin starts, and again once it's up, as KWin 6.6 clears the
+  X resources as it starts (Dec 31). `crates/app/tests/linux_huds.rs`, seeing the
   scale, checks only those windows, with HudKata alone: the session's scale read back as 2; the
   HUD window 128 x 216 pixels in the display's corner by X11's own geometry while HudKata's report
   says 64 x 108 points; a click on it opening HUD mode 1240 pixels square in the corner for its 620

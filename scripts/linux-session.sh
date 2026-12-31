@@ -6,7 +6,8 @@
 # `muffin` (Cinnamon's, Linux Mint's own desktop), `xfwm4` (Xfce's) or `marco` (MATE's), each
 # compositing, or `openbox`, which doesn't. HUDKATA_SCALE (default 1) is the desktop's display scale
 # (R6.6): another, 2 say, is set before the window manager starts as KDE, GNOME and Cinnamon set it,
-# `Xft.dpi` (96 times it) among the root window's X resources (RESOURCE_MANAGER), and is passed on to
+# `Xft.dpi` (96 times it) among the root window's X resources (RESOURCE_MANAGER), and again once
+# it's up if it cleared them, as KWin 6.6 does as it starts, and is passed on to
 # COMMAND. The window manager's log goes to $HUDKATA_LINUX_LOGS (default: ./linux-logs), for when a
 # test fails.
 #
