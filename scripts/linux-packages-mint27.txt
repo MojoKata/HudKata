@@ -23,4 +23,5 @@ muffin
 xfwm4
 marco
 openbox
-mate-desktop-common
+mate-settings-daemon-common
+cinnamon-settings-daemon

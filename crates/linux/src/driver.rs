@@ -1355,12 +1355,12 @@ impl Driver for LinuxDriver {
     fn hides_apps(&self) -> bool {
         false
     }
+    /// The bottom-right corner of the right-most display, as on the Mac (R5.2): a window there is
+    /// wholly past every display under KWin; a window manager that keeps part of a window on the
+    /// display (xfwm4, Openbox) keeps that corner's, which the HUD window covers (R5.6), and the
+    /// core sends it again while more shows than the HUD window covers.
     fn parking_spot(&self, displays: &[Display]) -> (f64, f64) {
-        let right = displays
-            .iter()
-            .map(|d| d.frame.x + d.frame.w)
-            .fold(self.x.size.0 as f64, f64::max);
-        (right + 100.0, 0.0)
+        hudkata_core::places::parking_corner(displays)
     }
     fn set_listed(&mut self, w: WindowRef, listed: bool) {
         if let Some(c) = self.client(w) {

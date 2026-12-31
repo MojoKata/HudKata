@@ -624,8 +624,15 @@ mod linux {
                             "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()) })
                 };
                 let out = slide::slide_out(&x, &mut overlay, w, shown, Edge::Top, area, duration);
+                // Parked at the bottom-right corner: wholly past the display under KWin; what
+                // another window manager keeps on the display within the HUD window's corner
+                // (R5.6), which covers it.
                 let parked = slide::parked(&x, shown);
-                let gone = until(|| x.frame(w).filter(|f| f.x as i32 == parked.0));
+                let (hw, hh) = hudkata_core::places::HUD_WINDOW;
+                let gone = until(|| {
+                    x.frame(w)
+                        .filter(|f| f.x >= parked.0 as f64 - hw && f.y >= parked.1 as f64 - hh)
+                });
                 match &out {
                     Ok(m) => {
                         run.check(
@@ -639,7 +646,7 @@ mod linux {
                     Err(e) => run.check("slid out", false, json!(e.to_string())),
                 }
                 run.check(
-                    "out of sight, it's parked past the display, still mapped",
+                    "out of sight, it's parked past the display, or under the HUD window, still mapped",
                     gone.is_some() && !x.hidden(w),
                     json!({ "frame": rect(x.frame(w)), "hidden": x.hidden(w) }),
                 );

@@ -24,7 +24,9 @@ active one (iTerm2's hotkey window), an only window is parked too, its app hidde
 lets the keyboard go: hiding the active app would make the system activate another, and the panel,
 losing the keyboard, would close. When the window of a HUD whose app HudKata hid closes, HudKata
 shows the app again. On Linux, which hides no apps, every HUD's window is parked past every display,
-and left out of the taskbar, the pager and the window switcher while it's there, so nothing lists a
+at the same corner as on macOS: where the window manager keeps part of a window on the display
+(xfwm4 and Openbox do), what it keeps is that corner's, under the HUD window (R5.6) (Dec 30). It is
+left out of the taskbar, the pager and the window switcher while it's there, so nothing lists a
 window that can't be seen (the owner, Dec 21). A window is never minimized, whose animation shows.
 A2.3, A3.5 and A4 say which means each platform uses.
 
