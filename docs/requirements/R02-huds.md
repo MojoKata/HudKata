@@ -106,18 +106,23 @@ still there back into view first.
   disk each time it changes, before the window it adds goes. Each window in it has its process (its
   id, and when it started), the system's id for the window (R2.3), its title, and how to bring it
   back: its app shown again, where HudKata hid the app; moved back to the frame it showed and listed
-  again (A4.1), where HudKata parked it; or both, where its app was hidden while it was parked
-  (R5.2). A window whose app the user hid isn't in it: HudKata didn't put it out of sight. A window
-  the list can't be written for (the disk full, its folder read-only) isn't put out of sight: it
-  stays in view, with no slide, and HudKata says why, in a short notice by its edge ("HUD 1: can't
-  remember it out of sight: ...").
+  again (A4.1), where HudKata parked it; both, where its app was hidden while it was parked (R5.2);
+  or withdrawn, where HudKata withdrew it (R5.2): mapped back at the frame it showed if it's still
+  unmapped, what withdrawing it changed put back, then moved back and listed again as a parked one
+  (Dec 31). A window withdrawn is never lost, even before the next start: should HudKata end
+  without bringing it back, even killed, the X server maps it back by itself, where it showed
+  (A4.1), and the list holds it until the next start crosses it off. A window whose app the user
+  hid isn't in it: HudKata didn't put it out of sight. A window the list can't be written for (the
+  disk full, its folder read-only) isn't put out of sight: it stays in view, with no slide, and
+  HudKata says why, in a short notice by its edge ("HUD 1: can't remember it out of sight: ...").
 - **Crossed off** once the window is back: slid in, brought back as HudKata quits (R7.3), given
   back (R2.5); or gone, closed or its app quit.
 - **As HudKata starts,** each window in the list whose process still runs is brought back, at the
-  frame it showed, or, that frame's display gone, centered on the main display; an app that runs
-  still is shown again though its window has gone; what has gone is skipped. The list is then empty,
-  and the HUDs are taken back as after any restart (R2.8), each that goes out of sight again
-  written down again.
+  frame it showed, or, that frame's display gone, centered on the main display; a window withdrawn
+  is found still unmapped, or mapped back already by the X server, and is brought back either way;
+  an app that runs still is shown again though its window has gone; what has gone is skipped. The
+  list is then empty, and the HUDs are taken back as after any restart (R2.8), each that goes out
+  of sight again written down again.
 
 R2.8. **After a restart.** When HudKata starts, each HUD in its settings (R1.4) takes back its window
 (R2.3): by the system's id while the window lives; by its fingerprint only on a strong match, the

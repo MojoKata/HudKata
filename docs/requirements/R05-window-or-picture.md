@@ -25,10 +25,18 @@ lets the keyboard go: hiding the active app would make the system activate anoth
 losing the keyboard, would close. When the window of a HUD whose app HudKata hid closes, HudKata
 shows the app again. On Linux, which hides no apps, every HUD's window is parked past every display,
 at the same corner as on macOS: where the window manager keeps part of a window on the display
-(xfwm4 and Openbox do), what it keeps is that corner's, under the HUD window (R5.6) (Dec 30). It is
-left out of the taskbar, the pager and the window switcher while it's there, so nothing lists a
-window that can't be seen (the owner, Dec 21). A window is never minimized, whose animation shows.
-A2.3, A3.5 and A4 say which means each platform uses.
+(xfwm4 does), what it keeps is that corner's, under the HUD window (R5.6) (Dec 30). It is left out
+of the taskbar, the pager and the window switcher while it's there, so nothing lists a window that
+can't be seen (the owner, Dec 21). Where the window manager keeps more of a parked window in view
+than the HUD window covers there (Openbox keeps more, Muffin and Marco all of it), the window is
+withdrawn instead, as its own app would withdraw it, so that no window manager holds it or lists
+it. Which window managers do so is found by what they do, never by their names: the first window
+parked is moved, then looked at, and once one shows past the HUD window, every window parked after
+it, for the rest of the session, is withdrawn at once, never moved first. A withdrawn window slides
+in by a still picture (R5.1), taken as it slid out, and is mapped back at its shown frame under the
+picture, as it was: its size, its states (maximized, kept on top) and its workspace (the owner,
+Dec 31). A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each
+platform uses.
 
 R5.3. **The handover.** A picture slide hands over to the real window without a visible step:
 

@@ -38,21 +38,67 @@ slide.
   its picture is. Out of sight, the window is parked past every display rather than
   minimized, its corner at the bottom-right corner of the right-most display, as on the Mac
   (`parking_spot`, Dec 30): KWin lets it go there, wholly past; xfwm4 keeps 29 pixels of a window
-  on the display at every edge and Openbox about 67 to 115, so there what they keep is that
-  corner's, under the HUD window (R5.6), and the core sends it again while more shows than the HUD
-  window covers. It stays mapped, so its picture is current when it slides
-  back in, and no minimize animation can show; while it's there it's left out of the taskbar, the
-  pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's
+  on the display at every edge, so there what it keeps is that corner's, under the HUD window
+  (R5.6); Openbox keeps about 67 to 115, and Muffin and Marco all of it, more than the HUD window
+  covers, so there it's withdrawn instead (below). Parked, it stays mapped, so its picture is
+  current when it slides back in, and no minimize animation can show; while it's there it's left
+  out of the taskbar, the pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
   only through HudKata, as on the Mac (the owner, Dec 21). Staying docked: a window moved is heard
   (`ConfigureNotify` on its frame) and put back.
+- **Withdrawn** (R5.2, `crates/linux/src/withdraw.rs`, the core's `places::shows_past_hud_window`,
+  Dec 31): where the window manager keeps a parked window in view, more of it than the HUD window
+  covers, HudKata withdraws it, as its own app would. Which window managers do is found by what
+  they do: the first window parked is moved to the corner and settled there, then its frame is
+  measured against the HUD window's rectangle at the corner, and any part of it on a display outside
+  that rectangle has it withdrawn, and every window after it, for the rest of the session, at once,
+  never moved first. KWin lets a window go wholly past, and xfwm4's 29 pixels are under the HUD
+  window, so they never withdraw; Openbox's 115 by 67 is wider than the HUD window's 64, and Muffin
+  and Marco keep all of it. #115's two proofs of concept measured what follows under all six window
+  managers in CI (KWin 5.24 and 6.6, Muffin, xfwm4, Marco, Openbox), with KWrite, GNOME Text Editor,
+  Xed, Firefox and Chromium, each of which lived on, stayed unmapped, never mapped itself again, and
+  kept drawing:
+  - **Withdrawing** is ICCCM 4.1.4's: the window unmapped, and a synthetic `UnmapNotify` sent to
+    the root; every window manager lets it go (it leaves `_NET_CLIENT_LIST`) within about 50 ms,
+    waited for 2 s at most, the events read meanwhile so other HUDs' pictures move on (R4.10).
+  - **What the window manager forgets** is written back on the window once it's let go: its
+    `_NET_WM_STATE` and `_NET_WM_DESKTOP`, which all six take off a window they let go, and which
+    written back brought back being maximized, kept on top, and on another workspace, under all six.
+  - **Its place**: none of the six kept a place set on a withdrawn window as it was mapped again,
+    each placing it its own way, but all kept one its size hints said the user set
+    (`WM_NORMAL_HINTS`' `USPosition`, which ICCCM has a window manager keep). The place is in the
+    terms of the window's own gravity (ICCCM 4.1.2.3, `win_gravity`, north-west unless its hints say
+    another): KWrite's (Qt's static gravity) put its client at the point, Xed's, Firefox's and
+    Chromium's (north-west) their frame's corner, and GNOME Text Editor, which draws its own title
+    bar, has no frame. So the client is placed where its gravity puts the frame at the frame it
+    showed, by the frame's decorations as it showed (`client_at`, whose tests hold, for every
+    gravity, that the frame lands where it was asked), the app's other hints kept.
+  - **Its mark**, `_HUDKATA_WITHDRAWN`: the frame's decorations as it showed, and the app's own size
+    hints, which are put back once the window is managed again, the mark then taken off.
+  - **HudKata's save-set**: the window is put in it (`ChangeSaveSet`) as it's withdrawn, and taken
+    out once it's back. Should HudKata's connection close without bringing it back, by SIGKILL
+    too, the X server maps it again by itself, within about 50 ms under all six, where HudKata set
+    it, the mark still on it; the next start finds it in the list, unmapped and marked or mapped
+    back already, and puts back what withdrawing changed (R2.7).
+  - **The slide**: an unmapped window draws nothing, so its live pictures are copied into stills of
+    HudKata's before it's unmapped, and its slide in is that still, taken as it slid out (R5.1); at
+    the end the window is mapped at its shown frame under the picture, HudKata's own windows raised
+    over it again (its window manager stacks a window it maps on top), and waited for until it's
+    managed and its frame is there; then the picture goes and the window gets the focus, as from
+    parked. Its frame, which its window manager destroys as it lets it go, is no longer watched
+    (nor redirected, under Openbox), and the client is watched for its closing; the core is told it
+    is where a parked window would be, past every display; no window manager lists it, so it isn't
+    asked to leave the taskbar. A window moved back from past the display (KWin, xfwm4) keeps its
+    live slide.
 - **The ways to slide** (R5.1, R5.5, `crates/linux/src/driver.rs`'s `WAYS`, Dec 23): a live picture,
   the best and the default, the window's own pixmap named through Composite, which follows what it
   draws while it is parked, mapped, past every display, so each slide starts from the window as it
   is then; or a still, chosen for a HUD in Settings, that pixmap copied into one of HudKata's as the
   HUD slides out (`overlay::hold_still`), the window as it was then (R5.4), for an app that draws
-  nothing while it can't be seen. The picture isn't drawn again from the window's pixmap during a
-  slide: what the app draws in that time shows once the window takes over.
+  nothing while it can't be seen. A window withdrawn (above) has no live picture: it slides in by a
+  still at best, the one taken as it slid out, and the HUD's way is a still while the session
+  withdraws. The picture isn't drawn again from the window's pixmap during a slide: what the app
+  draws in that time shows once the window takes over.
 - **Reduced motion** (R9.1, `crates/linux/src/overlay.rs`, `motion.rs`): the picture fades in
   HudKata's overlay where the window is, with the slide's handover, rather than through
   `_NET_WM_WINDOW_OPACITY` on the window itself, which only some compositors honor and which would
