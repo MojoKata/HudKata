@@ -33,6 +33,7 @@ mod linux {
     use hudkata_linux::keys::{self, Keys, Raw};
     use hudkata_linux::overlay::{self, Overlay};
     use hudkata_linux::panel::Panel;
+    use hudkata_linux::scale::Scale;
     use hudkata_linux::slide::{self, Measured};
     use hudkata_linux::views;
     use hudkata_linux::x::X;
@@ -739,7 +740,7 @@ mod linux {
             json!(icon.as_ref().map(|i| [i.w, i.h])),
         );
         let spot = Rect::new(sw - 64.0, sh - 108.0, 64.0, 108.0);
-        match HudWindow::new(&x, spot, true) {
+        match HudWindow::new(&x, spot, true, Scale::ONE) {
             Err(e) => run.check("the HUD window", false, json!(e.to_string())),
             Ok(mut hw) => {
                 let _ = hw.idle(&x);
@@ -784,7 +785,7 @@ mod linux {
                 let mut fonts = Fonts::new();
                 if let Some(win) = x.frame(w)
                     && let Some((area, canvas)) =
-                        views::frame(&mut fonts, win, Edge::Top, one, false)
+                        views::frame(&mut fonts, win, Edge::Top, one, false, Scale::ONE)
                     && let Ok(panel) = Panel::new(&x, area, true)
                 {
                     let f = hudkata_core::frame::frame(win, Edge::Top);
@@ -811,7 +812,7 @@ mod linux {
                     let _ = panel.hide(&x);
                 }
                 // The id picker, on KWrite's HUD (R10.6), and a sector's label (R10.3).
-                if let Some(canvas) = views::picker(&mut fonts, one, &[two], None, 1.0)
+                if let Some(canvas) = views::picker(&mut fonts, one, &[two], None, 1.0, Scale::ONE)
                     && let Ok(panel) = Panel::new(
                         &x,
                         Rect::new(
@@ -834,7 +835,7 @@ mod linux {
                     let _ = panel.hide(&x);
                 }
                 let text = format!("1  {}", x.title(w));
-                if let Some(canvas) = views::label(&mut fonts, &text, one)
+                if let Some(canvas) = views::label(&mut fonts, &text, one, Scale::ONE)
                     && let Ok(panel) = Panel::new(
                         &x,
                         Rect::new(

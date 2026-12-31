@@ -10,19 +10,21 @@ use hudkata_core::slide::Edge;
 
 use crate::draw::{self, Canvas, Fonts, NAVY, Rgba};
 use crate::hudwindow::hud_color;
+use crate::scale::Scale;
 
-/// The tab's id (R4.9), bold, on its 38 pixels. The rolodex's id tab is the same, larger (R10.7).
+/// The tab's id (R4.9), bold, on its 38 points. The rolodex's id tab is the same, larger (R10.7).
 pub const TAB_TEXT: f64 = 16.0;
 
 /// A shown HUD's frame (R4.9): the line round the window's three free sides, in its HUD's color, and
 /// the round tab with its id at the corner, muted (or, pinned, bright), cut where the window lies
-/// over it. Where the canvas goes (pixels, the screen's top left), and the canvas.
+/// over it, drawn at `scale`. Where the canvas goes (points, the screen's top left), and the canvas.
 pub fn frame(
     fonts: &mut Fonts,
     window: Rect,
     edge: Edge,
     id: HudId,
     pinned: bool,
+    scale: Scale,
 ) -> Option<(Rect, Canvas)> {
     let f = frame::frame(window, edge);
     let h = STRIP / 2.0;
@@ -43,7 +45,7 @@ pub fn frame(
         (x1 - x0).ceil() + 1.0,
         (y1 - y0).ceil() + 1.0,
     );
-    let mut c = Canvas::new(area.w as u32, area.h as u32)?;
+    let mut c = Canvas::scaled(area.w as u32, area.h as u32, scale)?;
     let at = |p: (f64, f64)| (p.0 - area.x, p.1 - area.y);
     let bright = hud_color(id);
     let run: Vec<(f64, f64)> = f.run.iter().map(|p| at(*p)).collect();
@@ -82,10 +84,11 @@ pub fn picker(
     used: &[HudId],
     hovered: Option<HudId>,
     pulse: f64,
+    scale: Scale,
 ) -> Option<Canvas> {
     let r = picker::RADIUS;
     let side = (r + 2.0) * 2.0;
-    let mut c = Canvas::new(side as u32, side as u32)?;
+    let mut c = Canvas::scaled(side as u32, side as u32, scale)?;
     let (cx, cy) = (side / 2.0, side / 2.0);
     let mut navy = NAVY;
     navy.3 = 250;
@@ -141,10 +144,10 @@ pub fn pulsed(color: Rgba, t: f64) -> Rgba {
 
 /// A sector's label (R10.3): a navy pill holding `text` in the HUD's color, with a 1-pixel border in
 /// it.
-pub fn label(fonts: &mut Fonts, text: &str, id: HudId) -> Option<Canvas> {
+pub fn label(fonts: &mut Fonts, text: &str, id: HudId, scale: Scale) -> Option<Canvas> {
     let (pad, h) = (12.0, 24.0);
     let w = (Canvas::measure(fonts, text, 13.0, true) + pad * 2.0).ceil();
-    let mut c = Canvas::new(w as u32, h as u32)?;
+    let mut c = Canvas::scaled(w as u32, h as u32, scale)?;
     let pill = draw::rounded(0.5, 0.5, w - 1.0, h - 1.0, (h - 1.0) / 2.0, [true; 4])?;
     let mut navy = NAVY;
     navy.3 = 245;
@@ -156,10 +159,10 @@ pub fn label(fonts: &mut Fonts, text: &str, id: HudId) -> Option<Canvas> {
 }
 
 /// A notice (R2.4, R5.1): a navy pill with `text` in white.
-pub fn notice(fonts: &mut Fonts, text: &str) -> Option<Canvas> {
+pub fn notice(fonts: &mut Fonts, text: &str, scale: Scale) -> Option<Canvas> {
     let (pad, h) = (16.0, 32.0);
     let w = (Canvas::measure(fonts, text, 14.0, true) + pad * 2.0).ceil();
-    let mut c = Canvas::new(w as u32, h as u32)?;
+    let mut c = Canvas::scaled(w as u32, h as u32, scale)?;
     let pill = draw::rounded(0.0, 0.0, w, h, h / 2.0, [true; 4])?;
     let mut navy = NAVY;
     navy.3 = 235;
@@ -181,12 +184,13 @@ const SEPARATOR: f64 = 9.0;
 const PAD: f64 = 14.0;
 
 /// A popup menu (R10.3, R4.9): a navy panel with `entries` in rows, a checked one ticked, the
-/// `hovered` row lit in its HUD mode orange. Its canvas, and each row's place in it (pixels) with its
-/// entry's index, separators left out.
+/// `hovered` row lit in its HUD mode orange, drawn at `scale`. Its canvas, and each row's place in it
+/// (points) with its entry's index, separators left out.
 pub fn menu(
     fonts: &mut Fonts,
     entries: &[hudkata_core::driver::MenuEntry],
     hovered: Option<usize>,
+    scale: Scale,
 ) -> Option<(Canvas, Vec<(Rect, usize)>)> {
     use hudkata_core::driver::MenuEntry;
     let check = 18.0;
@@ -209,7 +213,7 @@ pub fn menu(
         })
         .sum::<f64>()
         + 8.0;
-    let mut c = Canvas::new(w as u32, h as u32)?;
+    let mut c = Canvas::scaled(w as u32, h as u32, scale)?;
     let mut navy = NAVY;
     navy.3 = 248;
     c.fill(&draw::rounded(0.0, 0.0, w, h, 8.0, [true; 4])?, navy);
@@ -296,7 +300,7 @@ mod tests {
     fn a_frame_runs_round_the_free_sides_and_its_tab_is_muted_until_pinned() {
         let mut fonts = Fonts::new();
         let window = Rect::new(300.0, 0.0, 600.0, 400.0);
-        let (area, c) = frame(&mut fonts, window, Edge::Top, id('1'), false).unwrap();
+        let (area, c) = frame(&mut fonts, window, Edge::Top, id('1'), false, Scale::ONE).unwrap();
         let color = hud_color(id('1'));
         let at = |x: f64, y: f64| c.at((x - area.x) as u32, (y - area.y) as u32);
         // The line, just outside the window's left side, halfway down.
@@ -309,7 +313,7 @@ mod tests {
         let probe = (t.x + t.w / 2.0 + 8.0, t.y + t.h / 2.0 + 8.0);
         let muted = at(probe.0, probe.1).unwrap();
         assert!(muted.0 < color.0, "{muted:?}");
-        let (_, pinned) = frame(&mut fonts, window, Edge::Top, id('1'), true).unwrap();
+        let (_, pinned) = frame(&mut fonts, window, Edge::Top, id('1'), true, Scale::ONE).unwrap();
         let bright = pinned
             .at((probe.0 - area.x) as u32, (probe.1 - area.y) as u32)
             .unwrap();
@@ -319,7 +323,7 @@ mod tests {
     #[test]
     fn the_picker_dims_taken_ids_and_borders_its_own() {
         let mut fonts = Fonts::new();
-        let c = picker(&mut fonts, id('1'), &[id('2')], None, 0.5).unwrap();
+        let c = picker(&mut fonts, id('1'), &[id('2')], None, 0.5, Scale::ONE).unwrap();
         let side = (picker::RADIUS + 2.0) * 2.0;
         let (cx, cy) = (side / 2.0, side / 2.0);
         let piece = |i: char| {
@@ -365,7 +369,7 @@ mod tests {
             MenuEntry::Separator,
             item("Quit HudKata", false),
         ];
-        let (c, rows) = menu(&mut fonts, &entries, Some(1)).unwrap();
+        let (c, rows) = menu(&mut fonts, &entries, Some(1), Scale::ONE).unwrap();
         assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![0, 1, 3]);
         let lit = rows[1].0;
         let px = c
@@ -385,10 +389,74 @@ mod tests {
     #[test]
     fn a_label_is_a_navy_pill_as_wide_as_its_text() {
         let mut fonts = Fonts::new();
-        let short = label(&mut fonts, "1  KWrite", id('1')).unwrap();
-        let long = label(&mut fonts, "1  KWrite — a much longer title.txt", id('1')).unwrap();
+        let short = label(&mut fonts, "1  KWrite", id('1'), Scale::ONE).unwrap();
+        let long = label(
+            &mut fonts,
+            "1  KWrite — a much longer title.txt",
+            id('1'),
+            Scale::ONE,
+        )
+        .unwrap();
         assert!(long.pixmap.width() > short.pixmap.width() + 80);
         let mid = short.at(4, 12).unwrap();
         assert!(mid.0 < 60 && mid.3 > 200, "{mid:?}");
+    }
+
+    /// R6.6: at 2, a menu, a label, a notice, the id picker and a frame are the same points as at 1,
+    /// in twice the pixels each way, their rows where they are at 1 in points.
+    #[test]
+    fn at_two_hudkatas_windows_are_their_points_in_twice_the_pixels() {
+        use hudkata_core::driver::{Choice, MenuEntry};
+        let mut fonts = Fonts::new();
+        let two = Scale::new(2.0);
+        let px = |c: &Canvas| (c.pixmap.width(), c.pixmap.height());
+        let twice = |a: (u32, u32), b: (u32, u32)| b == (a.0 * 2, a.1 * 2);
+        let entries = vec![
+            MenuEntry::Item {
+                title: "Settings…".into(),
+                checked: false,
+                choice: Choice::Quit,
+            },
+            MenuEntry::Separator,
+            MenuEntry::Item {
+                title: "Quit HudKata".into(),
+                checked: false,
+                choice: Choice::Quit,
+            },
+        ];
+        let (m1, rows1) = menu(&mut fonts, &entries, Some(2), Scale::ONE).unwrap();
+        let (m2, rows2) = menu(&mut fonts, &entries, Some(2), two).unwrap();
+        assert!(twice(px(&m1), px(&m2)), "{:?} {:?}", px(&m1), px(&m2));
+        assert_eq!(m1.size(), m2.size());
+        assert_eq!(rows1, rows2, "rows in points");
+        // The lit row, orange, where its points are.
+        let lit = rows2[1].0;
+        let at = m2.at(
+            ((lit.x + lit.w - 6.0) * 2.0) as u32,
+            ((lit.y + lit.h / 2.0) * 2.0) as u32,
+        );
+        assert_eq!(at, Some(draw::ORANGE));
+        let l1 = label(&mut fonts, "1  KWrite", id('1'), Scale::ONE).unwrap();
+        let l2 = label(&mut fonts, "1  KWrite", id('1'), two).unwrap();
+        assert!(twice(px(&l1), px(&l2)));
+        let n1 = notice(&mut fonts, "No window", Scale::ONE).unwrap();
+        let n2 = notice(&mut fonts, "No window", two).unwrap();
+        assert!(twice(px(&n1), px(&n2)));
+        let p1 = picker(&mut fonts, id('1'), &[], None, 0.0, Scale::ONE).unwrap();
+        let p2 = picker(&mut fonts, id('1'), &[], None, 0.0, two).unwrap();
+        assert!(twice(px(&p1), px(&p2)));
+        let window = Rect::new(300.0, 0.0, 600.0, 400.0);
+        let (a1, f1) = frame(&mut fonts, window, Edge::Top, id('1'), false, Scale::ONE).unwrap();
+        let (a2, f2) = frame(&mut fonts, window, Edge::Top, id('1'), false, two).unwrap();
+        assert_eq!(a1, a2, "where it goes, in points");
+        assert!(twice(px(&f1), px(&f2)));
+        let left = f2
+            .at(
+                ((window.x - frame::PAD - a2.x) * 2.0) as u32,
+                ((200.0 - a2.y) * 2.0) as u32,
+            )
+            .unwrap();
+        let color = hud_color(id('1'));
+        assert_eq!((left.0, left.1, left.2), (color.0, color.1, color.2));
     }
 }

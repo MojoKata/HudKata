@@ -1,11 +1,19 @@
 //! Drawing HudKata's own windows on X11 (A4.1): shapes with `tiny-skia`, text with `cosmic-text` in
-//! the system's fonts, into a canvas that a [`crate::panel::Panel`] shows. Points are pixels from the
-//! canvas's top left, y down; angles are as the core's rings have them, counterclockwise from 3
-//! o'clock with y up, so a point at radius `r` and angle `a` from a center `(cx, cy)` is
-//! `(cx + r cos a, cy - r sin a)`.
+//! the system's fonts, into a canvas that a [`crate::panel::Panel`] shows. Everything is drawn in
+//! points from the canvas's top left, y down, and the canvas has the desktop's scale's pixels a point
+//! (R6.6, [`crate::scale`]), so at 2 a shape or a glyph is drawn with twice the pixels, crisp, not a
+//! picture at 1 made larger; at 1 a point is a pixel. Angles are as the core's rings have them,
+//! counterclockwise from 3 o'clock with y up, so a point at radius `r` and angle `a` from a center
+//! `(cx, cy)` is `(cx + r cos a, cy - r sin a)`.
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
-use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+use hudkata_core::geometry::Rect;
+use tiny_skia::{
+    FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
+    Stroke, Transform,
+};
+
+use crate::scale::Scale;
 
 /// A color: red, green, blue, and alpha, each 0–255.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,10 +66,13 @@ impl Fonts {
     }
 }
 
-/// A canvas to draw on.
+/// A canvas to draw on, in points, at a scale.
 pub struct Canvas {
-    /// Its pixels, premultiplied RGBA.
+    /// Its pixels, premultiplied RGBA: its points times its scale.
     pub pixmap: Pixmap,
+    /// Its size in points.
+    size: (u32, u32),
+    scale: Scale,
 }
 
 /// The points of an arc round `(cx, cy)` of radius `r`, from angle `a0` to `a1`, a point a degree.
@@ -159,25 +170,56 @@ pub fn mark(cx: f64, cy: f64, r: f64) -> Option<Path> {
 }
 
 impl Canvas {
-    /// A clear canvas, `w` by `h` pixels.
+    /// A clear canvas, `w` by `h` pixels: at a scale of 1, a point a pixel.
     pub fn new(w: u32, h: u32) -> Option<Self> {
+        Self::scaled(w, h, Scale::ONE)
+    }
+
+    /// A clear canvas, `w` by `h` points, at `scale`: its pixmap is its points times the scale, in
+    /// whole pixels ([`Scale::side`]).
+    pub fn scaled(w: u32, h: u32, scale: Scale) -> Option<Self> {
+        let (w, h) = (w.max(1), h.max(1));
         Some(Self {
-            pixmap: Pixmap::new(w.max(1), h.max(1))?,
+            pixmap: Pixmap::new(scale.side(w), scale.side(h))?,
+            size: (w, h),
+            scale,
         })
+    }
+
+    /// Its scale: how many of its pixels a point is.
+    pub fn scale(&self) -> Scale {
+        self.scale
+    }
+
+    /// Its size in points.
+    pub fn size(&self) -> (f64, f64) {
+        (f64::from(self.size.0), f64::from(self.size.1))
+    }
+
+    /// Where it goes on the screen with its top left at `at` (points): in whole pixels, its own size.
+    pub fn frame_at(&self, at: (f64, f64)) -> Rect {
+        Rect::new(
+            self.scale.corner(at.0),
+            self.scale.corner(at.1),
+            f64::from(self.pixmap.width()),
+            f64::from(self.pixmap.height()),
+        )
+    }
+
+    /// From its points to its pixels.
+    pub fn transform(&self) -> Transform {
+        let s = self.scale.factor() as f32;
+        Transform::from_scale(s, s)
     }
 
     /// Fills `path` with `color`.
     pub fn fill(&mut self, path: &Path, color: Rgba) {
-        self.pixmap.fill_path(
-            path,
-            &color.paint(),
-            FillRule::EvenOdd,
-            Transform::identity(),
-            None,
-        );
+        let ts = self.transform();
+        self.pixmap
+            .fill_path(path, &color.paint(), FillRule::EvenOdd, ts, None);
     }
 
-    /// Strokes `path`, `width` wide, with `color`.
+    /// Strokes `path`, `width` points wide, with `color`.
     pub fn stroke(&mut self, path: &Path, color: Rgba, width: f64) {
         let stroke = Stroke {
             width: width as f32,
@@ -185,11 +227,26 @@ impl Canvas {
             line_join: LineJoin::Round,
             ..Stroke::default()
         };
+        let ts = self.transform();
         self.pixmap
-            .stroke_path(path, &color.paint(), &stroke, Transform::identity(), None);
+            .stroke_path(path, &color.paint(), &stroke, ts, None);
     }
 
-    /// The width `text` takes, `size` pixels high, bold or not.
+    /// Draws `picture` (its own pixels) made `k` times larger, its top left at `at` (points): an
+    /// app's icon, smoothed, from as many of its pixels as the canvas's scale has room for.
+    pub fn picture(&mut self, picture: &Pixmap, k: f64, at: (f64, f64)) {
+        let paint = PixmapPaint {
+            quality: FilterQuality::Bicubic,
+            ..PixmapPaint::default()
+        };
+        let ts = Transform::from_scale(k as f32, k as f32)
+            .post_translate(at.0 as f32, at.1 as f32)
+            .post_concat(self.transform());
+        self.pixmap
+            .draw_pixmap(0, 0, picture.as_ref(), &paint, ts, None);
+    }
+
+    /// The width `text` takes, `size` points high, bold or not, in points.
     pub fn measure(fonts: &mut Fonts, text: &str, size: f64, bold: bool) -> f64 {
         let buffer = Self::shape(fonts, text, size, bold);
         buffer
@@ -211,7 +268,8 @@ impl Canvas {
         buffer
     }
 
-    /// Draws `text`, `size` pixels high, bold or not, in `color`, centered on `(cx, cy)`.
+    /// Draws `text`, `size` points high, bold or not, in `color`, centered on `(cx, cy)` (points):
+    /// shaped at its size in the canvas's pixels, so its glyphs are drawn at the scale, crisp.
     pub fn text(
         &mut self,
         fonts: &mut Fonts,
@@ -221,6 +279,8 @@ impl Canvas {
         color: Rgba,
         center: (f64, f64),
     ) {
+        let s = self.scale;
+        let (size, center) = (s.pixels(size), (s.pixels(center.0), s.pixels(center.1)));
         let mut buffer = Self::shape(fonts, text, size, bold);
         let w = buffer
             .layout_runs()
@@ -327,7 +387,92 @@ impl Canvas {
             anti_alias: true,
             ..Paint::default()
         };
-        self.pixmap
-            .fill_path(path, &p, FillRule::Winding, Transform::identity(), None);
+        let ts = self.transform();
+        self.pixmap.fill_path(path, &p, FillRule::Winding, ts, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: Rgba = Rgba(230, 20, 20, 255);
+
+    /// R6.6: a canvas at 2 has twice the pixels each way, and its shapes, drawn in points, cover
+    /// the same part of it as at 1: a point is two pixels, not a picture at 1 made larger.
+    #[test]
+    fn a_canvas_at_two_draws_its_points_with_twice_the_pixels() {
+        let one = Canvas::new(40, 30).unwrap();
+        let mut two = Canvas::scaled(40, 30, Scale::new(2.0)).unwrap();
+        assert_eq!((one.pixmap.width(), one.pixmap.height()), (40, 30));
+        assert_eq!((two.pixmap.width(), two.pixmap.height()), (80, 60));
+        assert_eq!((one.size(), two.size()), ((40.0, 30.0), (40.0, 30.0)));
+        // A square from (10, 10) to (20, 20) in points: from (20, 20) to (40, 40) in pixels.
+        two.fill(
+            &rounded(10.0, 10.0, 10.0, 10.0, 0.0, [false; 4]).unwrap(),
+            RED,
+        );
+        assert_eq!(two.at(21, 21), Some(RED));
+        assert_eq!(two.at(39, 39), Some(RED));
+        assert_eq!(two.at(41, 41).unwrap().3, 0);
+        assert_eq!(two.at(18, 18).unwrap().3, 0);
+        // A stroke a point wide is two pixels wide: its edge sharp, not smeared over four.
+        let mut line = Canvas::scaled(40, 30, Scale::new(2.0)).unwrap();
+        let path = {
+            let mut pb = PathBuilder::new();
+            pb.move_to(5.0, 15.0);
+            pb.line_to(35.0, 15.0);
+            pb.finish().unwrap()
+        };
+        line.stroke(&path, RED, 1.0);
+        let covered = (0..60).filter(|y| line.at(40, *y).unwrap().3 > 200).count();
+        assert_eq!(covered, 2, "a point's line is two pixels");
+    }
+
+    /// R6.6: text at 2 is shaped at twice its size, its glyphs drawn with twice the pixels: it
+    /// covers about four times as many.
+    #[test]
+    fn text_at_two_is_drawn_at_twice_its_size() {
+        let mut fonts = Fonts::new();
+        let inked = |c: &Canvas| {
+            (0..c.pixmap.height())
+                .flat_map(|y| (0..c.pixmap.width()).map(move |x| (x, y)))
+                .filter(|(x, y)| c.at(*x, *y).is_some_and(|p| p.3 > 128))
+                .count()
+        };
+        let mut one = Canvas::new(60, 30).unwrap();
+        one.text(&mut fonts, "HUD 1", 14.0, true, RED, (30.0, 15.0));
+        let mut two = Canvas::scaled(60, 30, Scale::new(2.0)).unwrap();
+        two.text(&mut fonts, "HUD 1", 14.0, true, RED, (30.0, 15.0));
+        let (a, b) = (inked(&one), inked(&two));
+        assert!(a > 20, "{a} pixels at 1");
+        assert!(b > a * 3 && b < a * 5, "{b} pixels at 2, {a} at 1");
+        // Centered on the same point: its middle, in pixels, twice as far from the corner.
+        let middle = |c: &Canvas| {
+            let xs: Vec<u32> = (0..c.pixmap.height())
+                .flat_map(|y| (0..c.pixmap.width()).map(move |x| (x, y)))
+                .filter(|(x, y)| c.at(*x, *y).is_some_and(|p| p.3 > 128))
+                .map(|(x, _)| x)
+                .collect();
+            (xs.iter().min().unwrap() + xs.iter().max().unwrap()) as f64 / 2.0
+        };
+        assert!((middle(&two) - 2.0 * middle(&one)).abs() <= 3.0);
+    }
+
+    /// R6.6: a canvas goes on the screen at its top left's points in whole pixels, its own pixels'
+    /// size; at 1, where it is in points.
+    #[test]
+    fn a_canvas_goes_at_its_points_in_pixels() {
+        let two = Canvas::scaled(64, 108, Scale::new(2.0)).unwrap();
+        assert_eq!(
+            two.frame_at((1856.0, 972.0)),
+            Rect::new(3712.0, 1944.0, 128.0, 216.0)
+        );
+        let one = Canvas::new(64, 108).unwrap();
+        assert_eq!(
+            one.frame_at((1856.0, 972.0)),
+            Rect::new(1856.0, 972.0, 64.0, 108.0)
+        );
+        assert_eq!(one.transform(), Transform::identity());
     }
 }

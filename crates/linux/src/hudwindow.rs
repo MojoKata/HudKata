@@ -6,10 +6,11 @@
 use hudkata_core::geometry::Rect;
 use hudkata_core::id::HudId;
 use hudkata_core::rings::{QUARTER, Sector};
-use tiny_skia::{FilterQuality, IntSize, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{IntSize, Pixmap};
 
 use crate::draw::{self, Canvas, Fonts, NAVY, ORANGE, Rgba};
 use crate::panel::Panel;
+use crate::scale::Scale;
 use crate::x::{Error, X};
 
 /// HUD mode's quarter-disc and rings take this much of the display, from the corner.
@@ -43,10 +44,10 @@ pub fn hud_color(id: HudId) -> Rgba {
     Rgba(c.r, c.g, c.b, 255)
 }
 
-/// The idle tab, `w` by `h`: flush with the corner (rounded on its left), or by the Dock's
-/// equivalent (rounded all round).
-pub fn idle(w: f64, h: f64, flush: bool) -> Option<Canvas> {
-    let mut c = Canvas::new(w as u32, h as u32)?;
+/// The idle tab, `w` by `h` points, at `scale`: flush with the corner (rounded on its left), or by
+/// the Dock's equivalent (rounded all round).
+pub fn idle(w: f64, h: f64, flush: bool, scale: Scale) -> Option<Canvas> {
+    let mut c = Canvas::scaled(w as u32, h as u32, scale)?;
     let corners = if flush {
         [true, false, false, true]
     } else {
@@ -82,11 +83,16 @@ pub fn icon_pixmap(icon: &Icon) -> Option<Pixmap> {
 /// How much a sector under the mouse brightens, toward white (R10.3).
 pub const HOVER: f64 = 0.35;
 
-/// HUD mode: the quarter-disc and the rings, in a `DROPS`-square canvas whose bottom-right corner is
-/// the display's; the `hovered` sector brightened.
-pub fn mode(fonts: &mut Fonts, sectors: &[SectorView], hovered: Option<HudId>) -> Option<Canvas> {
+/// HUD mode: the quarter-disc and the rings, in a `DROPS`-square canvas (points, at `scale`) whose
+/// bottom-right corner is the display's; the `hovered` sector brightened.
+pub fn mode(
+    fonts: &mut Fonts,
+    sectors: &[SectorView],
+    hovered: Option<HudId>,
+    scale: Scale,
+) -> Option<Canvas> {
     let side = DROPS;
-    let mut c = Canvas::new(side as u32, side as u32)?;
+    let mut c = Canvas::scaled(side as u32, side as u32, scale)?;
     let (cx, cy) = (side, side);
     for v in sectors {
         let s = v.sector;
@@ -106,20 +112,9 @@ pub fn mode(fonts: &mut Fonts, sectors: &[SectorView], hovered: Option<HudId>) -
         if let (Some(icon), ((ix, iy), size)) = (&v.icon, s.icon())
             && let Some(p) = icon_pixmap(icon)
         {
-            let scale = (size / icon.w.max(icon.h) as f64) as f32;
+            let k = size / icon.w.max(icon.h) as f64;
             let (x, y) = (cx + ix - size / 2.0, cy - iy - size / 2.0);
-            let paint = PixmapPaint {
-                quality: FilterQuality::Bicubic,
-                ..PixmapPaint::default()
-            };
-            c.pixmap.draw_pixmap(
-                0,
-                0,
-                p.as_ref(),
-                &paint,
-                Transform::from_scale(scale, scale).post_translate(x as f32, y as f32),
-                None,
-            );
+            c.picture(&p, k, (x, y));
         }
         let (lx, ly) = s.label();
         c.text(
@@ -147,7 +142,7 @@ pub fn mode(fonts: &mut Fonts, sectors: &[SectorView], hovered: Option<HudId>) -
     Some(c)
 }
 
-/// The sector at `(x, y)`, in pixels from the canvas's top left, if one is there.
+/// The sector at `(x, y)`, in points from the canvas's top left, if one is there.
 pub fn sector_at(sectors: &[SectorView], x: f64, y: f64) -> Option<HudId> {
     sectors
         .iter()
@@ -155,29 +150,32 @@ pub fn sector_at(sectors: &[SectorView], x: f64, y: f64) -> Option<HudId> {
         .map(|v| v.id)
 }
 
-/// The HUD window, at its spot in the corner (R10.1).
+/// The HUD window, at its spot in the corner (R10.1), drawn at the desktop's scale (R6.6).
 pub struct HudWindow {
     panel: Panel,
     fonts: Fonts,
     spot: Rect,
     flush: bool,
+    scale: Scale,
 }
 
 impl HudWindow {
-    /// The HUD window at `spot` (pixels): flush with the corner, or not.
-    pub fn new(x: &X, spot: Rect, flush: bool) -> Result<Self, Error> {
+    /// The HUD window at `spot` (points), drawn at `scale`: flush with the corner, or not.
+    pub fn new(x: &X, spot: Rect, flush: bool, scale: Scale) -> Result<Self, Error> {
         Ok(Self {
-            panel: Panel::new(x, spot, true)?,
+            panel: Panel::new(x, scale.rect_pixels(spot), true)?,
             fonts: Fonts::new(),
             spot,
             flush,
+            scale,
         })
     }
 
-    /// Its spot in the corner, flush or not, from now on.
-    pub fn place(&mut self, spot: Rect, flush: bool) {
+    /// Its spot in the corner (points), flush or not, and its scale, from now on.
+    pub fn place(&mut self, spot: Rect, flush: bool, scale: Scale) {
         self.spot = spot;
         self.flush = flush;
+        self.scale = scale;
     }
 
     /// Its window.
@@ -185,10 +183,16 @@ impl HudWindow {
         self.panel.window
     }
 
+    /// The scale it is drawn at.
+    pub fn scale(&self) -> Scale {
+        self.scale
+    }
+
     /// Idle: the tab.
     pub fn idle(&mut self, x: &X) -> Result<(), Error> {
-        let c = idle(self.spot.w, self.spot.h, self.flush).ok_or("no canvas")?;
-        self.panel.place(x, self.spot)?;
+        let c = idle(self.spot.w, self.spot.h, self.flush, self.scale).ok_or("no canvas")?;
+        self.panel
+            .place(x, c.frame_at((self.spot.x, self.spot.y)))?;
         self.panel.show(x, &c)
     }
 
@@ -200,10 +204,10 @@ impl HudWindow {
         sectors: &[SectorView],
         hovered: Option<HudId>,
     ) -> Result<(), Error> {
-        let c = mode(&mut self.fonts, sectors, hovered).ok_or("no canvas")?;
+        let c = mode(&mut self.fonts, sectors, hovered, self.scale).ok_or("no canvas")?;
         let s = self.spot;
-        let frame = Rect::new(s.x + s.w - DROPS, s.y + s.h - DROPS, DROPS, DROPS);
-        self.panel.place(x, frame)?;
+        self.panel
+            .place(x, c.frame_at((s.x + s.w - DROPS, s.y + s.h - DROPS)))?;
         self.panel.show(x, &c)
     }
 }
@@ -219,7 +223,7 @@ mod tests {
 
     #[test]
     fn the_idle_tab_is_dark_with_a_clear_outside() {
-        let c = idle(64.0, 108.0, true).unwrap();
+        let c = idle(64.0, 108.0, true, Scale::ONE).unwrap();
         let inside = c.at(32, 80).unwrap();
         assert!(inside.0 < 60 && inside.3 > 200, "{inside:?}");
         // A rounded corner leaves its very corner clear.
@@ -241,7 +245,7 @@ mod tests {
                 icon: None,
             })
             .collect();
-        let c = mode(&mut fonts, &views, None).unwrap();
+        let c = mode(&mut fonts, &views, None, Scale::ONE).unwrap();
         for v in &views {
             // On the sector's middle, away from its id and the black lines.
             let (rm, am) = v.sector.middle();
@@ -267,7 +271,7 @@ mod tests {
             sector: s,
             icon: None,
         }];
-        let c = mode(&mut fonts, &views, Some(id('1'))).unwrap();
+        let c = mode(&mut fonts, &views, Some(id('1')), Scale::ONE).unwrap();
         let (_, am) = s.middle();
         let r = s.r0 + 5.0;
         let px = c.at((DROPS + r * am.cos()) as u32, (DROPS - r * am.sin()) as u32);
@@ -286,6 +290,7 @@ mod tests {
                 icon: None,
             }],
             None,
+            Scale::ONE,
         )
         .unwrap();
         let (lx, ly) = s.label();
@@ -298,5 +303,58 @@ mod tests {
             })
             .count();
         assert!(navy > 6, "{navy} navy pixels round the label");
+    }
+
+    /// R6.6: at 2, the idle tab is 128 x 216 pixels for its 64 x 108 points, drawn as at 1 with
+    /// twice the pixels: dark inside, its rounded corner clear, its flush corners square.
+    #[test]
+    fn at_two_the_idle_tab_is_128_by_216_pixels() {
+        let c = idle(64.0, 108.0, true, Scale::new(2.0)).unwrap();
+        assert_eq!((c.pixmap.width(), c.pixmap.height()), (128, 216));
+        assert_eq!(c.size(), (64.0, 108.0));
+        let inside = c.at(64, 160).unwrap();
+        assert!(inside.0 < 60 && inside.3 > 200, "{inside:?}");
+        assert_eq!(c.at(1, 1).unwrap().3, 0);
+        assert!(c.at(127, 0).unwrap().3 > 200);
+        // Its mark, orange, as at 1: about four times the pixels.
+        let orange = |c: &Canvas| {
+            (0..c.pixmap.height())
+                .flat_map(|y| (0..c.pixmap.width()).map(move |x| (x, y)))
+                .filter(|(x, y)| c.at(*x, *y).is_some_and(|p| p.0 > 200 && p.2 < 80))
+                .count()
+        };
+        let one = idle(64.0, 108.0, true, Scale::ONE).unwrap();
+        let (a, b) = (orange(&one), orange(&c));
+        assert!(a > 50 && b > a * 3 && b < a * 5, "{a} at 1, {b} at 2");
+    }
+
+    /// R6.6: at 2, HUD mode is `DROPS` points square in twice the pixels, each sector in its color
+    /// where its points are, and the navy disc too.
+    #[test]
+    fn at_two_hud_mode_draws_its_points_with_twice_the_pixels() {
+        let mut fonts = Fonts::new();
+        let views: Vec<SectorView> = [id('1'), id('2')]
+            .iter()
+            .zip(rings::layout(2))
+            .map(|(i, s)| SectorView {
+                id: *i,
+                sector: s,
+                icon: None,
+            })
+            .collect();
+        let c = mode(&mut fonts, &views, None, Scale::new(2.0)).unwrap();
+        let side = (DROPS * 2.0) as u32;
+        assert_eq!((c.pixmap.width(), c.pixmap.height()), (side, side));
+        for v in &views {
+            let (rm, am) = v.sector.middle();
+            let (x, y) = (
+                DROPS + (rm + 12.0) * am.cos(),
+                DROPS - (rm + 12.0) * am.sin(),
+            );
+            let px = c.at((x * 2.0) as u32, (y * 2.0) as u32);
+            assert_eq!(px, Some(hud_color(v.id)), "{}", v.id);
+        }
+        assert_eq!(c.at(side - 40, side - 140), Some(NAVY));
+        assert_eq!(c.at(10, 10).unwrap().3, 0);
     }
 }
