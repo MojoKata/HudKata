@@ -1,0 +1,7 @@
+# HudKata's HUDs end to end: known gaps under Muffin, Cinnamon's window manager (docs/process/testing.md,
+# `linux-wm`; crates/linux/src/known_gaps.rs): a check a line, its name, then " | " and why.
+# Each follows from the parking gap in its x11_calls list.
+its id slides it out, parked past the display, out of the taskbar | Muffin keeps a window wholly on the display, so it is never parked (the x11 calls' gap)
+Quit HudKata in its menu brings its window back into view | Muffin keeps a window wholly on the display, so it is never parked (the x11 calls' gap): it was never out of sight to come back from
+SIGTERM, as at logout, brings its window back into view | Muffin keeps a window wholly on the display, so it is never parked (the x11 calls' gap): it was never out of sight to come back from
+HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, written down | Muffin keeps a window wholly on the display, so it is never parked (the x11 calls' gap)
