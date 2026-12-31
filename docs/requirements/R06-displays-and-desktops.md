@@ -45,3 +45,10 @@ R6.5. **A display that goes away.** When a display is unplugged, its shown HUDs 
 of the main display, and its HUDs that are out of sight come in there next time. Plugged back in,
 the display has its HUDs again. A display the system still lists for a while after it has gone counts
 as gone: a window an app opens where it was is docked on the main display (the owner, Dec 28).
+
+R6.6. **The display's scale.** HudKata's own windows (the HUD window, HUD mode, the id picker, the
+rolodex, the menus, the frames and the notices) are the same size to the eye at the scale the
+desktop sets: on macOS, each display's backing scale; on Linux (X11), the desktop's scale, `Xft.dpi`
+over 96, as KDE, GNOME and Cinnamon set it, one for every display (none set, 1). They are drawn at
+it, crisp, not made larger: on a 2x desktop the HUD window is 64 x 108 points, 128 x 216 pixels.
+Window frames, the displays and the pointer are measured in those points (the owner, Dec 30).

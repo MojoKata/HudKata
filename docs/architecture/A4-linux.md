@@ -114,6 +114,22 @@ slide.
   over it, only as large as the stack can reach, which takes the keyboard with a grab, as the id
   picker does. Both are raised with HudKata's other windows over a desktop's panel mapped while it
   shows, highest of them.
+- **The display's scale** (R6.6, `crates/linux/src/scale.rs`, Dec 30): X11 has one scale for the
+  whole desktop, which KDE, GNOME and Cinnamon set as `Xft.dpi` among the root window's X resources
+  (`RESOURCE_MANAGER`, the text `xrdb` writes): the scale is it over 96, 1 when none is set (or one
+  under 96, past 4x, or not a number). The driver reads it as it starts and again when the resources
+  change, then tells the core the displays changed. The driver works in points, as the macOS one
+  does, so the core's sizes (the HUD window's 64 x 108, the rings, the menus) are the same to the
+  eye at any scale: what X gives in pixels (the displays and work area, window frames, the pointer,
+  a click's place) is divided by the scale as the driver reads it, and what the core gives (a
+  window's place and size, the HUD window's spot, a picture's place in the overlay, a frame, a menu,
+  the picker, a notice, the rolodex) is multiplied by it as it goes to X, all through `Scale`, whose
+  tests hold that pixels are points times the scale and come back the same. HudKata's own windows
+  are drawn at it, not made larger: a `Canvas` (`draw.rs`) is sized in points, its pixmap the scale's
+  pixels a point, its shapes drawn through that transform and its text shaped at its size in pixels,
+  so at 2x each is as crisp as at 1x; the rolodex's cards' looks are made their size in pixels. At
+  1 every conversion is the value itself. The Settings window, egui's on winit, reads `Xft.dpi`
+  itself. (KDE's "Force fonts DPI" also sets `Xft.dpi`, and HudKata takes it as the scale too.)
 - **Full screen** (R6.4, `cover` in `crates/linux/src/driver.rs`, Dec 23): a display has an app
   in full screen when KWin has one of its windows so (`_NET_WM_STATE_FULLSCREEN`) on the desktop the
   user is on (its frame mapped), not minimized, its frame filling the display; the front-most of
