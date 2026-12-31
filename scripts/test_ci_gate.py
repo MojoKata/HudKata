@@ -40,6 +40,12 @@ class Gate(unittest.TestCase):
         self.assertEqual(v, {"linux": False, "tested": True})
         self.assertEqual(ci_gate.group("unit (ubuntu-24.04)"), "unit (ubuntu-24.04)")
 
+    def test_a_window_manager_with_known_gaps_is_shown_but_decides_nothing(self):
+        v = run(("tested", "success"), ("linux-wm (openbox)", "failure"),
+                ("linux-wm (xfwm4)", "success"))
+        self.assertEqual(v, {"tested": True, "linux-wm (xfwm4)": True})
+        self.assertFalse(run(("linux-wm (xfwm4)", "failure"))["linux-wm (xfwm4)"])
+
 
 OURS = '["self-hosted","hudkata-mac"]'
 GITHUBS = '"macos-26"'

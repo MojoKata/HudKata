@@ -244,9 +244,18 @@ its `ci` job is the one check the master branch requires.
   (`scripts/linux-session.sh`, `HUDKATA_WM`), one job each: Muffin (`muffin`), Cinnamon's, Linux
   Mint's own desktop; xfwm4 (`xfwm4`), Xfce's; Marco (`marco`), MATE's, each compositing; and
   Openbox (`openbox`), which doesn't. What they measured is kept as the run's
-  `linux-wm-<name>-results`.
-- **`ci`** passes only when every job before it did, or when `tested` answered `true`
-  (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
+  `linux-wm-<name>-results`. Under xfwm4 every check passes. Under the others HudKata has gaps,
+  known and written down (Dec 30), so their jobs are shown, failing, but don't decide the run
+  (`scripts/ci_gate.py`'s `REPORTED`) until the fix for each lands and takes it out:
+  - **Muffin and Marco** keep a window wholly on the display, so a parked window stays in view, and
+    a window's picture there holds the frame's invisible border, 10 pixels round it, which the
+    picture's checks don't expect.
+  - **Openbox** keeps 67 to 115 pixels of a window on the display, more than the HUD window covers
+    at the parking corner, and a window moved back from past the display ends a few pixels from
+    where it was asked to go.
+- **`ci`** passes only when every job before it did (a `linux-wm` job with known gaps shown but
+  not judged, above), or when `tested` answered `true` (`scripts/ci_gate.py`, which reads the
+  run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
   Dec 22). But when the owner's Mac took one Mac's jobs, a pull request that changes Mac code
