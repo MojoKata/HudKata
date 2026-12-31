@@ -290,6 +290,11 @@ pub struct LinuxDriver {
     withdrawn: HashMap<XWindow, bool>,
     /// The withdrawn window HudKata is mapping back itself, while it does: its map isn't its app's.
     mapping_back: Option<XWindow>,
+    /// Whether the window manager keeps a parked window in view (R5.2), found with a window of
+    /// HudKata's own as it started ([`crate::withdraw::parked_in_view`]), and the window manager's
+    /// check window it was found under, to find it again when that changes.
+    parked_in_view: Option<bool>,
+    wm_check: Option<XWindow>,
     pictures: HashMap<u64, Pic>,
     next_picture: u64,
     /// Each HUD's overlay, by its layer, kept while it lasts: so several move at once (R4.10).
@@ -377,7 +382,7 @@ impl LinuxDriver {
         let active = x.active();
         let scale = Scale::read(&x);
         println!("HudKata: the desktop's scale is {}", scale.factor());
-        Ok(Self {
+        let mut driver = Self {
             x,
             scale,
             keys,
@@ -387,6 +392,8 @@ impl LinuxDriver {
             watched: HashMap::new(),
             withdrawn: HashMap::new(),
             mapping_back: None,
+            parked_in_view: None,
+            wm_check: None,
             pictures: HashMap::new(),
             next_picture: 0,
             overlays: HashMap::new(),
@@ -423,7 +430,35 @@ impl LinuxDriver {
             entries: Default::default(),
             launched: Vec::new(),
             quit: false,
-        })
+        };
+        driver.find_parking();
+        Ok(driver)
+    }
+
+    /// Whether the window manager keeps a parked window in view, found with a window of HudKata's own
+    /// (R5.2, [`crate::withdraw::parked_in_view`]): as HudKata starts, and again whenever the window
+    /// manager is replaced (its `_NET_SUPPORTING_WM_CHECK` another window), so no app's window ever
+    /// shows at the corner. Not found, the core looks at the first window it parks instead.
+    fn find_parking(&mut self) {
+        let check = self.x.wm_check();
+        if check.is_none() || (check == self.wm_check && self.parked_in_view.is_some()) {
+            return;
+        }
+        self.wm_check = check;
+        let t0 = Instant::now();
+        self.parked_in_view = crate::withdraw::parked_in_view(&self.x, self.scale);
+        let ms = t0.elapsed().as_millis();
+        match self.parked_in_view {
+            Some(true) => println!(
+                "HudKata: the window manager keeps a parked window in view: HUDs' windows are withdrawn ({ms} ms to find)"
+            ),
+            Some(false) => println!(
+                "HudKata: the window manager lets a parked window go: HUDs' windows are moved ({ms} ms to find)"
+            ),
+            None => println!(
+                "HudKata: the window manager's way with a parked window not found ({ms} ms): the first window parked is looked at"
+            ),
+        }
     }
 
     /// The X session.
@@ -833,6 +868,13 @@ impl LinuxDriver {
             XEvent::DestroyNotify(d) if self.withdrawn.contains_key(&d.window) => {
                 self.withdrawn.remove(&d.window);
                 return vec![Event::Closed(Self::reference(d.window))];
+            }
+            // The window manager replaced: its way with a parked window found again (R5.2).
+            XEvent::PropertyNotify(p)
+                if p.window == self.x.root && p.atom == self.x.atoms._NET_SUPPORTING_WM_CHECK =>
+            {
+                self.find_parking();
+                return vec![];
             }
             // A window withdrawn, mapped again by its app, not by HudKata: moved, as the core takes a
             // parked window the system moves, to withdraw it again once still (R5.2). One mapped
@@ -1537,6 +1579,9 @@ impl Driver for LinuxDriver {
     }
     fn can_withdraw(&self) -> bool {
         true
+    }
+    fn parked_in_view(&self) -> Option<bool> {
+        self.parked_in_view
     }
     /// ICCCM 4.1.4 (`crate::withdraw`): its live pictures made stills first, as it will draw no
     /// more; its frame, which the window manager destroys as it lets it go, no longer watched, nor

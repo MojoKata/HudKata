@@ -439,6 +439,169 @@ pub fn map_back(x: &X, c: Window, frame: Rect) -> Result<bool, Error> {
     Ok(managed)
 }
 
+/// Where `w`'s frame is kept once moved to `to` (pixels): there, or, the window manager keeping it
+/// elsewhere, once it has been still a while (KWin moves a window a moment after it's asked);
+/// waited for 2 s at most.
+pub fn kept_at(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
+    let from = x.frame(w);
+    let end = Instant::now() + Duration::from_secs(2);
+    let (mut last, mut still) = (None, 0);
+    while Instant::now() < end {
+        let now = x.frame(w);
+        still = if now == last { still + 1 } else { 0 };
+        last = now;
+        let there = now.is_some_and(|f| {
+            (f.x - f64::from(to.0)).abs() <= 1.0 && (f.y - f64::from(to.1)).abs() <= 1.0
+        });
+        if there || (now != from && still >= 6) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    last
+}
+
+/// How long the window manager is given to manage HudKata's test window ([`parked_in_view`]).
+pub const MANAGE: Duration = Duration::from_secs(5);
+
+/// The test window's size, in points: a typical app window's, so the window manager treats it as
+/// it would an app's.
+const TEST_SIZE: (f64, f64) = (400.0, 300.0);
+
+/// Whether the window manager keeps a parked window in view, more of it than the HUD window covers
+/// (R5.2, the core's `places::shows_past_hud_window`), found with a window of HudKata's own, so no
+/// app's window ever shows at the corner: a normal window, 400 by 300 points, undecorated
+/// (`_MOTIF_WM_HINTS`), out of the taskbar and the pager, taking no input or focus, and clear where a
+/// compositor runs (a 32-bit visual cleared to nothing, and `_NET_WM_WINDOW_OPACITY` 0; under
+/// Openbox, which has none, it shows a moment, at the corner). It's mapped at the display's
+/// bottom-right corner, waited for until managed ([`MANAGE`]), moved past the parking corner as a
+/// HUD's window is, waited for until its frame settles there or where the window manager keeps it,
+/// measured, and destroyed. None: it was never managed, or its frame couldn't be read.
+pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Option<bool> {
+    use x11rb::protocol::shape::{self, ConnectionExt as _};
+    use x11rb::protocol::xproto::{ClipOrdering, ColormapAlloc, CreateWindowAux, WindowClass};
+    let displays = crate::driver::displays(x, scale);
+    let corner = hudkata_core::places::parking_corner(&displays);
+    let at = (
+        scale.pixels(corner.0).round() as i32,
+        scale.pixels(corner.1).round() as i32,
+    );
+    let size = (
+        scale.pixels(TEST_SIZE.0).round() as u16,
+        scale.pixels(TEST_SIZE.1).round() as u16,
+    );
+    let start = (at.0 - i32::from(size.0), at.1 - i32::from(size.1));
+    let w = x.conn.generate_id().ok()?;
+    // Clear where a compositor runs: a 32-bit visual, its colormap freed with it.
+    let argb = x.argb_visual();
+    let colormap = match argb {
+        Some(v) => {
+            let c = x.conn.generate_id().ok()?;
+            x.conn
+                .create_colormap(ColormapAlloc::NONE, c, x.root, v)
+                .ok()?;
+            Some(c)
+        }
+        None => None,
+    };
+    let mut aux = CreateWindowAux::new().background_pixel(0).border_pixel(0);
+    if let Some(c) = colormap {
+        aux = aux.colormap(c);
+    }
+    let made = x.conn.create_window(
+        if argb.is_some() { 32 } else { 0 },
+        w,
+        x.root,
+        start.0 as i16,
+        start.1 as i16,
+        size.0,
+        size.1,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        argb.unwrap_or(0),
+        &aux,
+    );
+    let answer = made.ok().and_then(|_| {
+        let a = &x.atoms;
+        let set = |prop: u32, kind: u32, v: &[u32]| {
+            let _ = x
+                .conn
+                .change_property32(PropMode::REPLACE, w, prop, kind, v);
+        };
+        // Undecorated; a normal window; out of the taskbar, the pager and the switcher; clear; not
+        // to be given the focus (no input, no user time); placed where it's asked.
+        set(a._MOTIF_WM_HINTS, a._MOTIF_WM_HINTS, &[2, 0, 0, 0, 0]);
+        set(
+            a._NET_WM_WINDOW_TYPE,
+            AtomEnum::ATOM.into(),
+            &[a._NET_WM_WINDOW_TYPE_NORMAL],
+        );
+        set(
+            a._NET_WM_STATE,
+            AtomEnum::ATOM.into(),
+            &[
+                a._NET_WM_STATE_SKIP_TASKBAR,
+                a._NET_WM_STATE_SKIP_PAGER,
+                a._KDE_NET_WM_STATE_SKIP_SWITCHER,
+            ],
+        );
+        set(a._NET_WM_WINDOW_OPACITY, AtomEnum::CARDINAL.into(), &[0]);
+        set(a._NET_WM_USER_TIME, AtomEnum::CARDINAL.into(), &[0]);
+        set(
+            AtomEnum::WM_HINTS.into(),
+            AtomEnum::WM_HINTS.into(),
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        set(
+            AtomEnum::WM_NORMAL_HINTS.into(),
+            AtomEnum::WM_SIZE_HINTS.into(),
+            &placed(None, start),
+        );
+        let _ = x.conn.change_property8(
+            PropMode::REPLACE,
+            w,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            b"HudKata",
+        );
+        let _ = x.conn.change_property8(
+            PropMode::REPLACE,
+            w,
+            AtomEnum::WM_CLASS,
+            AtomEnum::STRING,
+            b"hudkata\0HudKata\0",
+        );
+        let _ = x.conn.shape_rectangles(
+            shape::SO::SET,
+            shape::SK::INPUT,
+            ClipOrdering::UNSORTED,
+            w,
+            0,
+            0,
+            &[],
+        );
+        x.conn.map_window(w).ok()?;
+        x.conn.flush().ok()?;
+        if !until(MANAGE, || managed(x, w)) {
+            return None;
+        }
+        // Where the window manager first put it, once it's still there.
+        let _ = kept_at(x, w, start);
+        x.move_to(w, at.0, at.1).ok()?;
+        let kept = kept_at(x, w, at)?;
+        Some(hudkata_core::places::shows_past_hud_window(
+            &displays,
+            scale.rect_points(kept),
+        ))
+    });
+    let _ = x.conn.destroy_window(w);
+    if let Some(c) = colormap {
+        let _ = x.conn.free_colormap(c);
+    }
+    let _ = x.conn.flush();
+    answer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

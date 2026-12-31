@@ -771,11 +771,60 @@ mod linux {
         // withdrawn; again, back in.
         sleep(600);
         activate(&x, w);
+        // Its frame watched from a connection of the test's own as it goes: HudKata's first park.
+        let watcher = X::connect().ok();
+        let top = x.top_level(w);
+        let docked_at = top
+            .and_then(|t| x.frame(t))
+            .map(|f| (f.x as i16, f.y as i16));
+        if let (Some(v), Some(t)) = (&watcher, top) {
+            use x11rb::protocol::xproto::{
+                ChangeWindowAttributesAux, ConnectionExt as _, EventMask,
+            };
+            let _ = v.conn.change_window_attributes(
+                t,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+            );
+            let _ = v.conn.get_input_focus().map(|c| c.reply());
+        }
         prefix(&x);
         let opened = run.mode(true);
         tap(&x, ONE);
         let out =
             run.until(|r| r.hud("1")["shown"] == false) && run.until(|r| out_of_sight(r, &x, w));
+        // R5.2: where HudKata found as it started, with a window of its own, that the window
+        // manager keeps a parked window in view, this first park withdraws it at once: its frame
+        // never moved toward the corner first, and no first window looked at.
+        if run.state()["parkedInView"] == true {
+            use x11rb::connection::Connection as _;
+            use x11rb::protocol::Event as XEvent;
+            let mut moves = Vec::new();
+            if let (Some(v), Some(t)) = (&watcher, top) {
+                while let Ok(Some(e)) = v.conn.poll_for_event() {
+                    if let XEvent::ConfigureNotify(c) = e
+                        && c.window == t
+                        && docked_at.is_some_and(|d| (c.x, c.y) != d)
+                    {
+                        moves.push((c.x, c.y));
+                    }
+                }
+            }
+            let looked = run.state()["events"].as_array().is_some_and(|e| {
+                e.iter()
+                    .filter_map(Value::as_str)
+                    .any(|n| n.contains("it shows past the HUD window"))
+            });
+            run.check(
+                "its first park, where a parked window is withdrawn, withdraws it at once, never moved to the corner",
+                out && run.hud("1")["away"] == "Withdrawn"
+                    && watcher.is_some()
+                    && docked_at.is_some()
+                    && moves.is_empty()
+                    && !looked,
+                json!({ "moved to": moves, "docked at": docked_at, "looked at first": looked, "hud": run.hud("1") }),
+            );
+        }
+        drop(watcher);
         let a = &x.atoms;
         run.check(
             "its id slides it out, parked past the display, out of the taskbar",

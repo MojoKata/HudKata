@@ -602,6 +602,22 @@ mod linux {
         };
         let (sw, sh) = (x.size.0 as f64, x.size.1 as f64);
         run.measure("the display", json!([sw, sh]));
+        // R5.2, A4.1: the window manager's way with a parked window, found as the driver finds it,
+        // with a window of HudKata's own, before any app's: moved under KWin and xfwm4, withdrawn
+        // under Muffin, Marco and Openbox (scripts/linux-session.sh's HUDKATA_WM, KWin when unset).
+        let wm = std::env::var("HUDKATA_WM").unwrap_or_else(|_| "kwin".into());
+        let started = Instant::now();
+        let parked_in_view = withdraw::parked_in_view(&x, Scale::ONE);
+        let want = match wm.as_str() {
+            "kwin" | "xfwm4" => Some(false),
+            "muffin" | "marco" | "openbox" => Some(true),
+            _ => None,
+        };
+        run.check(
+            "the window manager's way with a parked window, found with a window of HudKata's own: moved under KWin and xfwm4, withdrawn under Muffin, Marco and Openbox",
+            parked_in_view.is_some() && want.is_none_or(|w| parked_in_view == Some(w)),
+            json!({ "window manager": wm, "withdrawn": parked_in_view, "ms": started.elapsed().as_millis() as u64 }),
+        );
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         let kwrite = open("kwrite", &[note.to_str().unwrap()]).expect("KWrite starts");
@@ -886,7 +902,16 @@ mod linux {
                     json!({ "frames": m.positions.len(), "mean ms": mean, "longest ms": worst,
                             "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()) })
                 };
-                let out = slide::slide_out(&x, &mut overlay, w, shown, Edge::Top, area, duration);
+                let out = slide::slide_out(
+                    &x,
+                    &mut overlay,
+                    w,
+                    shown,
+                    Edge::Top,
+                    area,
+                    duration,
+                    parked_in_view,
+                );
                 match &out {
                     Ok((m, _)) => {
                         run.check(

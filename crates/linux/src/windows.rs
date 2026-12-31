@@ -27,6 +27,19 @@ impl X {
         self.cardinals(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)
     }
 
+    /// The window manager's own check window (`_NET_SUPPORTING_WM_CHECK`): another, the window
+    /// manager was replaced; none, none says it runs.
+    pub fn wm_check(&self) -> Option<Window> {
+        self.cardinals(
+            self.root,
+            self.atoms._NET_SUPPORTING_WM_CHECK,
+            AtomEnum::WINDOW,
+        )
+        .first()
+        .copied()
+        .filter(|w| *w != 0)
+    }
+
     /// The client windows, bottom to top, as the window manager stacks them.
     pub fn stacking(&self) -> Vec<Window> {
         self.cardinals(

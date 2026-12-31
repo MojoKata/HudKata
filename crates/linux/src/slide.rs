@@ -95,31 +95,13 @@ pub enum Away {
     },
 }
 
-/// Where `w`'s frame is kept once moved to `to`: there, or, the window manager keeping it elsewhere,
-/// once it has been still a while (KWin moves it a moment after it's asked); waited for 2 s at most.
-fn kept_at(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
-    let from = x.frame(w);
-    let end = Instant::now() + Duration::from_secs(2);
-    let (mut last, mut still) = (None, 0);
-    while Instant::now() < end {
-        let now = x.frame(w);
-        still = if now == last { still + 1 } else { 0 };
-        last = now;
-        let there = now.is_some_and(|f| {
-            (f.x - f64::from(to.0)).abs() <= 1.0 && (f.y - f64::from(to.1)).abs() <= 1.0
-        });
-        if there || (now != from && still >= 6) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    last
-}
-
 /// Slides `w`, shown at `shown`, out of `edge` of `area` (pixels): its picture shown where it is,
-/// the window parked, the picture slid past the edge, the overlay taken away. Parked where the window
-/// manager keeps more of it in view than the HUD window covers, it's withdrawn, as the core does
-/// (R5.2, A4.1), a still of it taken first.
+/// the window parked, the picture slid past the edge, the overlay taken away. Where the window
+/// manager keeps a parked window in view, more of it than the HUD window covers, it's withdrawn, as
+/// the core does (R5.2, A4.1), a still of it taken first: at once, where `parked_in_view`, the
+/// driver's answer ([`crate::withdraw::parked_in_view`]), says so; that not known, moved first, then
+/// looked at.
+#[allow(clippy::too_many_arguments)]
 pub fn slide_out(
     x: &X,
     overlay: &mut Overlay,
@@ -128,15 +110,24 @@ pub fn slide_out(
     edge: Edge,
     area: Rect,
     duration: SlideDuration,
+    parked_in_view: Option<bool>,
 ) -> Result<(Measured, Away), Error> {
     let top = x.top_level(w).ok_or("no top-level window")?;
     overlay.show(x, top, shown)?;
     sync(x)?;
     let (px, py) = parked(x, shown);
-    x.move_to(w, px, py)?;
-    let kept = kept_at(x, w, (px, py));
     let displays = crate::driver::displays(x, crate::scale::Scale::ONE);
-    let away = if kept.is_some_and(|f| hudkata_core::places::shows_past_hud_window(&displays, f)) {
+    let (kept, withdraws) = match parked_in_view {
+        Some(true) => (None, true),
+        answer => {
+            x.move_to(w, px, py)?;
+            let kept = crate::withdraw::kept_at(x, w, (px, py));
+            let shows =
+                kept.is_some_and(|f| hudkata_core::places::shows_past_hud_window(&displays, f));
+            (kept, answer.is_none() && shows)
+        }
+    };
+    let away = if withdraws {
         let still = crate::overlay::hold_still(x, top)?;
         // Not withdrawn, the still goes: nothing would let it go.
         let (let_go, saved) = crate::withdraw::withdraw(x, w, shown).inspect_err(|_| {
