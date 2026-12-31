@@ -5171,7 +5171,7 @@ fn way_now(m: &Manager<Fake>, c: char) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-/// R5.2, A4.1, R2.7: the first window parked that the window manager keeps in view, more of it than
+/// R5.2, R2.7: the first window parked that the window manager keeps in view, more of it than
 /// the HUD window covers, is moved, then withdrawn, written down so first; its picture, live as it
 /// slid out, is a still from then, and its slide in, which maps it back where it showed, uses it;
 /// back, it is crossed off. Every window after is withdrawn at once, never moved first, its picture
@@ -5242,7 +5242,7 @@ fn a_window_kept_in_view_when_parked_is_withdrawn_then_every_one_at_once() {
     assert_eq!(picture_way(&m, '1'), Some(Way::Still), "taken as a still");
 }
 
-/// R5.2, A4.1: where the window manager lets a parked window go wholly past the displays (KWin), it
+/// R5.2: where the window manager lets a parked window go wholly past the displays (KWin), it
 /// is never withdrawn, and slides by its live picture. (What the HUD window covers, as xfwm4 keeps
 /// it, is `places`' to say.)
 #[test]
@@ -5264,7 +5264,7 @@ fn a_window_parked_past_the_displays_is_never_withdrawn() {
     assert_eq!(way_now(&m, '1'), "live");
 }
 
-/// R5.2, A4.1: on macOS, which can't withdraw a window, a parked one is never withdrawn, whatever
+/// R5.2: on macOS, which can't withdraw a window, a parked one is never withdrawn, whatever
 /// the system keeps of it in view.
 #[test]
 fn on_macos_a_parked_window_is_never_withdrawn() {
@@ -5280,7 +5280,7 @@ fn on_macos_a_parked_window_is_never_withdrawn() {
     assert_eq!(way_now(&m, '1'), "live");
 }
 
-/// R7.3, A4.1: quitting maps a withdrawn window back where it showed, crossed off.
+/// R7.3: quitting maps a withdrawn window back where it showed, crossed off.
 #[test]
 fn quitting_maps_a_withdrawn_window_back() {
     let (mut m, note, _) = keeping();
@@ -5298,7 +5298,7 @@ fn quitting_maps_a_withdrawn_window_back() {
     assert!(away(&m).is_empty() && m.driver().quit);
 }
 
-/// R2.5, A4.1: given back while withdrawn, a window is mapped back, then at the frame it had before
+/// R2.5: given back while withdrawn, a window is mapped back, then at the frame it had before
 /// it was bound.
 #[test]
 fn a_withdrawn_window_given_back_is_mapped_back() {
@@ -5311,7 +5311,7 @@ fn a_withdrawn_window_given_back_is_mapped_back() {
     assert!(m.huds().is_empty() && away(&m).is_empty());
 }
 
-/// R2.7, A4.1: a window that closes while withdrawn is crossed off.
+/// R2.7: a window that closes while withdrawn is crossed off.
 #[test]
 fn a_withdrawn_window_that_closes_is_crossed_off() {
     let (mut m, note, _) = keeping();
@@ -5323,7 +5323,7 @@ fn a_withdrawn_window_that_closes_is_crossed_off() {
     assert!(away(&m).is_empty() && hud(&m, '1').window.is_none());
 }
 
-/// R4.6, A4.1: turned back as it slides out, withdrawn already, a window is mapped back as it
+/// R4.6, R5.2: turned back as it slides out, withdrawn already, a window is mapped back as it
 /// arrives in.
 #[test]
 fn a_withdrawn_window_turned_back_is_mapped_back() {
@@ -5341,7 +5341,7 @@ fn a_withdrawn_window_turned_back_is_mapped_back() {
     assert!(!m.driver().withdrawn.contains(&note) && away(&m).is_empty());
 }
 
-/// R2.7, A4.1: HudKata crashed with a window withdrawn (the X server maps it back as it dies, or
+/// R2.7: HudKata crashed with a window withdrawn (the X server maps it back as it dies, or
 /// not); started again with no HUDs kept, the list alone maps it back where it showed, what
 /// withdrawing it changed put back, and the list is empty.
 #[test]
@@ -5371,7 +5371,7 @@ fn after_a_crash_the_list_alone_maps_a_withdrawn_window_back() {
     );
 }
 
-/// R2.7, R2.8, A4.1: with its HUD kept, started again, a withdrawn window is mapped back first; its
+/// R2.7, R2.8, R5.2: with its HUD kept, started again, a withdrawn window is mapped back first; its
 /// HUD then takes it out of sight again, a new session finding again, by what the window manager
 /// does, that a parked window is withdrawn.
 #[test]
@@ -5401,7 +5401,7 @@ fn after_a_crash_a_withdrawn_window_is_mapped_back_then_withdrawn_again() {
     );
 }
 
-/// R2.7, A4.1: what a start does with each withdrawn window left: its app gone, skipped; its window
+/// R2.7: what a start does with each withdrawn window left: its app gone, skipped; its window
 /// gone, skipped; still there, mapped back where it showed, or, its frame unknown, made to be seen
 /// on the main display; mapped back already (the X server's doing), put back where it showed all
 /// the same.

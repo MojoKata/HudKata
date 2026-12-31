@@ -35,6 +35,8 @@ mod atoms {
             _NET_SUPPORTING_WM_CHECK,
             _KDE_NET_WM_DESKTOP_FILE,
             _GTK_APPLICATION_ID,
+            _NET_WM_DESKTOP,
+            _HUDKATA_WITHDRAWN,
             WM_CHANGE_STATE,
             WM_STATE,
             UTF8_STRING,

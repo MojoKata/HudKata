@@ -310,7 +310,7 @@ mod tests {
         assert!(read_out_of_sight("not json").is_empty());
     }
 
-    /// R2.7, A4.1: a window withdrawn is written down so, and only one withdrawn: a list written
+    /// R2.7: a window withdrawn is written down so, and only one withdrawn: a list written
     /// before withdrawing was a way, without the field, reads as no window withdrawn.
     #[test]
     fn a_withdrawn_window_is_written_down_so() {

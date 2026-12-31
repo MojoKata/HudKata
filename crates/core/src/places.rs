@@ -328,7 +328,7 @@ mod tests {
         );
     }
 
-    /// R5.2, R5.6, A4.1: a parked window shows more than the HUD window covers when some part of it
+    /// R5.2, R5.6: a parked window shows more than the HUD window covers when some part of it
     /// on a display lies outside the HUD window's rectangle at the parking corner, measured as each
     /// window manager keeps it there: KWin lets it go wholly past, xfwm4 keeps 29 pixels, Openbox
     /// 115 by 67, Muffin and Marco all of it.

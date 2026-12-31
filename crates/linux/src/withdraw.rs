@@ -1,0 +1,580 @@
+//! Withdrawing a window (A4.1, R5.2): where the window manager keeps a parked window in view, more
+//! of it than the HUD window covers (Muffin, Marco, Openbox), HudKata takes it out of sight as its
+//! own app would (ICCCM 4.1.4): unmapped, with a synthetic `UnmapNotify` to the root, so the window
+//! manager lets it go. Every window manager measured did within about 50 ms.
+//!
+//! What the window manager forgets, and what bringing the window back needs, is written on the
+//! window as it's withdrawn, so a HudKata that dies leaves it right:
+//!
+//! - its states and workspace (`_NET_WM_STATE`, `_NET_WM_DESKTOP`), which every window manager
+//!   takes off a window it lets go, and reads again as it maps one (EWMH);
+//! - its place, in its size hints (`WM_NORMAL_HINTS`), as the user's (`USPosition`), which ICCCM
+//!   has a window manager keep, in the terms of the window's own gravity (ICCCM 4.1.2.3), so its
+//!   frame lands where it showed: Qt's windows (static gravity) put their client at the point, GTK's
+//!   and the browsers' (north-west) their frame's corner;
+//! - a mark (`_HUDKATA_WITHDRAWN`, [`Mark`]): its frame's extents as it showed, and its app's own
+//!   size hints, which are put back once it's mapped again ([`put_back`]).
+//!
+//! The window is also put in HudKata's save-set (`ChangeSaveSet`): should HudKata's connection
+//! close, even by SIGKILL, the X server maps the window again by itself, and its window manager
+//! puts it where HudKata set; a later start finds it by its mark (R2.7).
+//!
+//! Each step is a call of its own ([`Withdrawing`], [`start_map_back`]), so the driver reads X's
+//! events while it waits on one; [`withdraw`] and [`map_back`] do them all, for the tests.
+
+use std::time::{Duration, Instant};
+
+use hudkata_core::geometry::Rect;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{
+    AtomEnum, ConfigureWindowAux, ConnectionExt as _, EventMask, MapState, PropMode, SetMode,
+    UNMAP_NOTIFY_EVENT, UnmapNotifyEvent, Window,
+};
+use x11rb::wrapper::ConnectionExt as _;
+
+use crate::x::{Error, X};
+
+/// How long the window manager is given to let a window go, and to manage one mapped again: far
+/// past the 50 ms each took in CI.
+pub const LET_GO: Duration = Duration::from_secs(2);
+/// How long a window mapped again is given for its frame to be where it was asked to go.
+pub const THERE: Duration = Duration::from_millis(500);
+
+/// `WM_SIZE_HINTS`' flags (ICCCM 4.1.2.3): the user set its place; its gravity is given.
+const US_POSITION: u32 = 1;
+const P_WIN_GRAVITY: u32 = 1 << 9;
+/// `WM_SIZE_HINTS`' length, in 32-bit values, and where its gravity is.
+const HINTS: usize = 18;
+const GRAVITY_AT: usize = 17;
+
+/// The window gravities (X's `WINGRAVITY`): north-west, ICCCM's default, and static.
+pub const NORTH_WEST: u32 = 1;
+/// The static gravity: the client stays where it is, its frame round it.
+pub const STATIC: u32 = 10;
+
+/// A window's gravity, from its size hints (`win_gravity`, when `PWinGravity` says it's given): any
+/// of north-west (1) to south-east (9), or static (10); none given, or one that isn't, north-west.
+pub fn gravity(hints: Option<&[u32]>) -> u32 {
+    hints
+        .filter(|h| h.first().is_some_and(|f| f & P_WIN_GRAVITY != 0))
+        .and_then(|h| h.get(GRAVITY_AT).copied())
+        .filter(|g| (1..=STATIC).contains(g))
+        .unwrap_or(NORTH_WEST)
+}
+
+/// Where a gravity's reference point is along each side, in halves of the side (0, 1 or 2): across,
+/// then down. None, static, which has none.
+fn halves(gravity: u32) -> Option<(i32, i32)> {
+    let g = gravity.clamp(1, STATIC) as i32;
+    (g != STATIC as i32).then(|| ((g - 1) % 3, (g - 1) / 3))
+}
+
+/// Where a withdrawn window's client goes (its outer border's top left, as X places a window), for
+/// its window manager to put its frame's top left at `frame`, by ICCCM 4.1.2.3: the frame's
+/// reference point, by `gravity`, where the client's is; static, the client's inside where the
+/// frame holds it. `extents` are the frame's decorations round the client (left, right, top,
+/// bottom), and `border` the client's own border's width, in pixels. A center's half is rounded
+/// as integers are, toward zero, as in [`frame_at`].
+pub fn client_at(frame: (i32, i32), extents: [u32; 4], border: u32, gravity: u32) -> (i32, i32) {
+    let [l, r, t, b] = extents.map(|e| e as i32);
+    let bw = border as i32;
+    match halves(gravity) {
+        None => (frame.0 + l - bw, frame.1 + t - bw),
+        Some((ax, ay)) => {
+            let (dw, dh) = (l + r - 2 * bw, t + b - 2 * bw);
+            (frame.0 + ax * dw / 2, frame.1 + ay * dh / 2)
+        }
+    }
+}
+
+/// Where a window manager puts the frame of a client at `client` (ICCCM 4.1.2.3), its top left: the
+/// other way from [`client_at`], as the tests check it.
+pub fn frame_at(client: (i32, i32), extents: [u32; 4], border: u32, gravity: u32) -> (i32, i32) {
+    let [l, r, t, b] = extents.map(|e| e as i32);
+    let bw = border as i32;
+    match halves(gravity) {
+        None => (client.0 - l + bw, client.1 - t + bw),
+        Some((ax, ay)) => {
+            let (dw, dh) = (l + r - 2 * bw, t + b - 2 * bw);
+            (client.0 - ax * dw / 2, client.1 - ay * dh / 2)
+        }
+    }
+}
+
+/// The size hints a withdrawn window carries: its app's own (none, all zero), saying the user put it
+/// at `at` (`USPosition`, and the place in the old fields that some window managers read), its
+/// gravity and the rest as its app had them.
+pub fn placed(hints: Option<&[u32]>, at: (i32, i32)) -> Vec<u32> {
+    let mut h = hints.map(<[u32]>::to_vec).unwrap_or_default();
+    h.resize(HINTS.max(h.len()), 0);
+    h[0] |= US_POSITION;
+    h[1] = at.0 as u32;
+    h[2] = at.1 as u32;
+    h
+}
+
+/// What a withdrawn window carries for HudKata (`_HUDKATA_WITHDRAWN`), so that any HudKata, this one
+/// or a later one, can map it back as it showed and put back what it changed: its frame's extents as
+/// it showed, and its app's own size hints (none, it had none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    /// The frame's decorations round the client as it showed: left, right, top, bottom, in pixels.
+    pub extents: [u32; 4],
+    /// Its app's own `WM_NORMAL_HINTS`; none, it had none.
+    pub hints: Option<Vec<u32>>,
+}
+
+impl Mark {
+    /// Its version, first in the property, so a later HudKata knows what it reads.
+    const VERSION: u32 = 1;
+
+    /// As the property holds it: its version, the four extents, whether the app had size hints,
+    /// then those.
+    pub fn encode(&self) -> Vec<u32> {
+        let mut v = vec![Self::VERSION];
+        v.extend(self.extents);
+        v.push(u32::from(self.hints.is_some()));
+        v.extend(self.hints.iter().flatten());
+        v
+    }
+
+    /// The mark a property holds; none, it holds none this HudKata reads.
+    pub fn decode(v: &[u32]) -> Option<Self> {
+        let (&version, rest) = v.split_first()?;
+        if version != Self::VERSION || rest.len() < 5 {
+            return None;
+        }
+        let extents = [rest[0], rest[1], rest[2], rest[3]];
+        let hints = match rest[4] {
+            0 => None,
+            1 => Some(rest[5..].to_vec()),
+            _ => return None,
+        };
+        Some(Self { extents, hints })
+    }
+}
+
+/// `w`'s property `prop`, of 32-bit values, whatever its type; none, it has none.
+fn values32(x: &X, w: Window, prop: u32) -> Option<Vec<u32>> {
+    x.conn
+        .get_property(false, w, prop, AtomEnum::ANY, 0, 1024)
+        .ok()?
+        .reply()
+        .ok()
+        .filter(|r| r.type_ != x11rb::NONE && r.format == 32)
+        .and_then(|r| r.value32().map(Iterator::collect))
+}
+
+/// `w`'s size hints (`WM_NORMAL_HINTS`), as its app set them; none, it set none.
+pub fn size_hints(x: &X, w: Window) -> Option<Vec<u32>> {
+    values32(x, w, AtomEnum::WM_NORMAL_HINTS.into())
+}
+
+/// `w`'s size hints set to `hints`; none, taken off.
+fn set_hints(x: &X, w: Window, hints: Option<&[u32]>) -> Result<(), Error> {
+    match hints {
+        Some(h) => x.conn.change_property32(
+            PropMode::REPLACE,
+            w,
+            AtomEnum::WM_NORMAL_HINTS,
+            AtomEnum::WM_SIZE_HINTS,
+            h,
+        )?,
+        None => x
+            .conn
+            .delete_property(w, AtomEnum::WM_NORMAL_HINTS.into())?,
+    };
+    Ok(())
+}
+
+/// The mark on `w`, if HudKata withdrew it and hasn't put it back yet.
+pub fn mark_of(x: &X, w: Window) -> Option<Mark> {
+    values32(x, w, x.atoms._HUDKATA_WITHDRAWN).and_then(|v| Mark::decode(&v))
+}
+
+/// `w`'s map state; none, it has gone.
+pub fn map_state(x: &X, w: Window) -> Option<MapState> {
+    Some(
+        x.conn
+            .get_window_attributes(w)
+            .ok()?
+            .reply()
+            .ok()?
+            .map_state,
+    )
+}
+
+/// Whether `w` is withdrawn by a HudKata, this one or one before it: unmapped, let go by the window
+/// manager, and marked.
+pub fn is_withdrawn(x: &X, w: Window) -> bool {
+    !x.clients().contains(&w)
+        && map_state(x, w) == Some(MapState::UNMAPPED)
+        && mark_of(x, w).is_some()
+}
+
+/// Whether the window manager manages `w`: in its client list, and showing.
+pub fn managed(x: &X, w: Window) -> bool {
+    x.clients().contains(&w) && x.viewable(w)
+}
+
+/// Waits until every request so far has reached the X server.
+fn sync(x: &X) -> Result<(), Error> {
+    x.conn.get_input_focus()?.reply()?;
+    Ok(())
+}
+
+/// Places withdrawn `c` for its frame to land at `frame` (pixels) as it's mapped: its client where
+/// its gravity puts it ([`client_at`]), its size the frame's less its decorations, and its size
+/// hints saying the user put it there.
+fn place(x: &X, c: Window, frame: Rect, mark: &Mark) -> Result<(), Error> {
+    let g = x.conn.get_geometry(c)?.reply()?;
+    let border = u32::from(g.border_width);
+    let corner = (frame.x.round() as i32, frame.y.round() as i32);
+    let at = client_at(corner, mark.extents, border, gravity(mark.hints.as_deref()));
+    let [l, r, t, b] = mark.extents.map(f64::from);
+    let width = (frame.w.round() - l - r).max(1.0) as u32;
+    let height = (frame.h.round() - t - b).max(1.0) as u32;
+    x.conn.configure_window(
+        c,
+        &ConfigureWindowAux::new()
+            .x(at.0)
+            .y(at.1)
+            .width(width)
+            .height(height),
+    )?;
+    set_hints(x, c, Some(&placed(mark.hints.as_deref(), at)))?;
+    Ok(())
+}
+
+/// A window being withdrawn: unmapped, its mark on it and in HudKata's save-set, the window
+/// manager yet to let it go ([`Withdrawing::let_go`]) and what it forgets yet to be written back
+/// ([`Withdrawing::finish`]).
+pub struct Withdrawing {
+    client: Window,
+    mark: Mark,
+    states: Vec<u32>,
+    desktop: Option<u32>,
+    /// Whether the X server took it into HudKata's save-set.
+    pub saved: bool,
+    since: Instant,
+}
+
+/// Starts withdrawing client `c`: what the window manager forgets read, the mark written, the
+/// window put in HudKata's save-set, then unmapped, as its app would (ICCCM 4.1.4).
+pub fn start(x: &X, c: Window) -> Result<Withdrawing, Error> {
+    let a = &x.atoms;
+    let mark = Mark {
+        extents: x.extents(c),
+        hints: size_hints(x, c),
+    };
+    // Hidden is the window manager's to say, never a client's (EWMH).
+    let states: Vec<u32> = x
+        .states(c)
+        .into_iter()
+        .filter(|s| *s != a._NET_WM_STATE_HIDDEN)
+        .collect();
+    let desktop = values32(x, c, a._NET_WM_DESKTOP).and_then(|v| v.first().copied());
+    x.conn.change_property32(
+        PropMode::REPLACE,
+        c,
+        a._HUDKATA_WITHDRAWN,
+        AtomEnum::CARDINAL,
+        &mark.encode(),
+    )?;
+    let saved = x.conn.change_save_set(SetMode::INSERT, c)?.check().is_ok();
+    let since = Instant::now();
+    x.conn.unmap_window(c)?;
+    let event = UnmapNotifyEvent {
+        response_type: UNMAP_NOTIFY_EVENT,
+        sequence: 0,
+        event: x.root,
+        window: c,
+        from_configure: false,
+    };
+    x.conn.send_event(
+        false,
+        x.root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    )?;
+    x.conn.flush()?;
+    Ok(Withdrawing {
+        client: c,
+        mark,
+        states,
+        desktop,
+        saved,
+        since,
+    })
+}
+
+impl Withdrawing {
+    /// Whether the window manager has let it go: it's left the client list.
+    pub fn let_go(&self, x: &X) -> bool {
+        !x.clients().contains(&self.client)
+    }
+
+    /// How long since it was unmapped.
+    pub fn elapsed(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    /// Done: what the window manager forgot written back on it, its states and workspace, and its
+    /// place set for its frame to land at `shown` (pixels) as it's mapped again, by HudKata or by
+    /// the X server.
+    pub fn finish(self, x: &X, shown: Rect) -> Result<Mark, Error> {
+        let a = &x.atoms;
+        let c = self.client;
+        x.conn.change_property32(
+            PropMode::REPLACE,
+            c,
+            a._NET_WM_STATE,
+            AtomEnum::ATOM,
+            &self.states,
+        )?;
+        if let Some(d) = self.desktop {
+            x.conn.change_property32(
+                PropMode::REPLACE,
+                c,
+                a._NET_WM_DESKTOP,
+                AtomEnum::CARDINAL,
+                &[d],
+            )?;
+        }
+        place(x, c, shown, &self.mark)?;
+        sync(x)?;
+        Ok(self.mark)
+    }
+}
+
+/// What withdrawing `c` changed, put back once it's mapped again: its app's own size hints, the mark
+/// taken off, and the window out of HudKata's save-set.
+pub fn put_back(x: &X, c: Window, mark: &Mark) -> Result<(), Error> {
+    set_hints(x, c, mark.hints.as_deref())?;
+    x.conn.delete_property(c, x.atoms._HUDKATA_WITHDRAWN)?;
+    // Not in this HudKata's save-set (a HudKata before it withdrew it), the X server says so as an
+    // error event, which nothing waits on.
+    x.conn.change_save_set(SetMode::DELETE, c)?;
+    x.conn.flush()?;
+    Ok(())
+}
+
+/// How a window starts back from being withdrawn ([`start_map_back`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Back {
+    /// Mapped now, by HudKata: to wait for, then [`put_back`].
+    Mapped(Mark),
+    /// Mapped already, by the X server as a HudKata died, or by its app: [`put_back`] once it's
+    /// managed.
+    Already(Mark),
+    /// Not withdrawn: it carries no mark.
+    NotWithdrawn,
+}
+
+/// Starts mapping `c` back, its frame to land at `frame` (pixels), if it's withdrawn and unmapped.
+pub fn start_map_back(x: &X, c: Window, frame: Rect) -> Result<Back, Error> {
+    let Some(mark) = mark_of(x, c) else {
+        return Ok(Back::NotWithdrawn);
+    };
+    if x.clients().contains(&c) || map_state(x, c) != Some(MapState::UNMAPPED) {
+        return Ok(Back::Already(mark));
+    }
+    place(x, c, frame, &mark)?;
+    x.conn.map_window(c)?;
+    x.conn.flush()?;
+    Ok(Back::Mapped(mark))
+}
+
+fn until(within: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + within;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Withdraws client `c`, shown at `shown` (pixels), every step in turn, waiting on each: whether
+/// the window manager let it go within [`LET_GO`], and whether it's in HudKata's save-set.
+pub fn withdraw(x: &X, c: Window, shown: Rect) -> Result<(bool, bool), Error> {
+    let w = start(x, c)?;
+    let gone = until(LET_GO, || w.let_go(x));
+    let saved = w.saved;
+    w.finish(x, shown)?;
+    Ok((gone, saved))
+}
+
+/// Whether frame `f` is at `want`, to the pixel.
+pub fn near(f: Rect, want: Rect) -> bool {
+    (f.x - want.x).abs() <= 1.0
+        && (f.y - want.y).abs() <= 1.0
+        && (f.w - want.w).abs() <= 1.0
+        && (f.h - want.h).abs() <= 1.0
+}
+
+/// Maps withdrawn `c` back, its frame at `frame` (pixels), every step in turn, waiting on each:
+/// whether it's managed now. Not withdrawn, it is left as it is.
+pub fn map_back(x: &X, c: Window, frame: Rect) -> Result<bool, Error> {
+    let mark = match start_map_back(x, c, frame)? {
+        Back::NotWithdrawn => return Ok(managed(x, c)),
+        Back::Mapped(mark) => {
+            let managed = until(LET_GO, || managed(x, c));
+            until(THERE, || x.frame(c).is_some_and(|f| near(f, frame)));
+            put_back(x, c, &mark)?;
+            return Ok(managed);
+        }
+        Back::Already(mark) => mark,
+    };
+    let managed = until(LET_GO, || managed(x, c));
+    put_back(x, c, &mark)?;
+    Ok(managed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every gravity, static last.
+    const GRAVITIES: [u32; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+    /// R5.2: by ICCCM 4.1.2.3, for every gravity, the client placed so its window manager puts
+    /// the frame back exactly where it was asked, whatever its decorations and border: the other
+    /// way gives the frame asked for.
+    #[test]
+    fn the_client_is_placed_for_its_frame_to_land_where_it_showed() {
+        let frames = [(300, 200), (0, 0), (-40, 1050), (1891, 1051)];
+        let extents = [
+            [4, 4, 31, 4],
+            [0, 0, 36, 0],
+            [1, 1, 20, 5],
+            [5, 5, 29, 5],
+            [0; 4],
+        ];
+        for g in GRAVITIES {
+            for f in frames {
+                for e in extents {
+                    for border in [0, 1, 2] {
+                        let at = client_at(f, e, border, g);
+                        assert_eq!(
+                            frame_at(at, e, border, g),
+                            f,
+                            "gravity {g}, extents {e:?}, border {border}: client at {at:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// R5.2: each gravity's reference point (ICCCM 4.1.2.3), for a frame at (400, 300) with KWin
+    /// 5.24's decoration (4, 4, 31, 4): north-west, the corners line up; static, the client sits
+    /// inside the frame, as KWrite's did in CI (its client at (400, 300), its frame at (396, 269));
+    /// the others by halves of what the decorations add.
+    #[test]
+    fn each_gravitys_reference_point() {
+        let e = [4, 4, 31, 4];
+        let want = [
+            (1, (400, 300)),
+            (2, (404, 300)),
+            (3, (408, 300)),
+            (4, (400, 317)),
+            (5, (404, 317)),
+            (6, (408, 317)),
+            (7, (400, 335)),
+            (8, (404, 335)),
+            (9, (408, 335)),
+            (10, (404, 331)),
+        ];
+        for (g, at) in want {
+            assert_eq!(client_at((400, 300), e, 0, g), at, "gravity {g}");
+        }
+        assert_eq!(
+            frame_at((400, 300), e, 0, STATIC),
+            (396, 269),
+            "KWrite under KWin"
+        );
+        // A border of the client's own: static keeps its inside where the frame holds it.
+        assert_eq!(client_at((400, 300), e, 2, STATIC), (402, 329));
+        assert_eq!(client_at((400, 300), e, 2, 9), (404, 331));
+        // No decorations (GNOME Text Editor draws its own): the client is the frame, any gravity.
+        for g in GRAVITIES {
+            assert_eq!(client_at((400, 300), [0; 4], 0, g), (400, 300));
+        }
+    }
+
+    /// R5.2: by ICCCM 4.1.2.3, a window's gravity is its hints' when they say it's given; else
+    /// north-west, as for none, an unknown one, or Unmap's 0.
+    #[test]
+    fn a_windows_gravity_is_its_hints_or_north_west() {
+        let with = |flags: u32, g: u32| {
+            let mut h = vec![0; HINTS];
+            h[0] = flags;
+            h[GRAVITY_AT] = g;
+            h
+        };
+        assert_eq!(gravity(Some(&with(P_WIN_GRAVITY, STATIC))), STATIC);
+        assert_eq!(gravity(Some(&with(P_WIN_GRAVITY | 8, 9))), 9);
+        assert_eq!(
+            gravity(Some(&with(0, STATIC))),
+            NORTH_WEST,
+            "not said given"
+        );
+        assert_eq!(gravity(Some(&with(P_WIN_GRAVITY, 0))), NORTH_WEST, "Unmap");
+        assert_eq!(gravity(Some(&with(P_WIN_GRAVITY, 11))), NORTH_WEST);
+        assert_eq!(gravity(Some(&[P_WIN_GRAVITY; 15])), NORTH_WEST, "too short");
+        assert_eq!(gravity(None), NORTH_WEST);
+    }
+
+    /// R5.2: by ICCCM 4.1.2.3, the hints a withdrawn window carries are its app's, saying the user
+    /// put it at its place; its gravity and the rest kept; none of its app's, all else zero.
+    #[test]
+    fn the_hints_say_the_user_put_it_there_and_keep_the_apps() {
+        let mut app = vec![0; HINTS];
+        app[0] = P_WIN_GRAVITY | 16;
+        app[5] = 200;
+        app[GRAVITY_AT] = STATIC;
+        let h = placed(Some(&app), (404, 331));
+        assert_eq!(h[0], P_WIN_GRAVITY | 16 | US_POSITION);
+        assert_eq!((h[1], h[2]), (404, 331));
+        assert_eq!((h[5], h[GRAVITY_AT]), (200, STATIC));
+        assert_eq!(gravity(Some(&h)), STATIC);
+        let none = placed(None, (-10, 5));
+        assert_eq!(none.len(), HINTS);
+        assert_eq!((none[0], none[1] as i32, none[2]), (US_POSITION, -10, 5));
+        assert_eq!(gravity(Some(&none)), NORTH_WEST);
+        // An old app's 15 values are made whole.
+        assert_eq!(placed(Some(&[0; 15]), (1, 2)).len(), HINTS);
+    }
+
+    /// R2.7: the mark reads back as written, the app's hints or none; anything else isn't a
+    /// mark this HudKata reads.
+    #[test]
+    fn the_mark_reads_back_as_written() {
+        let with = Mark {
+            extents: [4, 4, 31, 4],
+            hints: Some((1..=18).collect()),
+        };
+        let none = Mark {
+            extents: [0, 0, 36, 0],
+            hints: None,
+        };
+        for m in [&with, &none] {
+            assert_eq!(Mark::decode(&m.encode()).as_ref(), Some(m));
+        }
+        assert_eq!(none.encode(), vec![1, 0, 0, 36, 0, 0]);
+        assert_eq!(Mark::decode(&[]), None);
+        assert_eq!(Mark::decode(&[2, 0, 0, 0, 0, 0]), None, "another version");
+        assert_eq!(Mark::decode(&[1, 0, 0, 0]), None, "too short");
+        assert_eq!(
+            Mark::decode(&[1, 0, 0, 0, 0, 7]),
+            None,
+            "neither had nor not"
+        );
+        // The probe's mark (a frame's four values) isn't one.
+        assert_eq!(Mark::decode(&[300, 200, 648, 515]), None);
+    }
+}

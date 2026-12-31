@@ -107,9 +107,10 @@ pub fn hold_still(x: &X, top: Window) -> Result<Held, Error> {
     })
 }
 
-/// A pixmap of HudKata's holding what `held`'s does now. The pixmap and graphics context made are
-/// freed on every path that fails, the copy kept only once made whole.
-fn copy_of(x: &X, held: &Held) -> Result<u32, Error> {
+/// A pixmap of HudKata's holding what `held`'s does now: a still of a live one, as a window to be
+/// withdrawn will draw no more (A4.1). The pixmap and graphics context made are freed on every path
+/// that fails, the copy kept only once made whole.
+pub fn copy_of(x: &X, held: &Held) -> Result<u32, Error> {
     let (w, h) = held.size;
     let still = x.conn.generate_id()?;
     x.conn

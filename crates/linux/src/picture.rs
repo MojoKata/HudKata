@@ -99,6 +99,14 @@ pub fn redirect(x: &X, top: Window) -> Result<(), Error> {
     Ok(())
 }
 
+/// `top` no longer redirected by HudKata, as far as it knows: a frame the window manager destroys
+/// as it lets a window go (A4.1), whose id may be another window's later, to be redirected anew.
+pub fn forget(x: &X, top: Window) {
+    if let Ok(mut done) = x.redirected.lock() {
+        done.remove(&top);
+    }
+}
+
 /// The picture of `w`'s top-level window (its frame, the window manager's decorations included).
 pub fn picture(x: &X, w: Window) -> Result<Picture, Error> {
     let top = x.top_level(w).ok_or("no top-level window")?;
