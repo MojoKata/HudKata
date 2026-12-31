@@ -470,8 +470,8 @@ pub trait Driver {
     /// Whether the window manager keeps a parked window in view, more of it than the HUD window
     /// covers (R5.2, A4.1), as the driver found with a window of its own as HudKata started, and
     /// again when the window manager was replaced: true, a HUD's window is withdrawn from its first
-    /// park; false, it's moved. None, not known (the driver's window was never managed): the first
-    /// window parked is moved, then looked at, instead.
+    /// park; false, it's moved. None, not known (the driver's window was never managed). False or
+    /// none, each window moved is looked at, and one still in view is withdrawn, and every one after.
     fn parked_in_view(&self) -> Option<bool> {
         None
     }

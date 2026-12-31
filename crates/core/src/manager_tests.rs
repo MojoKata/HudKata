@@ -5501,10 +5501,11 @@ fn the_answer_found_at_start_withdraws_from_the_first_park_never_moving_it() {
 }
 
 /// R5.2: the driver having found that the window manager lets a parked window go past the
-/// displays, a HUD's window is moved, never looked at nor withdrawn, whatever it shows.
+/// displays, a HUD's window that goes past them is moved, each time looked at, and never withdrawn.
 #[test]
-fn the_answer_found_at_start_moves_a_window_never_looked_at() {
-    let (mut m, note, _) = keeping();
+fn the_answer_move_moves_a_window_that_goes_past_the_displays() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
     m.driver_mut().parked_in_view = Some(false);
     bind(&mut m);
     for _ in 0..2 {
@@ -5517,8 +5518,46 @@ fn the_answer_found_at_start_moves_a_window_never_looked_at() {
     assert_eq!(way_now(&m, '1'), "live");
 }
 
+/// R5.2: the driver answering "move", but a window moved to park still showing past the HUD window
+/// (a window of a size the driver's own wasn't, say): it's withdrawn, written down so first, and
+/// every park after it withdraws at once, never moving, while the driver answers so.
+#[test]
+fn the_answer_move_not_trusted_a_window_still_in_view_is_withdrawn_and_every_one_after() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(false);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = m.driver().calls.clone();
+    let at = |what: &str| calls.iter().position(|c| c.starts_with(what));
+    let moved = at(&format!("move {} to 1540", note.0));
+    let withdrawn = at(&format!("withdraw {} shown at {docked:?}", note.0));
+    assert!(
+        moved.is_some() && moved < withdrawn,
+        "moved, looked at, withdrawn: {calls:?}"
+    );
+    let before = written_before(&m, &format!("withdraw {}", note.0)).expect("written before");
+    assert!(before[0].withdrawn);
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    assert_eq!(way_now(&m, '1'), "still");
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = &m.driver().calls;
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with(&format!("move {} to", note.0))),
+        "withdrawn at once: {calls:?}"
+    );
+    assert!(calls.iter().any(|c| c.starts_with("withdraw")));
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+}
+
 /// R5.2: the window manager replaced, the driver's answer found again is taken from the next park
-/// on: withdrawn, then moved.
+/// on: withdrawn under one that keeps a parked window in view; then, under one that lets it go
+/// past, moved; and a switch to withdrawing made under the one before doesn't outlast it.
 #[test]
 fn the_answer_found_again_for_a_new_window_manager_is_taken_at_the_next_park() {
     let (mut m, note, _) = keeping();
@@ -5527,10 +5566,22 @@ fn the_answer_found_again_for_a_new_window_manager_is_taken_at_the_next_park() {
     press(&mut m, Key::Char('1'));
     assert_eq!(hud(&m, '1').away, Away::Withdrawn);
     press(&mut m, Key::Char('1'));
+    m.driver_mut().keeps_on_display = false;
     m.driver_mut().parked_in_view = Some(false);
     press(&mut m, Key::Char('1'));
     assert_eq!(hud(&m, '1').away, Away::Parked);
     assert!(m.driver().unlisted.contains(&note));
+    press(&mut m, Key::Char('1'));
+    // Under none known, a switch is made, then a window manager found to answer "move" ends it.
+    m.driver_mut().keeps_on_display = true;
+    m.driver_mut().parked_in_view = None;
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().keeps_on_display = false;
+    m.driver_mut().parked_in_view = Some(false);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked, "moved again");
 }
 
 /// The fake's app mapping its withdrawn window `w` again by itself, as the Linux driver reports it:

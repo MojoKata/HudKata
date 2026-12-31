@@ -61,11 +61,13 @@ slide.
   until its frame settles (2 s at most), its frame measured against the HUD window's rectangle at
   the corner, and destroyed: any part of it on a display outside that rectangle, and every HUD's
   window is withdrawn from its first park, never moved first; none, moved. The core asks the
-  driver as each window parks (`Driver::parked_in_view`). Should the driver not know (its window
-  was never managed in time, or no window manager says it runs yet), the core falls back on the
-  first window parked: moved to the corner and settled there, then measured so, and, shown past the
-  HUD window, withdrawn, and every window after it, for the rest of the session, at once; so it is
-  never worse than finding it on an app's window. KWin lets a window go wholly past, and xfwm4's 29 pixels are under the HUD
+  driver as each window parks (`Driver::parked_in_view`). A "move" isn't trusted whole, since an
+  app's window may be of a size HudKata's wasn't, nor is the driver not knowing (its window was
+  never managed in time, or no window manager says it runs yet): every window moved to park is
+  settled in the corner and measured so, and one shown past the HUD window is withdrawn, and every
+  window after it at once, for as long as the driver answers as it did then (a window manager
+  replaced and found to answer otherwise ends it). So it is never worse than finding it on an
+  app's window. KWin lets a window go wholly past, and xfwm4's 29 pixels are under the HUD
   window, so they never withdraw; Openbox's 115 by 67 is wider than the HUD window's 64, and Muffin
   and Marco keep all of it. #115's two proofs of concept measured what follows under all six window
   managers in CI (KWin 5.24 and 6.6, Muffin, xfwm4, Marco, Openbox), with KWrite, GNOME Text Editor,

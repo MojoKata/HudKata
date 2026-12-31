@@ -35,9 +35,11 @@ it. Which window managers do so is found by what they do, never by their names, 
 and again whenever the window manager is replaced: with a window of HudKata's own, parked as a
 HUD's window would be, so no app's window ever shows at the corner. Where it shows past the HUD
 window, every HUD's window is withdrawn from its very first park, never moved first (the owner,
-Dec 31). Should that not be found (HudKata's window never managed), the first window parked is
-moved, then looked at, and once one shows past the HUD window, every window parked after it, for
-the rest of the session, is withdrawn at once. A withdrawn window slides
+Dec 31). Where it doesn't, or that isn't found (HudKata's window never managed), each window
+parked is moved, then looked at; one HudKata moved and finds still in view, more of it than the
+HUD window covers, is withdrawn too, and so is every window parked after it that session, at
+once, until the window manager is replaced and found to let a parked window go (the owner,
+Dec 31). A withdrawn window slides
 in by a still picture (R5.1), taken as it slid out, and is mapped back at its shown frame under the
 picture, as it was: its size, its states (maximized, kept on top) and its workspace (the owner,
 Dec 31). A window is never minimized, whose animation shows. A2.3, A3.5 and A4 say which means each

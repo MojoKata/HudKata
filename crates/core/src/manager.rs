@@ -350,10 +350,11 @@ pub struct Manager<D: Driver> {
     last_saved: Option<String>,
     /// The windows out of sight, each with how to bring it back, as written down (R2.7).
     away: Vec<(WindowRef, OutOfSight)>,
-    /// The window manager has kept a parked window in view, more of it than the HUD window covers:
-    /// from then on, for the rest of the session, every HUD's window is withdrawn at once, never
-    /// moved first (R5.2, A4.1).
-    withdrawing: bool,
+    /// The window manager has kept a window HudKata moved to park in view, more of it than the HUD
+    /// window covers, under the driver's answer kept here: from then on, while the driver answers
+    /// so (until the window manager is replaced and is found to answer otherwise), every HUD's
+    /// window is withdrawn at once, never moved first (R5.2, A4.1).
+    withdrawing: Option<Option<bool>>,
     loading: bool,
     spot: Option<(Rect, bool)>,
     /// The Dock's frame as it was last read, none while it is hidden (R10.1).
@@ -404,7 +405,7 @@ impl<D: Driver> Manager<D> {
             focus_given: None,
             last_saved: None,
             away: Vec::new(),
-            withdrawing: false,
+            withdrawing: None,
             loading: false,
             spot: None,
             dock_seen: None,
@@ -1599,9 +1600,11 @@ impl<D: Driver> Manager<D> {
 
     /// Whether every HUD's window is withdrawn as it goes, never moved first (R5.2, A4.1): the
     /// window manager keeps a parked window in view, more of it than the HUD window covers, as the
-    /// driver found as HudKata started; or, that not known, as the first window parked showed.
+    /// driver found as HudKata started; or a window HudKata moved to park stayed so in view, under
+    /// the answer the driver gives still.
     fn withdraws(&self) -> bool {
-        self.driver.can_withdraw() && self.driver.parked_in_view().unwrap_or(self.withdrawing)
+        let answer = self.driver.parked_in_view();
+        self.driver.can_withdraw() && (answer == Some(true) || self.withdrawing == Some(answer))
     }
 
     /// How a window parked goes now (R5.2): withdrawn once the window manager has kept a parked
@@ -1688,10 +1691,10 @@ impl<D: Driver> Manager<D> {
     /// HUD `i`'s window parked, written down so already (R5.2, R2.7): moved to the corner; or,
     /// where the platform can withdraw a window (A4.1) and the window manager keeps a parked one in
     /// view, more of it than the HUD window covers, withdrawn, never moved first. Which, the driver
-    /// found as HudKata started, with a window of its own ([`Driver::parked_in_view`]). Should it
-    /// not know, the first window parked is moved, then looked at, settled in the corner, and, shown
-    /// past the HUD window, withdrawn, written down so first; every window after it then is
-    /// withdrawn at once, for the rest of the session. Parked `whole`, a window moved is also settled and left out of the taskbar
+    /// found as HudKata started, with a window of its own ([`Driver::parked_in_view`]). Its "move"
+    /// not trusted whole, nor its not knowing: every window moved is looked at once, settled in the
+    /// corner, and, shown past the HUD window, withdrawn, written down so first; every window after
+    /// it then is withdrawn at once, for as long as the driver answers as it did. Parked `whole`, a window moved is also settled and left out of the taskbar
     /// ([`Self::finish_parking`]). How long the window took to go, in ms, its move waited for if
     /// `wait`.
     fn park(&mut self, i: usize, whole: bool, wait: bool) -> f64 {
@@ -1710,13 +1713,13 @@ impl<D: Driver> Manager<D> {
         } else {
             0.0
         };
-        // The driver couldn't tell as HudKata started: this window, moved, is looked at instead.
-        if self.driver.can_withdraw() && self.driver.parked_in_view().is_none() && !self.withdrawing
-        {
+        // Every window moved is looked at once, the driver's answer "move", or none, not trusted
+        // whole: a window of a size its window didn't have may be kept in view all the same.
+        if self.driver.can_withdraw() && !self.withdraws() {
             let parked = self.settle_in_corner(w);
             let displays = self.driver.displays();
             if let Some(f) = parked.filter(|f| places::shows_past_hud_window(&displays, *f)) {
-                self.withdrawing = true;
+                self.withdrawing = Some(self.driver.parked_in_view());
                 let id = self.huds[i].id;
                 self.note(format!(
                     "HUD {id}: parked, it shows past the HUD window at {:?}: withdrawn, as every window parked from now on",

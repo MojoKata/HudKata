@@ -99,8 +99,8 @@ pub enum Away {
 /// the window parked, the picture slid past the edge, the overlay taken away. Where the window
 /// manager keeps a parked window in view, more of it than the HUD window covers, it's withdrawn, as
 /// the core does (R5.2, A4.1), a still of it taken first: at once, where `parked_in_view`, the
-/// driver's answer ([`crate::withdraw::parked_in_view`]), says so; that not known, moved first, then
-/// looked at.
+/// driver's answer ([`crate::withdraw::parked_in_view`]), says so; else, that answer "move" or none,
+/// moved first, then looked at, and withdrawn if it still shows past the HUD window.
 #[allow(clippy::too_many_arguments)]
 pub fn slide_out(
     x: &X,
@@ -119,12 +119,12 @@ pub fn slide_out(
     let displays = crate::driver::displays(x, crate::scale::Scale::ONE);
     let (kept, withdraws) = match parked_in_view {
         Some(true) => (None, true),
-        answer => {
+        _ => {
             x.move_to(w, px, py)?;
             let kept = crate::withdraw::kept_at(x, w, (px, py));
             let shows =
                 kept.is_some_and(|f| hudkata_core::places::shows_past_hud_window(&displays, f));
-            (kept, answer.is_none() && shows)
+            (kept, shows)
         }
     };
     let away = if withdraws {
