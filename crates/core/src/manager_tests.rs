@@ -5659,6 +5659,40 @@ fn a_window_mapped_back_elsewhere_is_put_at_its_frame() {
     assert_eq!(frame(&m, note), docked, "as HudKata quits");
 }
 
+/// R5.2, R5.3: a window the window manager moves a moment after mapping it back (Muffin), once it's
+/// given the focus, is put at its frame again before the picture goes: as it fades in, and as a
+/// fade out turned back brings it in.
+#[test]
+fn a_window_moved_once_mapped_back_is_put_at_its_frame_again() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    m.set_fade(Duration::from_millis(1000));
+    m.handle(Event::ReduceMotion(true));
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().moves_once_raised = Some((384.0, 197.0));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    // Turned back as it fades out, withdrawn already.
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    assert!(m.driver().withdrawn.contains(&note));
+    m.driver_mut().now += ms(200);
+    m.driver_mut().moves_once_raised = Some((384.0, 197.0));
+    prefix(&mut m);
+    key(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked, "turned back");
+    let moved = m
+        .events
+        .iter()
+        .filter(|e| e.contains("moved once mapped back at [384.0, 197.0"))
+        .count();
+    assert_eq!(moved, 2, "{:?}", m.events);
+}
+
 /// R5.2: a withdrawn window its app maps again, that can't be withdrawn again, is noted so.
 #[test]
 fn a_window_mapped_again_that_cant_be_withdrawn_again_is_noted() {

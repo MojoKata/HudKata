@@ -191,6 +191,9 @@ pub struct Fake {
     /// The window manager places a window mapped back its own way, its top left here, as Muffin
     /// moves one from the focused window's way.
     pub maps_back_at: Option<(f64, f64)>,
+    /// The window manager moves the next window raised, its top left here, once: as Muffin moved a
+    /// window it had mapped back a moment after.
+    pub moves_once_raised: Option<(f64, f64)>,
 }
 
 /// An app that can be started, in the fake.
@@ -656,6 +659,11 @@ impl Driver for Fake {
     }
     fn raise(&mut self, w: WindowRef) {
         self.call(format!("raise {}", w.0));
+        if let Some((x, y)) = self.moves_once_raised.take() {
+            let f = &mut self.win_mut(w).w.frame;
+            f.x = x;
+            f.y = y;
+        }
         let app = self.win(w).w.app;
         self.apps.get_mut(&app).expect("an app").focused = Some(w);
         let at = self

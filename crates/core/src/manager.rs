@@ -2054,16 +2054,7 @@ impl<D: Driver> Manager<D> {
                 let id = self.huds[i].id;
                 self.note(format!("HUD {id}: not managed again at once, mapped back"));
             }
-            if let Some(back) = self.driver.window(w)
-                && back.frame.distance(target) > 0.5
-            {
-                let id = self.huds[i].id;
-                self.note(format!(
-                    "HUD {id}: mapped back at {:?}, put at its frame",
-                    store::kept(back.frame)
-                ));
-                self.set_frame(w, target);
-            }
+            self.at_its_frame(i, target, "mapped back");
             self.huds[i].parked_at = None;
         } else if self.huds[i].away == Away::Parked {
             self.huds[i].hide_when_free = None;
@@ -2114,6 +2105,12 @@ impl<D: Driver> Manager<D> {
             }
         }
         let there = here || self.wait_in_view(i, 2.5);
+        // Mapped back, looked at again, given the focus and in view, before the picture goes: a
+        // window manager may place it its own way a moment after it's managed (Muffin), and its
+        // move, made while HudKata is busy here, is taken as HudKata's own.
+        if self.huds[i].away == Away::Withdrawn {
+            self.at_its_frame(i, target, "moved once mapped back");
+        }
         let layer = self.huds[i].layer;
         if picture {
             // The window's own shadow is back: the picture's goes, then the picture.
@@ -2141,6 +2138,23 @@ impl<D: Driver> Manager<D> {
         self.watch_keyboard();
         self.apply_pending(i);
         (here, there)
+    }
+
+    /// HUD `i`'s window, mapped back, put at `frame` and the size it had (R5.3, R5.6) should the
+    /// window manager have placed it its own way (Muffin moves one it maps from the focused window's
+    /// way), or the app taken another size; noted, `how`, with where it was.
+    fn at_its_frame(&mut self, i: usize, frame: Rect, how: &str) {
+        let Some(w) = self.huds[i].window else { return };
+        if let Some(back) = self.driver.window(w)
+            && back.frame.distance(frame) > 0.5
+        {
+            let id = self.huds[i].id;
+            self.note(format!(
+                "HUD {id}: {how} at {:?}, put at its frame",
+                store::kept(back.frame)
+            ));
+            self.set_frame(w, frame);
+        }
     }
 
     /// HUD `i`'s arrival out of sight, its picture gone if one moved: a parked window settled in its
@@ -2432,14 +2446,7 @@ impl<D: Driver> Manager<D> {
             }
             Away::Withdrawn => {
                 self.driver.map_back(w, f);
-                // Where it showed, should the window manager have placed it its own way.
-                if self
-                    .driver
-                    .window(w)
-                    .is_some_and(|back| back.frame.distance(f) > 0.5)
-                {
-                    self.set_frame(w, f);
-                }
+                self.at_its_frame(i, f, "mapped back");
             }
             Away::AppHidden => {}
         }
