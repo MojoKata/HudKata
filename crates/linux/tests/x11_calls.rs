@@ -607,7 +607,8 @@ mod linux {
         // under Muffin, Marco and Openbox (scripts/linux-session.sh's HUDKATA_WM, KWin when unset).
         let wm = std::env::var("HUDKATA_WM").unwrap_or_else(|_| "kwin".into());
         let started = Instant::now();
-        let parked_in_view = withdraw::parked_in_view(&x, Scale::ONE);
+        let found = withdraw::parked_in_view(&x, Scale::ONE);
+        let parked_in_view = found.answer;
         let want = match wm.as_str() {
             "kwin" | "xfwm4" => Some(false),
             "muffin" | "marco" | "openbox" => Some(true),
@@ -616,7 +617,8 @@ mod linux {
         run.check(
             "the window manager's way with a parked window, found with a window of HudKata's own: moved under KWin and xfwm4, withdrawn under Muffin, Marco and Openbox",
             parked_in_view.is_some() && want.is_none_or(|w| parked_in_view == Some(w)),
-            json!({ "window manager": wm, "withdrawn": parked_in_view, "ms": started.elapsed().as_millis() as u64 }),
+            json!({ "window manager": wm, "withdrawn": parked_in_view, "ms": started.elapsed().as_millis() as u64,
+                    "test window": [found.size.0, found.size.1], "kept at": rect(found.kept) }),
         );
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");

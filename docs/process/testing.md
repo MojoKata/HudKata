@@ -172,7 +172,8 @@ its `ci` job is the one check the master branch requires.
   it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, and made smaller on
   the X server as the rolodex's cards are, a still of it, its pixmap copied into one of HudKata's,
   showing what it shows (R5.4), first the window manager's way with a parked window, found as the
-  driver finds it with a window of HudKata's own (moved under KWin and xfwm4, withdrawn under
+  driver finds it with a window of HudKata's own, as large as the display's usable area and mapped
+  straight at the parking spot, its size and where it settled kept (moved under KWin and xfwm4, withdrawn under
   Muffin, Marco and Openbox), then its slide out of the top and back in HudKata's overlay, parked, or,
   where the window manager keeps a parked window in view, withdrawn and mapped back at its frame
   under a still of it (R5.2), staying docked when moved, and in full screen: filling the display,

@@ -446,17 +446,24 @@ impl LinuxDriver {
         }
         self.wm_check = check;
         let t0 = Instant::now();
-        self.parked_in_view = crate::withdraw::parked_in_view(&self.x, self.scale);
+        let found = crate::withdraw::parked_in_view(&self.x, self.scale);
+        self.parked_in_view = found.answer;
         let ms = t0.elapsed().as_millis();
+        let how = format!(
+            "its test window {}x{}, kept at {:?}, {ms} ms to find",
+            found.size.0,
+            found.size.1,
+            found.kept.map(|f| [f.x, f.y, f.w, f.h])
+        );
         match self.parked_in_view {
             Some(true) => println!(
-                "HudKata: the window manager keeps a parked window in view: HUDs' windows are withdrawn ({ms} ms to find)"
+                "HudKata: the window manager keeps a parked window in view: HUDs' windows are withdrawn ({how})"
             ),
             Some(false) => println!(
-                "HudKata: the window manager lets a parked window go: HUDs' windows are moved ({ms} ms to find)"
+                "HudKata: the window manager lets a parked window go: HUDs' windows are moved, each looked at ({how})"
             ),
             None => println!(
-                "HudKata: the window manager's way with a parked window not found ({ms} ms): the first window parked is looked at"
+                "HudKata: the window manager's way with a parked window not found ({how}): each window parked is looked at"
             ),
         }
     }

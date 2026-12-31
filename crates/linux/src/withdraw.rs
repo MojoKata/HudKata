@@ -473,20 +473,32 @@ pub fn kept_at(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
 /// How long the window manager is given to manage HudKata's test window ([`parked_in_view`]).
 pub const MANAGE: Duration = Duration::from_secs(5);
 
-/// The test window's size, in points: a typical app window's, so the window manager treats it as
-/// it would an app's.
-const TEST_SIZE: (f64, f64) = (400.0, 300.0);
+/// What HudKata's test window found ([`parked_in_view`]): the answer, and, for the log, the window's
+/// size and the frame the window manager kept it at once parked (pixels).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Found {
+    /// Whether the window manager keeps a parked window in view, more of it than the HUD window
+    /// covers; none, not found.
+    pub answer: Option<bool>,
+    /// The test window's size.
+    pub size: (u16, u16),
+    /// Where its frame settled, parked; none, it was never managed, or couldn't be read.
+    pub kept: Option<Rect>,
+}
 
 /// Whether the window manager keeps a parked window in view, more of it than the HUD window covers
 /// (R5.2, the core's `places::shows_past_hud_window`), found with a window of HudKata's own, so no
-/// app's window ever shows at the corner: a normal window, 400 by 300 points, undecorated
-/// (`_MOTIF_WM_HINTS`), out of the taskbar and the pager, taking no input or focus, and clear where a
-/// compositor runs (a 32-bit visual cleared to nothing, and `_NET_WM_WINDOW_OPACITY` 0; under
-/// Openbox, which has none, it shows a moment, at the corner). It's mapped at the display's
-/// bottom-right corner, waited for until managed ([`MANAGE`]), moved past the parking corner as a
-/// HUD's window is, waited for until its frame settles there or where the window manager keeps it,
-/// measured, and destroyed. None: it was never managed, or its frame couldn't be read.
-pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Option<bool> {
+/// app's window ever shows at the corner. It's as large as the usable area of the display the
+/// parking corner is on, the largest an app's window is: a window manager that keeps a share of a
+/// window on the display (Openbox, a tenth of each side) keeps the most of the largest. A normal
+/// window, undecorated (`_MOTIF_WM_HINTS`), out of the taskbar and the pager, taking no input or
+/// focus, and clear where a compositor runs (a 32-bit visual cleared to nothing, and
+/// `_NET_WM_WINDOW_OPACITY` 0; under Openbox, which has none, what it keeps shows a moment, at the
+/// corner). It's mapped straight at the parking spot, past the corner, its size hints saying the
+/// user put it there (`USPosition`, in its gravity's terms), never in view first; waited for until
+/// managed ([`MANAGE`]); moved there again as a HUD's window is parked; waited for until its frame
+/// settles there or where the window manager keeps it; measured; and destroyed.
+pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Found {
     use x11rb::protocol::shape::{self, ConnectionExt as _};
     use x11rb::protocol::xproto::{ClipOrdering, ColormapAlloc, CreateWindowAux, WindowClass};
     let displays = crate::driver::displays(x, scale);
@@ -495,24 +507,36 @@ pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Option<bool> {
         scale.pixels(corner.0).round() as i32,
         scale.pixels(corner.1).round() as i32,
     );
-    let size = (
-        scale.pixels(TEST_SIZE.0).round() as u16,
-        scale.pixels(TEST_SIZE.1).round() as u16,
-    );
-    let start = (at.0 - i32::from(size.0), at.1 - i32::from(size.1));
-    let w = x.conn.generate_id().ok()?;
+    // The corner's display's usable area, in pixels.
+    let usable = displays
+        .iter()
+        .find(|d| {
+            (d.frame.x + d.frame.w - corner.0).abs() < 1.0
+                && (d.frame.y + d.frame.h - corner.1).abs() < 1.0
+        })
+        .map(|d| scale.rect_pixels(d.usable));
+    let size = usable.map_or((800, 600), |u| {
+        (u.w.round().max(1.0) as u16, u.h.round().max(1.0) as u16)
+    });
+    let mut found = Found {
+        size,
+        ..Found::default()
+    };
+    // Its client where its frame lands at the spot, by its gravity (north-west, undecorated).
+    let start = client_at(at, [0; 4], 0, NORTH_WEST);
+    let Ok(w) = x.conn.generate_id() else {
+        return found;
+    };
     // Clear where a compositor runs: a 32-bit visual, its colormap freed with it.
     let argb = x.argb_visual();
-    let colormap = match argb {
-        Some(v) => {
-            let c = x.conn.generate_id().ok()?;
-            x.conn
-                .create_colormap(ColormapAlloc::NONE, c, x.root, v)
-                .ok()?;
-            Some(c)
-        }
-        None => None,
-    };
+    let colormap = argb.and_then(|v| {
+        let c = x.conn.generate_id().ok()?;
+        x.conn
+            .create_colormap(ColormapAlloc::NONE, c, x.root, v)
+            .ok()?;
+        Some(c)
+    });
+    let argb = argb.filter(|_| colormap.is_some());
     let mut aux = CreateWindowAux::new().background_pixel(0).border_pixel(0);
     if let Some(c) = colormap {
         aux = aux.colormap(c);
@@ -530,7 +554,7 @@ pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Option<bool> {
         argb.unwrap_or(0),
         &aux,
     );
-    let answer = made.ok().and_then(|_| {
+    let kept = made.ok().and_then(|_| {
         let a = &x.atoms;
         let set = |prop: u32, kind: u32, v: &[u32]| {
             let _ = x
@@ -594,21 +618,20 @@ pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Option<bool> {
         if !until(MANAGE, || managed(x, w)) {
             return None;
         }
-        // Where the window manager first put it, once it's still there.
-        let _ = kept_at(x, w, start);
+        // Where the window manager put it, once it's still there; then parked as a HUD's window is.
+        let _ = kept_at(x, w, at);
         x.move_to(w, at.0, at.1).ok()?;
-        let kept = kept_at(x, w, at)?;
-        Some(hudkata_core::places::shows_past_hud_window(
-            &displays,
-            scale.rect_points(kept),
-        ))
+        kept_at(x, w, at)
     });
+    found.kept = kept;
+    found.answer =
+        kept.map(|f| hudkata_core::places::shows_past_hud_window(&displays, scale.rect_points(f)));
     let _ = x.conn.destroy_window(w);
     if let Some(c) = colormap {
         let _ = x.conn.free_colormap(c);
     }
     let _ = x.conn.flush();
-    answer
+    found
 }
 
 #[cfg(test)]
