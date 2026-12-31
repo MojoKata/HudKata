@@ -193,6 +193,23 @@ mod linux {
         last
     }
 
+    /// Where `w`'s frame is once it has been still a while (six polls alike), or the ceiling passes.
+    fn settled(x: &X, w: Window) -> Option<Rect> {
+        let mut last = None;
+        let mut still = 0;
+        until(|| {
+            let now = x.frame(w);
+            still = if now == last && now.is_some() {
+                still + 1
+            } else {
+                0
+            };
+            last = now;
+            (still >= 6).then_some(())
+        });
+        last
+    }
+
     /// The color the screen shows at `(px, py)`, as the compositor drew it: red, green, blue.
     fn on_screen(x: &X, px: i16, py: i16) -> Option<[u8; 3]> {
         use x11rb::protocol::xproto::ImageFormat;
@@ -257,9 +274,11 @@ mod linux {
         use hudkata_linux::draw::{self, Canvas, Rgba};
         let (sw, sh) = (x.size.0 as f64, x.size.1 as f64);
         let display = Rect::new(0.0, 0.0, sw, sh);
-        let before = x.frame(w);
         let _ = x.activate(w);
         let _ = until(|| (x.active() == Some(w)).then_some(()));
+        // Its frame once the window manager has placed it: a frame read as soon as it shows can be
+        // where it was mapped, before the window manager moves it (Marco centers it after).
+        let before = settled(x, w);
         let _ = x.set_full_screen(w, true);
         let filled = until(|| (x.full_screen(w) && x.frame(w) == Some(display)).then_some(()));
         run.check(
