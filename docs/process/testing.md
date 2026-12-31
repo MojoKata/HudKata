@@ -183,7 +183,8 @@ its `ci` job is the one check the master branch requires.
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
   and ↑ bind it, its title its title pattern, its id slides it out (parked past the display, out of
-  the taskbar, or withdrawn where the window manager keeps a parked window in view) and back, a click
+  the taskbar, or withdrawn where the window manager keeps a parked window in view, and then,
+  mapped again by the test as its app would, withdrawn again once still) and back, a click
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
   drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD

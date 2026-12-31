@@ -5462,3 +5462,69 @@ fn after_a_crash_each_withdrawn_window_left_is_brought_back_or_skipped() {
     }
     assert!(away(&m).is_empty());
 }
+
+/// The fake's app mapping its withdrawn window `w` again by itself, as the Linux driver reports it:
+/// the window manager manages it where HudKata set it, and it moved (A4.1).
+fn mapped_again_by_its_app(m: &mut Manager<Fake>, w: WindowRef, at: Rect) {
+    m.driver_mut().withdrawn.retain(|x| *x != w);
+    m.driver_mut().win_mut(w).w.frame = at;
+    m.handle(Event::Moved(w));
+}
+
+/// R5.2: a withdrawn window its app maps again by itself is withdrawn again once it's still, as a
+/// parked window the system moves is parked again: not at once, and still written down withdrawn.
+#[test]
+fn a_withdrawn_window_its_app_maps_again_is_withdrawn_again_once_still() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().calls.clear();
+    mapped_again_by_its_app(&mut m, note, docked);
+    wait(&mut m, 100);
+    assert!(!m.driver().withdrawn.contains(&note), "not at once");
+    wait(&mut m, 600);
+    let calls = &m.driver().calls;
+    assert!(
+        calls
+            .iter()
+            .any(|c| *c == format!("withdraw {} shown at {docked:?}", note.0)),
+        "{calls:?}"
+    );
+    assert!(m.driver().withdrawn.contains(&note));
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.away == Away::Withdrawn);
+    assert!(away(&m).len() == 1 && away(&m)[0].withdrawn);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: mapped again by its app, withdrawn again"),
+        "{:?}",
+        m.events
+    );
+    // Its slide in maps it back as ever.
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && frame(&m, note) == docked);
+}
+
+/// R5.2: a withdrawn window mapped again as it slides in, or once shown, isn't withdrawn again: its
+/// slide in maps it back anyway.
+#[test]
+fn a_withdrawn_window_mapped_again_on_its_way_in_isnt_withdrawn_again() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    m.driver_mut().calls.clear();
+    mapped_again_by_its_app(&mut m, note, docked);
+    finish(&mut m);
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown);
+    assert!(
+        !m.driver().calls.iter().any(|c| c.starts_with("withdraw")),
+        "{:?}",
+        m.driver().calls
+    );
+}

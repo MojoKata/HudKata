@@ -263,9 +263,14 @@ pub struct Withdrawing {
 /// window put in HudKata's save-set, then unmapped, as its app would (ICCCM 4.1.4).
 pub fn start(x: &X, c: Window) -> Result<Withdrawing, Error> {
     let a = &x.atoms;
+    // Marked already (its app mapped it again while it was withdrawn, R5.2), the hints it has are
+    // HudKata's: its app's are the mark's.
     let mark = Mark {
         extents: x.extents(c),
-        hints: size_hints(x, c),
+        hints: match mark_of(x, c) {
+            Some(m) => m.hints,
+            None => size_hints(x, c),
+        },
     };
     // Hidden is the window manager's to say, never a client's (EWMH).
     let states: Vec<u32> = x

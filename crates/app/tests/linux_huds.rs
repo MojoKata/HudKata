@@ -782,6 +782,21 @@ mod linux {
             opened && out && unlisted(&x, w),
             json!({ "opened": opened, "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w), "managed": x.clients().contains(&w) }),
         );
+        // R5.2: withdrawn, its window mapped again by its app (the test maps it, as an app would):
+        // HudKata withdraws it again once it's still: unmapped, let go, still marked; not shown.
+        if run.hud("1")["away"] == "Withdrawn" {
+            use x11rb::connection::Connection as _;
+            use x11rb::protocol::xproto::ConnectionExt as _;
+            let _ = x.conn.map_window(w);
+            let _ = x.conn.flush();
+            let mapped = run.until(|_| hudkata_linux::withdraw::managed(&x, w));
+            let again = run.until(|_| hudkata_linux::withdraw::is_withdrawn(&x, w));
+            run.check(
+                "withdrawn, mapped again by its app, HudKata withdraws it again once it's still",
+                mapped && again && run.hud("1")["shown"] == false,
+                json!({ "mapped": mapped, "again": again, "hud": run.hud("1"), "managed": x.clients().contains(&w), "marked": hudkata_linux::withdraw::mark_of(&x, w).is_some() }),
+            );
+        }
         sleep(600);
         prefix(&x);
         let opened = run.mode(true);

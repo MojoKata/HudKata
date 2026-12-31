@@ -288,6 +288,8 @@ pub struct LinuxDriver {
     /// each, for its frame to be watched again once it has one. Its frame gone, its closing is heard
     /// from the client itself.
     withdrawn: HashMap<XWindow, bool>,
+    /// The withdrawn window HudKata is mapping back itself, while it does: its map isn't its app's.
+    mapping_back: Option<XWindow>,
     pictures: HashMap<u64, Pic>,
     next_picture: u64,
     /// Each HUD's overlay, by its layer, kept while it lasts: so several move at once (R4.10).
@@ -384,6 +386,7 @@ impl LinuxDriver {
             out_of_sight,
             watched: HashMap::new(),
             withdrawn: HashMap::new(),
+            mapping_back: None,
             pictures: HashMap::new(),
             next_picture: 0,
             overlays: HashMap::new(),
@@ -830,6 +833,19 @@ impl LinuxDriver {
             XEvent::DestroyNotify(d) if self.withdrawn.contains_key(&d.window) => {
                 self.withdrawn.remove(&d.window);
                 return vec![Event::Closed(Self::reference(d.window))];
+            }
+            // A window withdrawn, mapped again by its app, not by HudKata: moved, as the core takes a
+            // parked window the system moves, to withdraw it again once still (R5.2). One mapped
+            // and withdrawn again since is unmapped now: its map is an old one.
+            XEvent::MapNotify(m)
+                if m.event == m.window
+                    && self.withdrawn.contains_key(&m.window)
+                    && self.mapping_back != Some(m.window)
+                    && crate::withdraw::map_state(&self.x, m.window)
+                        != Some(x11rb::protocol::xproto::MapState::UNMAPPED) =>
+            {
+                println!("HudKata: {} mapped again by its app", m.window);
+                return vec![Event::Moved(Self::reference(m.window))];
             }
             _ => {}
         }
@@ -1527,9 +1543,20 @@ impl Driver for LinuxDriver {
     /// redirected; the client itself watched for its closing; then unmapped, let go, what the
     /// window manager forgets written back, and its place set for its frame to land at `shown`.
     fn withdraw(&mut self, w: WindowRef, shown: Rect) -> bool {
-        let Some(c) = self.client(w).filter(|c| self.x.clients().contains(c)) else {
+        let Some(c) = self.client(w) else {
             return false;
         };
+        // Withdrawn before, mapped again by its app (R5.2): managed first, as it soon is.
+        let again = self.withdrawn.get(&c).copied();
+        if again.is_some()
+            && crate::withdraw::map_state(&self.x, c)
+                != Some(x11rb::protocol::xproto::MapState::UNMAPPED)
+        {
+            self.wait_for(crate::withdraw::LET_GO, |x| crate::withdraw::managed(x, c));
+        }
+        if !self.x.clients().contains(&c) {
+            return false;
+        }
         let top = self.x.top_level(c).unwrap_or(c);
         for pic in self.pictures.values_mut() {
             if pic.top == top
@@ -1548,7 +1575,7 @@ impl Driver for LinuxDriver {
                 return false;
             }
         };
-        let watched = self.watched.remove(&top).is_some();
+        let watched = self.watched.remove(&top).is_some() || again == Some(true);
         crate::picture::forget(&self.x, top);
         self.withdrawn.insert(c, watched);
         let _ = self.x.conn.change_window_attributes(
@@ -1578,6 +1605,8 @@ impl Driver for LinuxDriver {
             return false;
         };
         let px = self.scale.rect_pixels(frame);
+        // Its map HudKata's own, not its app's, while it waits on it (R5.2).
+        self.mapping_back = Some(c);
         let back = withdraw::start_map_back(&self.x, c, px);
         let mark = match back {
             Ok(Back::Mapped(mark)) => {
@@ -1606,6 +1635,7 @@ impl Driver for LinuxDriver {
         {
             println!("HudKata: {c} mapped back, its hints not put back: {e}");
         }
+        self.mapping_back = None;
         if let Some(watched) = self.withdrawn.remove(&c) {
             let _ = self.x.conn.change_window_attributes(
                 c,

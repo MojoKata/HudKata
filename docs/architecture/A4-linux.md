@@ -90,6 +90,12 @@ slide.
     is where a parked window would be, past every display; no window manager lists it, so it isn't
     asked to leave the taskbar. A window moved back from past the display (KWin, xfwm4) keeps its
     live slide.
+  - **Mapped again by its app** (R5.2): no app measured did, but one may. The driver hears the
+    client's own `MapNotify` while it's withdrawn and tells the core it moved (`Event::Moved`), as
+    for a parked window the system moves; once it's still, the core withdraws it again, its app's
+    size hints kept from its mark. HudKata's own map back (a slide in, quitting, giving it back, a
+    start) is never taken for one: the driver knows the window it's mapping back, and a map heard
+    after the window is unmapped again is an old one.
 - **The ways to slide** (R5.1, R5.5, `crates/linux/src/driver.rs`'s `WAYS`, Dec 23): a live picture,
   the best and the default, the window's own pixmap named through Composite, which follows what it
   draws while it is parked, mapped, past every display, so each slide starts from the window as it

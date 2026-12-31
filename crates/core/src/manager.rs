@@ -3236,7 +3236,9 @@ impl<D: Driver> Manager<D> {
         }
         let id = self.huds[i].id;
         if !self.huds[i].shown {
-            if self.huds[i].away == Away::Parked && !self.huds[i].repark_pending {
+            // Parked and moved by the system, or withdrawn and mapped again by its app (A4.1).
+            let away = self.huds[i].away;
+            if matches!(away, Away::Parked | Away::Withdrawn) && !self.huds[i].repark_pending {
                 self.huds[i].repark_pending = true;
                 self.driver.after(POLL, Timer::Repark(id));
             }
@@ -3292,7 +3294,9 @@ impl<D: Driver> Manager<D> {
         self.decorate(i, None);
     }
 
-    /// A parked window the system moved: once still, back where it was parked (R5.2).
+    /// A parked window the system moved: once still, back where it was parked (R5.2). A withdrawn
+    /// window its app mapped again: once still, withdrawn again, as it was (A4.1); but not on its
+    /// way in, which maps it back anyway, nor shown.
     fn repark(&mut self, id: HudId) {
         let Some(i) = self.index(id) else { return };
         let now = self.driver.now();
@@ -3301,6 +3305,20 @@ impl<D: Driver> Manager<D> {
             return;
         }
         self.huds[i].repark_pending = false;
+        if self.huds[i].away == Away::Withdrawn {
+            if self.huds[i].shown || self.huds[i].state() == State::AnimatingIn {
+                return;
+            }
+            let done = self.withdraw(i);
+            return self.note(format!(
+                "HUD {id}: mapped again by its app, {}",
+                if done {
+                    "withdrawn again"
+                } else {
+                    "not withdrawn again"
+                }
+            ));
+        }
         let h = &self.huds[i];
         let (Some(w), Some(want)) = (h.window, h.parked_at) else {
             return;
