@@ -188,6 +188,9 @@ pub struct Fake {
     pub fail_withdraw: bool,
     /// Mapping back isn't waited out: not managed yet, and at a size its app chose, half its own.
     pub fail_map_back: bool,
+    /// The window manager places a window mapped back its own way, its top left here, as Muffin
+    /// moves one from the focused window's way.
+    pub maps_back_at: Option<(f64, f64)>,
 }
 
 /// An app that can be started, in the fake.
@@ -457,12 +460,16 @@ impl Driver for Fake {
         }
         self.call(format!("map back {} at {frame:?}", w.0));
         self.withdrawn.retain(|x| *x != w);
-        let late = self.fail_map_back;
+        let (late, at) = (self.fail_map_back, self.maps_back_at);
         let f = &mut self.win_mut(w).w.frame;
         *f = frame;
         if late {
             f.w /= 2.0;
             f.h /= 2.0;
+        }
+        if let Some((x, y)) = at {
+            f.x = x;
+            f.y = y;
         }
         !late
     }

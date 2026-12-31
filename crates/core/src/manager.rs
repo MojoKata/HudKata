@@ -2046,16 +2046,22 @@ impl<D: Driver> Manager<D> {
         let w = self.huds[i].window.expect("bound");
         let app = self.huds[i].app;
         if self.huds[i].away == Away::Withdrawn {
-            // Mapped back at its frame under the picture, and managed there (A4.1); then the size
-            // it had, if the app took another (R5.6).
+            // Mapped back at its frame under the picture, and managed there (A4.1); then put there,
+            // and at the size it had (R5.6), should the window manager have placed it its own way
+            // (Muffin moves a window it maps from the focused one's way) or the app taken another.
             self.huds[i].hide_when_free = None;
             if !self.driver.map_back(w, target) {
                 let id = self.huds[i].id;
                 self.note(format!("HUD {id}: not managed again at once, mapped back"));
             }
             if let Some(back) = self.driver.window(w)
-                && ((back.frame.w - target.w).abs() > 0.5 || (back.frame.h - target.h).abs() > 0.5)
+                && back.frame.distance(target) > 0.5
             {
+                let id = self.huds[i].id;
+                self.note(format!(
+                    "HUD {id}: mapped back at {:?}, put at its frame",
+                    store::kept(back.frame)
+                ));
                 self.set_frame(w, target);
             }
             self.huds[i].parked_at = None;
@@ -2426,6 +2432,14 @@ impl<D: Driver> Manager<D> {
             }
             Away::Withdrawn => {
                 self.driver.map_back(w, f);
+                // Where it showed, should the window manager have placed it its own way.
+                if self
+                    .driver
+                    .window(w)
+                    .is_some_and(|back| back.frame.distance(f) > 0.5)
+                {
+                    self.set_frame(w, f);
+                }
             }
             Away::AppHidden => {}
         }

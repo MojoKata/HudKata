@@ -5635,6 +5635,30 @@ fn a_window_mapped_back_at_another_size_is_given_its_own() {
     );
 }
 
+/// R5.2, R5.3: a window the window manager places its own way as it's mapped back (Muffin moves one
+/// from the focused window's way) is put at its frame all the same: as it slides in, as HudKata
+/// quits, as it's given back.
+#[test]
+fn a_window_mapped_back_elsewhere_is_put_at_its_frame() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().maps_back_at = Some((384.0, 197.0));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    assert!(
+        m.events.iter().any(|e| e.contains("put at its frame")),
+        "{:?}",
+        m.events
+    );
+    press(&mut m, Key::Char('1'));
+    m.handle(Event::Quit);
+    assert_eq!(frame(&m, note), docked, "as HudKata quits");
+}
+
 /// R5.2: a withdrawn window its app maps again, that can't be withdrawn again, is noted so.
 #[test]
 fn a_window_mapped_again_that_cant_be_withdrawn_again_is_noted() {
