@@ -256,6 +256,19 @@ its `ci` job is the one check the master branch requires.
   - **Openbox** keeps 67 to 115 pixels of a window on the display, more than the HUD window covers
     at the parking corner, and a window moved back from past the display ends a few pixels from
     where it was asked to go.
+- **`linux-scale`,** HudKata's own windows at a desktop's display scale of 2 (R6.6), in the same
+  Mint 27 container with KWin: `scripts/linux-session.sh` sets `Xft.dpi` to 192 among the root
+  window's X resources (`HUDKATA_SCALE=2`, which `scripts/linux.sh` passes on), as KDE, GNOME and
+  Cinnamon set a desktop's scale: before KWin starts, and again once it's up, as KWin 6.6 clears the
+  X resources as it starts (Dec 31). `crates/app/tests/linux_huds.rs`, seeing the
+  scale, checks only those windows, with HudKata alone: the session's scale read back as 2; the
+  HUD window 128 x 216 pixels in the display's corner by X11's own geometry while HudKata's report
+  says 64 x 108 points; a click on it opening HUD mode 1240 pixels square in the corner for its 620
+  points, and again closing it; its right-click menu twice its points in pixels, on the display, and
+  Esc closing it; each of the three drawn at 2x, its pixels those of its drawing at 2x
+  (`crates/linux/src/draw.rs`), not a drawing at 1x made larger; and HudKata quitting on SIGTERM,
+  never having panicked. What it saw is kept as the run's `linux-scale-results` (`linux-scale.json`
+  and the windows' pictures). At a scale of 1, the default, every other run is as it was.
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners

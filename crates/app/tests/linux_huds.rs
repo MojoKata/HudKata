@@ -3,7 +3,8 @@
 //! as a keyboard would, and what came of each read from the windows and from the state HudKata writes
 //! for the tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
 //! folder given (a full path: `cargo test` runs it from `crates/app`) as `linux-huds.json`. Exits with 1
-//! if a check failed.
+//! if a check failed. In a session at a display scale other than 1 (`HUDKATA_SCALE`, R6.6), it checks
+//! only HudKata's own windows at that scale, HudKata alone, and writes `linux-scale.json`.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -662,6 +663,11 @@ mod linux {
             );
             return 1;
         };
+        // R6.6: at a desktop's scale other than 1 (HUDKATA_SCALE, which scripts/linux-session.sh set
+        // Xft.dpi by), HudKata's own windows at it, and only those: the run at 1 is the rest.
+        if let Some(scale) = desktop_scale() {
+            return at_scale(&mut run, &x, &dir, &report, scale);
+        }
         let sw = x.size.0 as f64;
         // Parked (R5.2): at the bottom-right corner, wholly past the display under KWin; what
         // another window manager keeps on the display, within the HUD window's corner (R5.6).
@@ -2332,5 +2338,257 @@ mod linux {
         let _ = Command::new("kill")
             .args(["-TERM", &pid.to_string()])
             .status();
+    }
+
+    /// The desktop's scale the session was started at (HUDKATA_SCALE), if it isn't 1.
+    fn desktop_scale() -> Option<f64> {
+        std::env::var("HUDKATA_SCALE")
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|s| *s != 1.0)
+    }
+
+    /// How much of `p`, a picture of one of HudKata's windows, is `c`, its drawing: the share of
+    /// its pixels within 2 of the drawing's in each of their bytes (blue, green, red and alpha,
+    /// premultiplied, as HudKata puts them); none if their sizes differ.
+    fn alike(p: &hudkata_linux::picture::Picture, c: &hudkata_linux::draw::Canvas) -> f64 {
+        let want = c.bgra();
+        if (u32::from(p.size.0), u32::from(p.size.1)) != (c.pixmap.width(), c.pixmap.height())
+            || p.pixels.len() != want.len()
+            || want.is_empty()
+        {
+            return 0.0;
+        }
+        let same = p
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(want.as_chunks::<4>().0)
+            .filter(|(a, b)| a.iter().zip(b.iter()).all(|(a, b)| a.abs_diff(*b) <= 2))
+            .count();
+        same as f64 / (want.len() / 4) as f64
+    }
+
+    /// Waits until HudKata's window `w` shows one of `drawings`, as near as `alike` has it (99% of
+    /// its pixels), its picture read through Composite: how alike it was, at best, and the picture
+    /// last read, kept as `name`.png.
+    fn drawn_as(
+        x: &X,
+        w: Window,
+        drawings: &[hudkata_linux::draw::Canvas],
+        dir: &Path,
+        name: &str,
+    ) -> f64 {
+        let end = Instant::now() + CEILING;
+        let mut best = 0.0f64;
+        let mut last = None;
+        while Instant::now() < end {
+            if let Ok(p) = hudkata_linux::picture::picture(x, w) {
+                best = drawings.iter().map(|c| alike(&p, c)).fold(best, f64::max);
+                last = Some(p);
+            }
+            if best >= 0.99 {
+                break;
+            }
+            sleep(100);
+        }
+        if let Some(p) = last {
+            let _ = p.save_png(&dir.join(format!("{name}.png")));
+        }
+        best
+    }
+
+    /// The override-redirect window of HudKata's mapped `size` pixels large, if one is.
+    fn sized(x: &X, size: (f64, f64)) -> Option<(Window, (f64, f64, f64, f64))> {
+        use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+        let tree = x.conn.query_tree(x.root).ok()?.reply().ok()?;
+        tree.children.iter().rev().find_map(|c| {
+            let a = x.conn.get_window_attributes(*c).ok()?.reply().ok()?;
+            if !a.override_redirect || a.map_state != MapState::VIEWABLE {
+                return None;
+            }
+            let g = x.conn.get_geometry(*c).ok()?.reply().ok()?;
+            let r = (g.x as f64, g.y as f64, g.width as f64, g.height as f64);
+            ((r.2, r.3) == size).then_some((*c, r))
+        })
+    }
+
+    /// R6.6: HudKata's own windows at the desktop's scale `s`: the HUD window `s` times its 64 x 108
+    /// points in pixels, in the corner, by X11's own geometry, while HudKata's report says its points;
+    /// HUD mode and the HUD window's menu `s` times their points too; each drawn at the scale, its
+    /// pixels those of its drawing at `s`, not a drawing at 1 made larger. HudKata alone, with no
+    /// HUDs: its windows' points don't hang on any app's. What was seen goes to `linux-scale.json`.
+    fn at_scale(run: &mut Run, x: &X, dir: &Path, report: &Path, s: f64) -> i32 {
+        use hudkata_core::driver::{Choice, MenuEntry};
+        use hudkata_core::places::HUD_WINDOW;
+        use hudkata_linux::draw::Fonts;
+        use hudkata_linux::hudwindow::{self, DROPS};
+        use hudkata_linux::scale::Scale;
+        use hudkata_linux::views;
+        let scale = Scale::new(s);
+        let read = Scale::read(x);
+        run.check(
+            &format!("the desktop's scale is {s}, as its Xft.dpi says"),
+            scale.factor() == s && read == scale,
+            json!({ "asked": s, "read": read.factor() }),
+        );
+        let (sw, sh) = (x.size.0 as f64, x.size.1 as f64);
+        let mut app = start(dir, report, 0);
+        let up = run.until(|r| r.state()["hudWindow"].is_array());
+        let spot = run.state()["hudWindow"].as_array().and_then(|a| {
+            Some((
+                a.first()?.as_f64()?,
+                a.get(1)?.as_f64()?,
+                a.get(2)?.as_f64()?,
+                a.get(3)?.as_f64()?,
+            ))
+        });
+        // In points, the display's corner less its size; in pixels, `s` times each.
+        let (w, h) = HUD_WINDOW;
+        let points = (scale.points(sw) - w, scale.points(sh) - h, w, h);
+        let pixels = (sw - w * s, sh - h * s, w * s, h * s);
+        let hw = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while up && found.is_none() && Instant::now() < end {
+                found = hud_window_at(x, pixels);
+                sleep(50);
+            }
+            found
+        };
+        run.check(
+            &format!(
+                "at {s}x the HUD window is {} x {} pixels in the corner, its report {w} x {h} points",
+                pixels.2, pixels.3
+            ),
+            spot == Some(points) && hw.is_some(),
+            json!({ "report": run.state()["hudWindow"], "points": [points.0, points.1, points.2, points.3], "pixels": [pixels.0, pixels.1, pixels.2, pixels.3], "found": hw }),
+        );
+        let Some(hw) = hw else {
+            terminate(app.id());
+            let _ = ends(&mut app);
+            return 1;
+        };
+        let tab = hudwindow::idle(w, h, true, scale)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let seen = drawn_as(x, hw, &tab, dir, "hud-window-scaled");
+        run.check(
+            &format!("at {s}x the HUD window's tab is drawn at {s}x"),
+            seen >= 0.99,
+            json!({ "alike": seen }),
+        );
+
+        // HUD mode: `DROPS` points square, from the corner, drawn at the scale.
+        let center = (pixels.0 + pixels.2 / 2.0, pixels.1 + pixels.3 / 2.0);
+        click(x, center);
+        let opened = run.mode(true) && mode_drawn(x, hw, pixels, true);
+        let side = DROPS * s;
+        let mode_at = (sw - side, sh - side, side, side);
+        let placed = {
+            use x11rb::protocol::xproto::ConnectionExt as _;
+            let g = x.conn.get_geometry(hw).ok().and_then(|r| r.reply().ok());
+            g.map(|g| (g.x as f64, g.y as f64, g.width as f64, g.height as f64))
+        };
+        run.check(
+            &format!("at {s}x a click on the HUD window opens HUD mode, {side} pixels square in the corner"),
+            opened && placed == Some(mode_at),
+            json!({ "modeOpen": run.state()["modeOpen"], "geometry": placed, "want": [mode_at.0, mode_at.1, mode_at.2, mode_at.3] }),
+        );
+        let mut fonts = Fonts::new();
+        let disc = hudwindow::mode(&mut fonts, &[], None, scale)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let seen = drawn_as(x, hw, &disc, dir, "hud-mode-scaled");
+        run.check(
+            &format!("at {s}x HUD mode is drawn at {s}x"),
+            seen >= 0.99,
+            json!({ "alike": seen }),
+        );
+        click(x, center);
+        let closed = run.mode(false) && mode_drawn(x, hw, pixels, false);
+        run.check(
+            &format!(
+                "at {s}x a click on it again closes HUD mode, the HUD window back in the corner"
+            ),
+            closed && hud_window_at(x, pixels) == Some(hw),
+            json!({ "modeOpen": run.state()["modeOpen"] }),
+        );
+
+        // The HUD window's menu: its points, as HudKata draws it, `s` times over in pixels.
+        let entries = vec![
+            MenuEntry::Item {
+                title: "Settings…".into(),
+                checked: false,
+                choice: Choice::Settings,
+            },
+            MenuEntry::Item {
+                title: "Quit HudKata".into(),
+                checked: false,
+                choice: Choice::Quit,
+            },
+        ];
+        let size = views::menu(&mut fonts, &entries, None, Scale::ONE)
+            .map(|(c, _)| c.size())
+            .unwrap_or_default();
+        let want = (scale.pixels(size.0).ceil(), scale.pixels(size.1).ceil());
+        click_with(x, center, 3);
+        let menu = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while found.is_none() && Instant::now() < end {
+                found = sized(x, want);
+                sleep(50);
+            }
+            found
+        };
+        let inside = menu.is_some_and(|(_, (mx, my, mw, mh))| {
+            mx >= 0.0 && my >= 0.0 && mx + mw <= sw && my + mh <= sh
+        });
+        run.check(
+            &format!(
+                "at {s}x the HUD window's menu is {} x {} pixels for its {} x {} points, on the display",
+                want.0, want.1, size.0, size.1
+            ),
+            menu.is_some() && inside,
+            json!({ "menu": menu.map(|(_, r)| [r.0, r.1, r.2, r.3]), "want": [want.0, want.1] }),
+        );
+        if let Some((m, _)) = menu {
+            // Drawn with no row lit, or one, should the pointer, over it, light that one.
+            let looks: Vec<_> = [None, Some(0), Some(1)]
+                .into_iter()
+                .filter_map(|lit| views::menu(&mut fonts, &entries, lit, scale).map(|(c, _)| c))
+                .collect();
+            let seen = drawn_as(x, m, &looks, dir, "menu-scaled");
+            run.check(
+                &format!("at {s}x the menu is drawn at {s}x, its text too"),
+                seen >= 0.99,
+                json!({ "alike": seen }),
+            );
+            tap(x, ESCAPE);
+            let gone = {
+                let end = Instant::now() + CEILING;
+                while sized(x, want).is_some() && Instant::now() < end {
+                    sleep(50);
+                }
+                sized(x, want).is_none()
+            };
+            run.check("Esc closes the menu", gone, json!(null));
+        }
+
+        terminate(app.id());
+        let quit = ends(&mut app);
+        run.check("HudKata quits on SIGTERM", quit, json!(null));
+        let errors = std::fs::read_to_string(dir.join("hudkata-0.err")).unwrap_or_default();
+        run.check(
+            "HudKata never panicked",
+            !errors.contains("panicked"),
+            json!(errors.lines().last()),
+        );
+        let out = serde_json::to_string_pretty(&Value::Object(std::mem::take(&mut run.seen)))
+            .unwrap_or_default();
+        let _ = std::fs::write(dir.join("linux-scale.json"), out);
+        run.finish()
     }
 }

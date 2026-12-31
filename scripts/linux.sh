@@ -17,7 +17,9 @@
 # toolchain are kept between runs in the Docker volumes hudkata-linux-cargo and hudkata-linux-rustup
 # (Mint's: hudkata-mint27-cargo and hudkata-mint27-rustup; `docker volume rm` them to start afresh).
 # HUDKATA_WM, passed on, names the window manager to run in KWin's place (scripts/linux-session.sh;
-# Mint's image has each of them). With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
+# Mint's image has each of them), and HUDKATA_SCALE, passed on too, the desktop's display scale, 1 by
+# default (R6.6: at another, 2 say, linux_huds checks HudKata's own windows at it, and only those).
+# With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
 # HUDKATA_FUSE=1 is passed on, so packaging/appimage-check.sh opens the AppImage as a desktop does.
 set -eu
 cd "$(dirname "$0")/.."
@@ -59,4 +61,5 @@ exec docker run --rm $tty $fuse --init \
     -e CARGO_TARGET_DIR=/work/target/$TARGET \
     -e HUDKATA_LINUX_LOGS=/work/linux-results/logs \
     -e HUDKATA_WM="${HUDKATA_WM:-kwin}" \
+    -e HUDKATA_SCALE="${HUDKATA_SCALE:-1}" \
     "$TAG" scripts/linux-session.sh "$@"

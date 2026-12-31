@@ -4,6 +4,13 @@
 //! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
 //! Each HUD's picture moves in an overlay of its own, a frame at a time as the event loop runs
 //! ([`LinuxDriver::step_slides`]), so several move at once and nothing waits on one (R4.10).
+//!
+//! The core is handed points, as the macOS driver hands it (R6.6): every measure X gives in pixels
+//! (the displays, the windows' frames, the pointer, a click's place) is made points by the desktop's
+//! scale ([`Scale`]) as it is read, and every measure the core gives is made pixels as it goes to X,
+//! here at the [`Driver`] calls and in [`LinuxDriver::translate`]. Within the driver, what is kept for
+//! X (an overlay's slide, a panel's place) is pixels; what is kept for the core (a menu's rows, the
+//! HUD window's spot) is points.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -36,6 +43,7 @@ use crate::keys::{Keys, Raw};
 use crate::overlay::{self, Held, Overlay};
 use crate::panel::Panel;
 use crate::rolodex::{self, Card, RolodexUi};
+use crate::scale::Scale;
 use crate::slide::FRAME;
 use crate::views;
 use crate::x::X;
@@ -72,8 +80,17 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// The displays (R6.1), by RandR's monitors, the main one first: each its name as its key, and its
-/// part of the work area (`_NET_WORKAREA`) as what's usable. None at all, the whole screen.
-pub fn displays(x: &X) -> Vec<Display> {
+/// part of the work area (`_NET_WORKAREA`) as what's usable. None at all, the whole screen. In
+/// points, at `scale`, which each has as its own (R6.6).
+pub fn displays(x: &X, scale: Scale) -> Vec<Display> {
+    displays_in_pixels(x)
+        .into_iter()
+        .map(|d| scale.display(d))
+        .collect()
+}
+
+/// The displays, as X measures them: in pixels.
+fn displays_in_pixels(x: &X) -> Vec<Display> {
     let usable = x.workarea().unwrap_or_else(|| screen(x));
     let monitors = x
         .conn
@@ -119,7 +136,7 @@ pub fn displays(x: &X) -> Vec<Display> {
     out
 }
 
-/// The whole screen, every display in it.
+/// The whole screen, every display in it, in pixels.
 fn screen(x: &X) -> Rect {
     Rect::new(0.0, 0.0, x.size.0 as f64, x.size.1 as f64)
 }
@@ -204,14 +221,16 @@ fn take_due() -> Vec<Due> {
     })
 }
 
-/// A popup menu showing: its panel, its entries, each row's place and entry, the row lit, and
-/// whether the press that opened it is yet to be let go.
+/// A popup menu showing: its panel, its entries, each row's place (points) and entry, the row lit,
+/// and whether the press that opened it is yet to be let go.
 struct Menu {
     panel: Panel,
+    /// Where it is, in points.
+    frame: Rect,
     entries: Vec<MenuEntry>,
     rows: Vec<(Rect, usize)>,
     lit: Option<usize>,
-    /// Where the mouse was as it opened (root).
+    /// Where the mouse was as it opened (root, points).
     opened_at: (f64, f64),
     /// Whether a press has come since it opened: until one has, a release is the opening press's.
     pressed: bool,
@@ -221,6 +240,7 @@ struct Menu {
 #[derive(Clone, Copy, Debug)]
 struct Grab {
     id: HudId,
+    /// Where the press was (root, points).
     from: (f64, f64),
     dragging: bool,
 }
@@ -235,8 +255,8 @@ struct Sliding {
     next: Instant,
 }
 
-/// What a slide moves: the picture's place, between past its edge and shown; or its alpha, from the
-/// one it had as the fade started, toward whole (in) or clear (out).
+/// What a slide moves: the picture's place (pixels), between past its edge and shown; or its alpha,
+/// from the one it had as the fade started, toward whole (in) or clear (out).
 #[derive(Clone, Copy)]
 enum Motion {
     Move { beyond: Rect, shown: Rect },
@@ -246,6 +266,8 @@ enum Motion {
 /// The driver.
 pub struct LinuxDriver {
     x: X,
+    /// The desktop's scale (R6.6): how many pixels each of the core's points is.
+    scale: Scale,
     keys: Keys,
     start: Instant,
     store: PathBuf,
@@ -338,8 +360,11 @@ impl LinuxDriver {
             .randr_select_input(x.root, x11rb::protocol::randr::NotifyMask::SCREEN_CHANGE);
         x.conn.flush()?;
         let active = x.active();
+        let scale = Scale::read(&x);
+        println!("HudKata: the desktop's scale is {}", scale.factor());
         Ok(Self {
             x,
+            scale,
             keys,
             start: Instant::now(),
             store,
@@ -495,12 +520,18 @@ impl LinuxDriver {
         }
     }
 
+    /// The whole screen, in points.
     fn area(&self) -> Rect {
-        Rect::new(0.0, 0.0, self.x.size.0 as f64, self.x.size.1 as f64)
+        self.scale.rect_points(screen(&self.x))
+    }
+
+    /// A place X gives (root, pixels) in points.
+    fn at(&self, x: i16, y: i16) -> (f64, f64) {
+        self.scale.point((f64::from(x), f64::from(y)))
     }
 
     fn mode_input(&self, panel: XWindow) {
-        // Only the quarter-disc and the rings take clicks: their circle, in rows.
+        // Only the quarter-disc and the rings take clicks: their circle, in rows, in its pixels.
         use x11rb::protocol::shape::{self, ConnectionExt as _};
         use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
         let outer = self
@@ -508,16 +539,17 @@ impl LinuxDriver {
             .iter()
             .map(|v| v.sector.r1)
             .fold(QUARTER, f64::max);
+        let px = |pt: f64| self.scale.pixels(pt);
         let mut rows = Vec::new();
         let step = 4.0;
         let mut dy = 0.0;
         while dy < outer {
             let half = (outer * outer - dy * dy).max(0.0).sqrt();
             rows.push(Rectangle {
-                x: (DROPS - half).floor() as i16,
-                y: (DROPS - dy - step).floor() as i16,
-                width: half.ceil() as u16,
-                height: step as u16,
+                x: px(DROPS - half).floor() as i16,
+                y: px(DROPS - dy - step).floor() as i16,
+                width: px(half).ceil() as u16,
+                height: px(step).ceil() as u16,
             });
             dy += step;
         }
@@ -543,22 +575,22 @@ impl LinuxDriver {
         let _ = self.x.conn.flush();
     }
 
-    /// Takes the pointer and the keyboard for `w` (a menu), trying for a while (`GRAB_TRIES`) while
-    /// another client holds them; false if it couldn't, with neither held.
-    /// Waits, no longer than `APPLIED`, until `w`'s frame is as `done` wants: the window manager makes
-    /// a move or resize after it's asked, and the core reads the frame back at once, as the Mac's
-    /// calls let it.
-    fn applied(&self, w: WindowRef, done: impl Fn(Rect) -> bool) {
+    /// Waits, no longer than `APPLIED`, until client `c`'s frame (pixels) is as `done` wants: the
+    /// window manager makes a move or resize after it's asked, and the core reads the frame back at
+    /// once, as the Mac's calls let it.
+    fn applied(&self, c: XWindow, done: impl Fn(Rect) -> bool) {
         let _ = self.x.conn.flush();
         let t0 = Instant::now();
         while t0.elapsed() < APPLIED {
-            if self.window(w).is_some_and(|win| done(win.frame)) {
+            if self.x.frame(c).is_some_and(&done) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
 
+    /// Takes the pointer and the keyboard for `w` (a menu), trying for a while (`GRAB_TRIES`) while
+    /// another client holds them; false if it couldn't, with neither held.
     fn take_input(&self, w: XWindow) -> bool {
         use x11rb::protocol::xproto::GrabStatus;
         for _ in 0..GRAB_TRIES {
@@ -690,6 +722,25 @@ impl LinuxDriver {
         let _ = self.x.conn.flush();
     }
 
+    /// The desktop's scale read again, as its X resources change (R6.6). Changed, the menu and a
+    /// sector's label, drawn at the one before, close, and the core hears that the displays changed,
+    /// which it reads again in points and places the HUD window by, drawn at the new scale.
+    fn rescale(&mut self) -> Vec<Event> {
+        let now = Scale::read(&self.x);
+        if now == self.scale {
+            return vec![];
+        }
+        println!(
+            "HudKata: the desktop's scale is {}, was {}",
+            now.factor(),
+            self.scale.factor()
+        );
+        self.close_menu();
+        self.hide_label();
+        self.scale = now;
+        vec![Event::DisplaysChanged]
+    }
+
     /// The system's reduce-motion setting (R9.1): as it is first, then each time it changes.
     pub fn motion_event(&mut self) -> Option<Event> {
         self.motion.changed().map(Event::ReduceMotion)
@@ -735,8 +786,11 @@ impl LinuxDriver {
                         .query_pointer(self.x.root)
                         .ok()
                         .and_then(|c| c.reply().ok());
-                    p.map(|p| vec![Event::MouseDown(p.root_x as f64, p.root_y as f64)])
-                        .unwrap_or_default()
+                    p.map(|p| {
+                        let (x, y) = self.at(p.root_x, p.root_y);
+                        vec![Event::MouseDown(x, y)]
+                    })
+                    .unwrap_or_default()
                 }
             };
         }
@@ -788,14 +842,14 @@ impl LinuxDriver {
                 _ => vec![],
             },
             XEvent::ButtonRelease(b) if on_rolo(b.event) && b.detail == 1 => {
-                let at = (b.root_x as f64, b.root_y as f64);
+                let at = self.at(b.root_x, b.root_y);
                 let card = self.rolodex.as_ref().and_then(|r| r.hit(at));
                 vec![Event::RolodexClick(card)]
             }
             XEvent::ButtonRelease(b) if on_rolo(b.event) => vec![],
             XEvent::ButtonPress(b) if Some(b.event) == hud => {
                 if b.detail == 3 {
-                    let at = (b.event_x as f64, b.event_y as f64);
+                    let at = self.at(b.event_x, b.event_y);
                     match self
                         .mode_open
                         .then(|| hudwindow::sector_at(&self.mode, at.0, at.1))
@@ -809,7 +863,7 @@ impl LinuxDriver {
                 }
             }
             XEvent::ButtonRelease(b) if Some(b.event) == hud && b.detail == 1 => {
-                let at = (b.event_x as f64, b.event_y as f64);
+                let at = self.at(b.event_x, b.event_y);
                 match self
                     .mode_open
                     .then(|| hudwindow::sector_at(&self.mode, at.0, at.1))
@@ -820,8 +874,9 @@ impl LinuxDriver {
                 }
             }
             XEvent::MotionNotify(m) if Some(m.event) == hud && self.mode_open => {
-                self.pointer = (m.root_x as f64, m.root_y as f64);
-                let at = hudwindow::sector_at(&self.mode, m.event_x as f64, m.event_y as f64);
+                self.pointer = self.at(m.root_x, m.root_y);
+                let (ex, ey) = self.at(m.event_x, m.event_y);
+                let at = hudwindow::sector_at(&self.mode, ex, ey);
                 if self.hovered == Some(at) {
                     return vec![];
                 }
@@ -830,14 +885,16 @@ impl LinuxDriver {
             }
             XEvent::ButtonRelease(b) if Some(b.event) == picker && b.detail == 1 => {
                 let side = (RADIUS + 2.0) * 2.0;
-                let (cx, cy) = (b.event_x as f64 - side / 2.0, side / 2.0 - b.event_y as f64);
+                let (ex, ey) = self.at(b.event_x, b.event_y);
+                let (cx, cy) = (ex - side / 2.0, side / 2.0 - ey);
                 picker::hit(&picker::layout(), cx, cy)
                     .map(|id| vec![Event::PickerClick(id)])
                     .unwrap_or_default()
             }
             XEvent::MotionNotify(m) if Some(m.event) == picker => {
                 let side = (RADIUS + 2.0) * 2.0;
-                let (cx, cy) = (m.event_x as f64 - side / 2.0, side / 2.0 - m.event_y as f64);
+                let (ex, ey) = self.at(m.event_x, m.event_y);
+                let (cx, cy) = (ex - side / 2.0, side / 2.0 - ey);
                 let at = picker::hit(&picker::layout(), cx, cy);
                 if at != self.picker_hovered {
                     self.picker_hovered = at;
@@ -854,16 +911,17 @@ impl LinuxDriver {
                 }
                 self.grab = Some(Grab {
                     id,
-                    from: (b.root_x as f64, b.root_y as f64),
+                    from: self.at(b.root_x, b.root_y),
                     dragging: false,
                 });
                 vec![Event::TabGrab(id, true)]
             }
             XEvent::MotionNotify(m) => {
+                let now = self.at(m.root_x, m.root_y);
                 let Some(g) = self.grab.as_mut() else {
                     return vec![];
                 };
-                let (dx, dy) = (m.root_x as f64 - g.from.0, m.root_y as f64 - g.from.1);
+                let (dx, dy) = (now.0 - g.from.0, now.1 - g.from.1);
                 if !g.dragging && dx.hypot(dy) < framing::CLICK_SLOP {
                     return vec![];
                 }
@@ -906,6 +964,9 @@ impl LinuxDriver {
                 vec![]
             }
             XEvent::PropertyNotify(p) if p.window == self.x.root => {
+                if p.atom == u32::from(x11rb::protocol::xproto::AtomEnum::RESOURCE_MANAGER) {
+                    return self.rescale();
+                }
                 if p.atom == self.x.atoms._NET_ACTIVE_WINDOW {
                     let now = self.x.active();
                     let before = std::mem::replace(&mut self.active, now);
@@ -961,13 +1022,17 @@ impl LinuxDriver {
                 .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
                 .map(|(_, i)| *i)
         };
-        let inside = |m: &Menu, x: f64, y: f64| {
-            x >= 0.0 && y >= 0.0 && x < m.panel.frame.w && y < m.panel.frame.h
+        let inside =
+            |m: &Menu, x: f64, y: f64| x >= 0.0 && y >= 0.0 && x < m.frame.w && y < m.frame.h;
+        // Where the mouse is on the menu (points), from where it is on the screen: a press or release
+        // may come to another window of HudKata's, the one clicked to open it, before the menu has
+        // the pointer.
+        let scale = self.scale;
+        let root = |rx: i16, ry: i16| scale.point((f64::from(rx), f64::from(ry)));
+        let local = |m: &Menu, rx: i16, ry: i16| {
+            let (x, y) = root(rx, ry);
+            (x - m.frame.x, y - m.frame.y)
         };
-        // Where the mouse is on the menu, from where it is on the screen: a press or release may come
-        // to another window of HudKata's, the one clicked to open it, before the menu has the pointer.
-        let local =
-            |m: &Menu, rx: i16, ry: i16| (rx as f64 - m.panel.frame.x, ry as f64 - m.panel.frame.y);
         let mut chose = None;
         let mut close = false;
         let mut lit = m.lit;
@@ -989,8 +1054,8 @@ impl LinuxDriver {
                 // moved to a row: it stays open, though a menu kept on the screen may have opened
                 // under the mouse. Moved, it is a press dragged to a row, which chooses it.
                 let (ox, oy) = m.opened_at;
-                let unmoved = (b.root_x as f64 - ox).abs() < MENU_SLOP
-                    && (b.root_y as f64 - oy).abs() < MENU_SLOP;
+                let (rx, ry) = root(b.root_x, b.root_y);
+                let unmoved = (rx - ox).abs() < MENU_SLOP && (ry - oy).abs() < MENU_SLOP;
                 let opening = !m.pressed;
                 match row_at(m, x, y) {
                     _ if opening && unmoved => {}
@@ -1033,7 +1098,7 @@ impl LinuxDriver {
         if lit != m.lit {
             m.lit = lit;
             let entries = m.entries.clone();
-            if let Some((canvas, _)) = views::menu(&mut self.fonts, &entries, lit)
+            if let Some((canvas, _)) = views::menu(&mut self.fonts, &entries, lit, self.scale)
                 && let Some(m) = self.menu.as_ref()
             {
                 let _ = m.panel.show(&self.x, &canvas);
@@ -1071,17 +1136,17 @@ impl LinuxDriver {
         let Some(text) = self.hints.get(&id).cloned() else {
             return;
         };
-        let Some(canvas) = views::label(&mut self.fonts, &text, id) else {
+        let Some(canvas) = views::label(&mut self.fonts, &text, id, self.scale) else {
             return;
         };
-        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
+        let (w, h) = canvas.size();
         // Above and left of the mouse, toward the display's middle, on the screen.
         let area = self.area();
         let x = (self.pointer.0 - w - 6.0).clamp(area.x + 4.0, area.x + area.w - w - 4.0);
         let y = (self.pointer.1 - h - 14.0).clamp(area.y + 4.0, area.y + area.h - h - 4.0);
         // One label at a time: one showing goes with its panel, never left behind by the new one.
         self.hide_label();
-        if let Ok(p) = Panel::new(&self.x, Rect::new(x, y, w, h), false) {
+        if let Ok(p) = Panel::new(&self.x, canvas.frame_at((x, y)), false) {
             let _ = p.show(&self.x, &canvas);
             self.label = Some(p);
         }
@@ -1102,9 +1167,14 @@ impl LinuxDriver {
         let t = self.picker_since.elapsed().as_secs_f64() / PULSE_CYCLE;
         let pulse = (1.0 - (t * std::f64::consts::TAU).cos()) / 2.0;
         let hovered = self.picker_hovered.filter(|h| !view.used.contains(h));
-        if let Some(canvas) =
-            views::picker(&mut self.fonts, view.current, &view.used, hovered, pulse)
-        {
+        if let Some(canvas) = views::picker(
+            &mut self.fonts,
+            view.current,
+            &view.used,
+            hovered,
+            pulse,
+            self.scale,
+        ) {
             let _ = panel.show(&self.x, &canvas);
         }
     }
@@ -1325,7 +1395,7 @@ impl Driver for LinuxDriver {
     }
 
     fn displays(&self) -> Vec<Display> {
-        displays(&self.x)
+        displays(&self.x, self.scale)
     }
     fn dock(&self) -> DockSeen {
         DockSeen::Hidden
@@ -1467,7 +1537,7 @@ impl Driver for LinuxDriver {
         }
         Some(Window {
             app: self.x.pid(c)? as Pid,
-            frame: self.x.frame(c)?,
+            frame: self.scale.rect_points(self.x.frame(c)?),
             title: self.x.title(c),
             document: None,
             minimized: self.x.hidden(c),
@@ -1487,10 +1557,9 @@ impl Driver for LinuxDriver {
             let fills = self.x.full_screen(w)
                 && !self.x.hidden(w)
                 && self.x.viewable(w)
-                && self
-                    .x
-                    .frame(w)
-                    .is_some_and(|f| hudkata_core::places::fills(display, f));
+                && self.x.frame(w).is_some_and(|f| {
+                    hudkata_core::places::fills(display, self.scale.rect_points(f))
+                });
             fills.then_some(Cover::FullScreen(FullScreen {
                 app: pid as Pid,
                 number: w,
@@ -1519,20 +1588,24 @@ impl Driver for LinuxDriver {
             .rev()
             .filter(|w| self.x.pid(*w) == Some(app as u32) && !self.x.hidden(*w))
             .filter_map(|w| self.x.frame(w))
+            .map(|f| self.scale.rect_points(f))
             .collect()
     }
     fn set_position(&mut self, w: WindowRef, x: f64, y: f64) {
         if let Some(c) = self.client(w) {
-            let (x, y) = (x.round(), y.round());
+            let (x, y) = (self.scale.pixels(x).round(), self.scale.pixels(y).round());
             let _ = self.x.move_to(c, x as i32, y as i32);
-            self.applied(w, |f| (f.x - x).abs() <= 1.0 && (f.y - y).abs() <= 1.0);
+            self.applied(c, |f| (f.x - x).abs() <= 1.0 && (f.y - y).abs() <= 1.0);
         }
     }
     fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
         if let Some(c) = self.client(w) {
-            let (width, height) = (width.round(), height.round());
+            let (width, height) = (
+                self.scale.pixels(width).round(),
+                self.scale.pixels(height).round(),
+            );
             let _ = self.x.resize(c, width as u32, height as u32);
-            self.applied(w, |f| {
+            self.applied(c, |f| {
                 (f.w - width).abs() <= 1.0 && (f.h - height).abs() <= 1.0
             });
         }
@@ -1572,7 +1645,7 @@ impl Driver for LinuxDriver {
             .query_pointer(self.x.root)
             .ok()
             .and_then(|c| c.reply().ok())
-            .map(|p| (p.root_x as f64, p.root_y as f64))
+            .map(|p| self.at(p.root_x, p.root_y))
             .unwrap_or((0.0, 0.0))
     }
     fn mouse_down(&self) -> bool {
@@ -1589,7 +1662,8 @@ impl Driver for LinuxDriver {
         let own = self.client(w);
         let point = Rect::new(at.0, at.1, 0.0, 0.0);
         for c in self.stacking().into_iter().rev() {
-            if self.x.hidden(c) || !self.x.frame(c).is_some_and(|f| f.contains(point)) {
+            let frame = self.x.frame(c).map(|f| self.scale.rect_points(f));
+            if self.x.hidden(c) || !frame.is_some_and(|f| f.contains(point)) {
                 continue;
             }
             return if Some(c) == own {
@@ -1621,16 +1695,18 @@ impl Driver for LinuxDriver {
         to: Option<(f64, f64)>,
     ) -> f64 {
         let t0 = Instant::now();
+        // Half a pixel, in points.
+        let half = self.scale.points(0.5);
         while t0.elapsed() < Duration::from_secs(1) {
             if let Some(f) = self.window(w).map(|w| w.frame) {
                 if let Some(a) = from
-                    && ((f.x - a.0).abs() > 0.5 || (f.y - a.1).abs() > 0.5)
+                    && ((f.x - a.0).abs() > half || (f.y - a.1).abs() > half)
                 {
                     break;
                 }
                 if let Some(b) = to
-                    && (f.x - b.0).abs() < 0.5
-                    && (f.y - b.1).abs() < 0.5
+                    && (f.x - b.0).abs() < half
+                    && (f.y - b.1).abs() < half
                 {
                     break;
                 }
@@ -1688,16 +1764,14 @@ impl Driver for LinuxDriver {
             return;
         };
         self.sliding.remove(&layer);
-        if !self
-            .overlays
-            .get(&layer)
-            .is_some_and(|o| o.area() == display.frame)
-        {
+        let px = |r: Rect| self.scale.rect_pixels(r);
+        let area = px(display.frame);
+        if !self.overlays.get(&layer).is_some_and(|o| o.area() == area) {
             // An overlay for another display: the one there was goes, with its colormap.
             if let Some(o) = self.overlays.remove(&layer) {
                 o.destroy(&self.x);
             }
-            if let Ok(o) = Overlay::new(&self.x, display.frame) {
+            if let Ok(o) = Overlay::new(&self.x, area) {
                 self.overlays.insert(layer, o);
             }
         }
@@ -1706,11 +1780,11 @@ impl Driver for LinuxDriver {
         };
         // Over the window or clear there, painted, so it can fade (R9.1); a slide in's, as it was.
         let _ = match start {
-            Start::Beyond(edge) => o.show_held(&self.x, &held, edge.beyond(at, display.usable)),
+            Start::Beyond(edge) => o.show_held(&self.x, &held, px(edge.beyond(at, display.usable))),
             Start::Over => o
-                .show_painted(&self.x, &held, at, 1.0)
-                .or_else(|_| o.show_held(&self.x, &held, at)),
-            Start::Clear => o.show_painted(&self.x, &held, at, 0.0),
+                .show_painted(&self.x, &held, px(at), 1.0)
+                .or_else(|_| o.show_held(&self.x, &held, px(at))),
+            Start::Clear => o.show_painted(&self.x, &held, px(at), 0.0),
         };
     }
     fn overlay_shadow(&mut self, _layer: LayerRef, _on: bool) {}
@@ -1722,13 +1796,15 @@ impl Driver for LinuxDriver {
         direction: Direction,
         duration: Duration,
     ) {
-        let Some(from) = self
+        let Some(from_px) = self
             .overlays
             .get(&layer)
             .and_then(|o| o.picture_at(&self.x))
         else {
             return;
         };
+        // Where it goes, worked out in points as the core's are; slid in pixels.
+        let from = self.scale.rect_points(from_px);
         let area = self
             .displays()
             .into_iter()
@@ -1739,7 +1815,8 @@ impl Driver for LinuxDriver {
             (Direction::Out, Some(edge)) => edge.beyond(from, area),
             _ => to,
         };
-        self.slide_overlay(layer, from, end, direction, duration);
+        let end = self.scale.rect_pixels(end);
+        self.slide_overlay(layer, from_px, end, direction, duration);
     }
     fn overlay_fade(&mut self, layer: LayerRef, direction: Direction, duration: Duration) {
         let Some(overlay) = self.overlays.get(&layer) else {
@@ -1773,10 +1850,10 @@ impl Driver for LinuxDriver {
 
     fn place_hud_window(&mut self, spot: Rect, flush: bool) {
         if self.hud_window.is_none() {
-            self.hud_window = HudWindow::new(&self.x, spot, flush).ok();
+            self.hud_window = HudWindow::new(&self.x, spot, flush, self.scale).ok();
         }
         if let Some(h) = self.hud_window.as_mut() {
-            h.place(spot, flush);
+            h.place(spot, flush, self.scale);
             if !self.mode_open {
                 let _ = h.idle(&self.x);
             }
@@ -1828,17 +1905,18 @@ impl Driver for LinuxDriver {
     }
     fn open_picker(&mut self, view: PickerView) {
         self.close_picker();
-        let Some(canvas) = views::picker(&mut self.fonts, view.current, &view.used, None, 0.0)
-        else {
+        let Some(canvas) = views::picker(
+            &mut self.fonts,
+            view.current,
+            &view.used,
+            None,
+            0.0,
+            self.scale,
+        ) else {
             return;
         };
-        let side = canvas.pixmap.width() as f64;
-        let frame = Rect::new(
-            view.center.0 - side / 2.0,
-            view.center.1 - side / 2.0,
-            side,
-            side,
-        );
+        let side = canvas.size().0;
+        let frame = canvas.frame_at((view.center.0 - side / 2.0, view.center.1 - side / 2.0));
         if let Ok(p) = Panel::new(&self.x, frame, true) {
             let _ = p.show(&self.x, &canvas);
             self.grab_keyboard(p.window);
@@ -1870,10 +1948,9 @@ impl Driver for LinuxDriver {
                 .and_then(|(p, _)| self.pictures.get(&p.0).copied());
             let look = held.and_then(|h| {
                 let rect = stage.fitted(Some((h.size.0 as f64, h.size.1 as f64)));
-                let to = (
-                    rect.w.round().max(1.0) as u16,
-                    rect.h.round().max(1.0) as u16,
-                );
+                // In front, a pixel a point at the desktop's scale (R6.6).
+                let px = self.scale.rect_pixels(rect);
+                let to = (px.w.round().max(1.0) as u16, px.h.round().max(1.0) as u16);
                 // Made the card's size on the X server, smoothed, so only that crosses; without
                 // XRender, read whole and made smaller here.
                 let small = scaler
@@ -1901,12 +1978,12 @@ impl Driver for LinuxDriver {
                         (image.data, h.size)
                     }
                 };
-                rolodex::picture_look(&pixels, size, h.depth != 32, rect).map(|l| (l, rect))
+                rolodex::picture_look(&pixels, size, h.depth != 32, px).map(|l| (l, rect))
             });
             let full = stage.fitted(None);
             let look = look.or_else(|| {
                 let icon = self.icon_for(c.app, c.bundle.as_deref());
-                rolodex::icon_look(c.id, icon.as_ref(), full).map(|l| (l, full))
+                rolodex::icon_look(c.id, icon.as_ref(), full, self.scale).map(|l| (l, full))
             });
             // A card for every one of the core's, in its order, a plain one if need be.
             cards.push(Card::new(c.id, look, full, c.pinned));
@@ -1917,6 +1994,7 @@ impl Driver for LinuxDriver {
             view.display.frame,
             cards,
             view.selected,
+            self.scale,
         ) {
             Ok(r) => {
                 self.grab_keyboard(r.windows().0);
@@ -1951,11 +2029,22 @@ impl Driver for LinuxDriver {
             view.edge,
             view.id,
             view.pinned,
+            self.scale,
         ) else {
             return;
         };
         let f = framing::frame(view.window, view.edge);
-        let local = |r: Rect| Rect::new(r.x - area.x, r.y - area.y, r.w, r.h);
+        // Its strips and tab from its own top left, in its pixels.
+        let s = self.scale;
+        let local = |r: Rect| {
+            Rect::new(
+                s.pixels(r.x - area.x),
+                s.pixels(r.y - area.y),
+                s.pixels(r.w),
+                s.pixels(r.h),
+            )
+        };
+        let area = canvas.frame_at((area.x, area.y));
         let mut takes: Vec<Rect> = f.strips.iter().map(|r| local(*r)).collect();
         takes.push(local(f.tab));
         // The panel it has, moved and drawn again: a tab being dragged keeps the pointer, which the
@@ -1981,11 +2070,11 @@ impl Driver for LinuxDriver {
         if let Some(n) = self.notice.take() {
             n.destroy(&self.x);
         }
-        let Some(canvas) = views::notice(&mut self.fonts, text) else {
+        let Some(canvas) = views::notice(&mut self.fonts, text, self.scale) else {
             return;
         };
-        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
-        let frame = Rect::new(at.x + (at.w - w) / 2.0, at.y + (at.h - h) / 2.0, w, h);
+        let (w, h) = canvas.size();
+        let frame = canvas.frame_at((at.x + (at.w - w) / 2.0, at.y + (at.h - h) / 2.0));
         if let Ok(p) = Panel::new(&self.x, frame, false) {
             let _ = p.show(&self.x, &canvas);
             self.notice = Some(p);
@@ -1994,23 +2083,16 @@ impl Driver for LinuxDriver {
     }
     fn menu(&mut self, entries: Vec<MenuEntry>) {
         self.close_menu();
-        let Some((canvas, rows)) = views::menu(&mut self.fonts, &entries, None) else {
+        let Some((canvas, rows)) = views::menu(&mut self.fonts, &entries, None, self.scale) else {
             return;
         };
-        let (w, h) = (canvas.pixmap.width() as f64, canvas.pixmap.height() as f64);
-        let at = self
-            .x
-            .conn
-            .query_pointer(self.x.root)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .map(|p| (p.root_x as f64, p.root_y as f64))
-            .unwrap_or((0.0, 0.0));
+        let (w, h) = canvas.size();
+        let at = self.mouse_at();
         // At the mouse, kept inside the usable part (the panels left out) of the display under it.
         let area = menu_area(&self.displays(), at).unwrap_or_else(|| self.area());
         let x = at.0.min(area.x + area.w - w - 2.0).max(area.x + 2.0);
         let y = at.1.min(area.y + area.h - h - 2.0).max(area.y + 2.0);
-        let Ok(panel) = Panel::new(&self.x, Rect::new(x, y, w, h), true) else {
+        let Ok(panel) = Panel::new(&self.x, canvas.frame_at((x, y)), true) else {
             return;
         };
         let _ = panel.show(&self.x, &canvas);
@@ -2024,6 +2106,7 @@ impl Driver for LinuxDriver {
         }
         self.menu = Some(Menu {
             panel,
+            frame: Rect::new(x, y, w, h),
             entries,
             rows,
             lit: None,

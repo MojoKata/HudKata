@@ -25,6 +25,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use crate::draw::{self, Canvas, Fonts, NAVY, ORANGE, Rgba};
 use crate::hudwindow::{Icon, hud_color, icon_pixmap};
 use crate::panel::Panel;
+use crate::scale::Scale;
 use crate::views;
 use crate::x::{Error, X};
 
@@ -38,7 +39,8 @@ pub const NAME: &str = "HudKata rolodex";
 pub struct Card {
     /// The HUD's id.
     pub id: HudId,
-    /// Its look, a pixel a point in front.
+    /// Its look, a pixel a point in front at the desktop's scale (R6.6): its points times the
+    /// scale.
     pub look: Pixmap,
     /// Where it is in its box.
     pub rect: Rect,
@@ -110,11 +112,12 @@ fn scaled(src: &Pixmap, to: Rect) -> Option<Pixmap> {
     Some(out)
 }
 
-/// The look of a HUD whose window has gone (R10.7): a navy card the size of `to`, bordered in its
-/// HUD's color, its app's icon large in its middle; no icon to be had, HudKata's mark.
-pub fn icon_look(id: HudId, icon: Option<&Icon>, to: Rect) -> Option<Pixmap> {
+/// The look of a HUD whose window has gone (R10.7): a navy card the size of `to` (points), drawn at
+/// `scale`, bordered in its HUD's color, its app's icon large in its middle; no icon to be had,
+/// HudKata's mark.
+pub fn icon_look(id: HudId, icon: Option<&Icon>, to: Rect, scale: Scale) -> Option<Pixmap> {
     let (w, h) = (to.w.round().max(1.0), to.h.round().max(1.0));
-    let mut c = Canvas::new(w as u32, h as u32)?;
+    let mut c = Canvas::scaled(w as u32, h as u32, scale)?;
     let card = draw::rounded(1.5, 1.5, w - 3.0, h - 3.0, 12.0, [true; 4])?;
     c.fill(&card, NAVY);
     c.stroke(&card, hud_color(id), 3.0);
@@ -122,20 +125,13 @@ pub fn icon_look(id: HudId, icon: Option<&Icon>, to: Rect) -> Option<Pixmap> {
     match icon.and_then(icon_pixmap) {
         Some(p) => {
             let k = side / p.width().max(p.height()) as f64;
-            let paint = PixmapPaint {
-                quality: FilterQuality::Bicubic,
-                ..PixmapPaint::default()
-            };
-            c.pixmap.draw_pixmap(
-                0,
-                0,
-                p.as_ref(),
-                &paint,
-                Transform::from_scale(k as f32, k as f32).post_translate(
-                    ((w - p.width() as f64 * k) / 2.0) as f32,
-                    ((h - p.height() as f64 * k) / 2.0) as f32,
+            c.picture(
+                &p,
+                k,
+                (
+                    (w - p.width() as f64 * k) / 2.0,
+                    (h - p.height() as f64 * k) / 2.0,
                 ),
-                None,
             );
         }
         None => {
@@ -147,7 +143,7 @@ pub fn icon_look(id: HudId, icon: Option<&Icon>, to: Rect) -> Option<Pixmap> {
     Some(c.pixmap)
 }
 
-/// The selected card's id (R10.7), in `r` (the canvas's pixels, a square): its HUD's own tab (R4.9),
+/// The selected card's id (R10.7), in `r` (the canvas's points, a square): its HUD's own tab (R4.9),
 /// larger: a circle in the muted color, bordered in the bright one, the id bright; the two flipped
 /// while `pinned`; `fade`, how opaque.
 pub fn id_tab(c: &mut Canvas, fonts: &mut Fonts, id: HudId, pinned: bool, r: Rect, fade: f64) {
@@ -175,7 +171,7 @@ pub fn id_tab(c: &mut Canvas, fonts: &mut Fonts, id: HudId, pinned: bool, r: Rec
 }
 
 /// The cards drawn with the deck at `at` (fractions as it rolls), on `stage`, in a canvas over `area`
-/// (the display's pixels): back to front, each in strips, fading at the ends; the card nearest the
+/// (the display's points) at `scale`: back to front, each in strips, fading at the ends; the card nearest the
 /// front with its id beside it.
 pub fn draw(
     fonts: &mut Fonts,
@@ -183,8 +179,9 @@ pub fn draw(
     area: Rect,
     cards: &[Card],
     at: f64,
+    scale: Scale,
 ) -> Option<Canvas> {
-    let mut c = Canvas::new(area.w as u32, area.h as u32)?;
+    let mut c = Canvas::scaled(area.w as u32, area.h as u32, scale)?;
     let mut scratch = Pixmap::new(c.pixmap.width(), c.pixmap.height())?;
     draw_into(&mut c, &mut scratch, fonts, stage, area, cards, at);
     Some(c)
@@ -203,15 +200,16 @@ pub fn draw_into(
     at: f64,
 ) {
     c.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+    let ts = c.transform();
     let count = cards.len();
     let mut front: Option<(Placed, f64)> = None;
     for p in placed(count, at) {
         let card = &cards[p.card];
         let fade = alpha(count, p.slot);
         if fade >= 1.0 {
-            card_strips(&mut c.pixmap, stage, area, card, p.slot);
+            card_strips(&mut c.pixmap, ts, stage, area, card, p.slot);
         } else {
-            faded(&mut c.pixmap, scratch, stage, area, card, p.slot, fade);
+            faded(&mut c.pixmap, ts, scratch, stage, area, card, p.slot, fade);
         }
         if p.slot.abs() < 0.5 {
             front = Some((p, 1.0 - 2.0 * p.slot.abs()));
@@ -226,9 +224,14 @@ pub fn draw_into(
 }
 
 /// A card fading: drawn opaque in `scratch`, over the part of it the card can reach, cleared first,
-/// then that part laid on `onto` at `fade`, once.
+/// then that part laid on `onto` at `fade`, once; `ts`, from the canvas's points to its pixels.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the card's drawing, as card_strips has it, and its fade"
+)]
 fn faded(
     onto: &mut Pixmap,
+    ts: Transform,
     scratch: &mut Pixmap,
     stage: &Stage,
     area: Rect,
@@ -239,10 +242,11 @@ fn faded(
     let q = stage.quad(&stage.pose(slot), card.rect);
     let (w, h) = (onto.width() as f64, onto.height() as f64);
     // Its corners' reach, a strip's overlap and the edges' smoothing past it, in whole pixels.
-    let x0 = (q.iter().map(|p| p.0).fold(f64::MAX, f64::min) - area.x - 2.0).floor();
-    let y0 = (q.iter().map(|p| p.1).fold(f64::MAX, f64::min) - area.y - 2.0).floor();
-    let x1 = (q.iter().map(|p| p.0).fold(f64::MIN, f64::max) - area.x + 2.0).ceil();
-    let y1 = (q.iter().map(|p| p.1).fold(f64::MIN, f64::max) - area.y + 2.0).ceil();
+    let (sx, sy) = (f64::from(ts.sx), f64::from(ts.sy));
+    let x0 = ((q.iter().map(|p| p.0).fold(f64::MAX, f64::min) - area.x) * sx - 2.0).floor();
+    let y0 = ((q.iter().map(|p| p.1).fold(f64::MAX, f64::min) - area.y) * sy - 2.0).floor();
+    let x1 = ((q.iter().map(|p| p.0).fold(f64::MIN, f64::max) - area.x) * sx + 2.0).ceil();
+    let y1 = ((q.iter().map(|p| p.1).fold(f64::MIN, f64::max) - area.y) * sy + 2.0).ceil();
     let Some(reach) = tiny_skia::Rect::from_ltrb(
         x0.max(0.0) as f32,
         y0.max(0.0) as f32,
@@ -256,7 +260,7 @@ fn faded(
         ..Paint::default()
     };
     scratch.fill_rect(reach, &clear, Transform::identity(), None);
-    card_strips(scratch, stage, area, card, slot);
+    card_strips(scratch, ts, stage, area, card, slot);
     let paint = Paint {
         shader: Pattern::new(
             scratch.as_ref(),
@@ -271,12 +275,13 @@ fn faded(
     onto.fill_rect(reach, &paint, Transform::identity(), None);
 }
 
-/// A card drawn opaque in `c`, strip by strip.
-fn card_strips(c: &mut Pixmap, stage: &Stage, area: Rect, card: &Card, slot: f64) {
+/// A card drawn opaque in `c`, strip by strip, `ts` taking its points to `c`'s pixels.
+fn card_strips(c: &mut Pixmap, ts: Transform, stage: &Stage, area: Rect, card: &Card, slot: f64) {
     let pose = stage.pose(slot);
     let r = card.rect;
     let q = stage.quad(&pose, r);
-    let wide = (q[1].0 - q[0].0).abs().max(1.0);
+    // As wide in pixels as a strip is, at any scale.
+    let wide = ((q[1].0 - q[0].0) * f64::from(ts.sx)).abs().max(1.0);
     let n = ((wide / STRIP).ceil() as usize).clamp(4, 400);
     let (lw, lh) = (card.look.width() as f64, card.look.height() as f64);
     // The look's pixels to the card's own points.
@@ -322,13 +327,7 @@ fn card_strips(c: &mut Pixmap, stage: &Stage, area: Rect, card: &Card, slot: f64
             anti_alias: true,
             ..Paint::default()
         };
-        c.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        c.fill_path(&path, &paint, FillRule::Winding, ts, None);
     }
 }
 
@@ -337,6 +336,8 @@ fn card_strips(c: &mut Pixmap, stage: &Stage, area: Rect, card: &Card, slot: f64
 pub struct RolodexUi {
     backdrop: Panel,
     panel: Panel,
+    /// Where the cards' panel is, in points.
+    area: Rect,
     stage: Stage,
     cards: Vec<Card>,
     roll: Roll,
@@ -347,14 +348,15 @@ pub struct RolodexUi {
 }
 
 impl RolodexUi {
-    /// Opens it on the display at `display` (pixels) with `cards`, `selected` in front: the backdrop,
-    /// then the cards over it, which take the keyboard.
+    /// Opens it on the display at `display` (points) with `cards`, `selected` in front, drawn at
+    /// `scale`: the backdrop, then the cards over it, which take the keyboard.
     pub fn open(
         x: &X,
         fonts: &mut Fonts,
         display: Rect,
         cards: Vec<Card>,
         selected: usize,
+        scale: Scale,
     ) -> Result<Self, Error> {
         let stage = Stage::on(display);
         let b = stage.bounds(cards.len(), true);
@@ -364,11 +366,11 @@ impl RolodexUi {
             (b.y + b.h).min(display.y + display.h).ceil(),
         );
         let area = Rect::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0));
-        let canvas = Canvas::new(area.w as u32, area.h as u32).ok_or("no canvas")?;
+        let canvas = Canvas::scaled(area.w as u32, area.h as u32, scale).ok_or("no canvas")?;
         let scratch =
             Pixmap::new(canvas.pixmap.width(), canvas.pixmap.height()).ok_or("no canvas")?;
-        let backdrop = Panel::new(x, display, true)?;
-        let panel = match Panel::new(x, area, true) {
+        let backdrop = Panel::new(x, scale.rect_pixels(display), true)?;
+        let panel = match Panel::new(x, canvas.frame_at((area.x, area.y)), true) {
             Ok(p) => p,
             Err(e) => {
                 backdrop.destroy(x);
@@ -378,6 +380,7 @@ impl RolodexUi {
         let mut ui = Self {
             backdrop,
             panel,
+            area,
             stage,
             cards,
             roll: Roll::still(selected as f64),
@@ -430,7 +433,7 @@ impl RolodexUi {
             &mut self.scratch,
             fonts,
             &self.stage,
-            self.panel.frame,
+            self.area,
             &self.cards,
             at,
         );
@@ -451,7 +454,7 @@ impl RolodexUi {
         !self.roll.done(self.start.elapsed())
     }
 
-    /// The card at `at` (the screen's pixels), if one is there.
+    /// The card at `at` (the screen's points), if one is there.
     pub fn hit(&self, at: (f64, f64)) -> Option<HudId> {
         let rects: Vec<Rect> = self.cards.iter().map(|c| c.rect).collect();
         let now = self.roll.at(self.start.elapsed());
@@ -525,7 +528,7 @@ mod tests {
             },
         ];
         let mut fonts = Fonts::new();
-        let c = draw(&mut fonts, &s, area, &cards, 0.0).unwrap();
+        let c = draw(&mut fonts, &s, area, &cards, 0.0, Scale::ONE).unwrap();
         let front = s.quad(&s.pose(0.0), r0);
         assert_eq!(at(&c, area, mid(&front)), red);
         // Inside the front card, near its corners: still the card, perspective and all.
@@ -561,7 +564,7 @@ mod tests {
         );
         assert_eq!(at(&c, area, (t.x + 1.0, t.y + 1.0)).3, 0, "round");
         // Rolled on, the second card is in front, its tab unpinned: muted, bordered bright.
-        let c = draw(&mut fonts, &s, area, &cards, 1.0).unwrap();
+        let c = draw(&mut fonts, &s, area, &cards, 1.0, Scale::ONE).unwrap();
         assert_eq!(at(&c, area, mid(&front)), green);
         let t = s.label(&s.pose(0.0), r1);
         let (cy, edge, fill) = (
@@ -594,13 +597,13 @@ mod tests {
             })
             .collect();
         let mut fonts = Fonts::new();
-        let mut c = draw(&mut fonts, &s, area, &cards, 0.0).unwrap();
+        let mut c = draw(&mut fonts, &s, area, &cards, 0.0, Scale::ONE).unwrap();
         let mut bgra = Vec::new();
         c.bgra_into(&mut bgra);
         let room = bgra.as_ptr();
         let mut scratch = Pixmap::new(c.pixmap.width(), c.pixmap.height()).unwrap();
         draw_into(&mut c, &mut scratch, &mut fonts, &s, area, &cards, 0.6);
-        let fresh = draw(&mut fonts, &s, area, &cards, 0.6).unwrap();
+        let fresh = draw(&mut fonts, &s, area, &cards, 0.6, Scale::ONE).unwrap();
         assert!(
             c.pixmap.data() == fresh.pixmap.data(),
             "nothing of the last frame"
@@ -627,7 +630,7 @@ mod tests {
             })
             .collect();
         let mut fonts = Fonts::new();
-        let c = draw(&mut fonts, &s, area, &cards, 0.75).unwrap();
+        let c = draw(&mut fonts, &s, area, &cards, 0.75, Scale::ONE).unwrap();
         // Where the leaving card is, past the others' reach: a quarter opaque.
         let leaving = s.quad(&s.pose(-0.75), cards[0].rect);
         let p = (leaving[2].0 - 10.0, leaving[2].1 - 10.0);
@@ -673,7 +676,7 @@ mod tests {
         let full = s.fitted(None);
         let card = Card::new(id('7'), None, full, false);
         assert_eq!((card.id, card.rect), (id('7'), full));
-        let c = draw(&mut Fonts::new(), &s, area, &[card], 0.0).unwrap();
+        let c = draw(&mut Fonts::new(), &s, area, &[card], 0.0, Scale::ONE).unwrap();
         let px = at(&c, area, mid(&s.quad(&s.pose(0.0), full)));
         assert_eq!(px, NAVY);
         let (look, rect) = solid(&s, (800.0, 500.0), Rgba(200, 30, 30, 255));
@@ -717,7 +720,7 @@ mod tests {
             h: 2,
             argb: vec![0xFF_FF_00_00; 4],
         };
-        let look = icon_look(id('2'), Some(&icon), to).unwrap();
+        let look = icon_look(id('2'), Some(&icon), to, Scale::ONE).unwrap();
         let px = |x, y| look.pixel(x, y).unwrap().demultiply();
         let navy = px(30, 30);
         assert_eq!(
@@ -732,7 +735,50 @@ mod tests {
         );
         let middle = px(200, 125);
         assert!(middle.red() > 240 && middle.green() < 20, "the icon, red");
-        let marked = icon_look(id('2'), None, to).unwrap();
+        let marked = icon_look(id('2'), None, to, Scale::ONE).unwrap();
         assert!(marked.pixel(200, 125).is_some());
+    }
+
+    /// R6.6, R10.7: at 2, the cards are drawn where the perspective has them in points, with twice
+    /// the pixels each way, clear outside them; a gone window's look is its points in twice the
+    /// pixels too.
+    #[test]
+    fn at_two_the_cards_are_their_points_in_twice_the_pixels() {
+        // A small display, so its canvas at 2 is quick to draw.
+        let s = Stage::on(Rect::new(0.0, 0.0, 640.0, 360.0));
+        let b = s.bounds(1, true);
+        let area = Rect::new(b.x.floor(), b.y.floor(), b.w.ceil(), b.h.ceil());
+        let red = Rgba(200, 30, 30, 255);
+        let (look, rect) = solid(&s, (800.0, 500.0), red);
+        let cards = vec![Card {
+            id: id('1'),
+            look,
+            rect,
+            pinned: false,
+        }];
+        let two = Scale::new(2.0);
+        let c = draw(&mut Fonts::new(), &s, area, &cards, 0.0, two).unwrap();
+        assert_eq!(
+            (c.pixmap.width(), c.pixmap.height()),
+            (two.side(area.w as u32), two.side(area.h as u32))
+        );
+        let at2 = |p: (f64, f64)| {
+            c.at(((p.0 - area.x) * 2.0) as u32, ((p.1 - area.y) * 2.0) as u32)
+                .unwrap()
+        };
+        let front = s.quad(&s.pose(0.0), rect);
+        assert_eq!(at2(mid(&front)), red);
+        for corner in front {
+            let m = mid(&front);
+            let p = (
+                corner.0 + (m.0 - corner.0) * 0.04,
+                corner.1 + (m.1 - corner.1) * 0.04,
+            );
+            assert_eq!(at2(p), red);
+        }
+        assert_eq!(c.at(1, c.pixmap.height() - 2).unwrap().3, 0);
+        let to = Rect::new(0.0, 0.0, 400.0, 250.0);
+        let look = icon_look(id('2'), None, to, two).unwrap();
+        assert_eq!((look.width(), look.height()), (800, 500));
     }
 }

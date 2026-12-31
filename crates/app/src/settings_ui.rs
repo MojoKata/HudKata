@@ -164,7 +164,7 @@ fn default_prefix() -> &'static str {
 #[cfg(target_os = "linux")]
 fn displays() -> Vec<(String, String)> {
     hudkata_linux::x::X::connect()
-        .map(|x| hudkata_linux::driver::displays(&x))
+        .map(|x| hudkata_linux::driver::displays(&x, hudkata_linux::scale::Scale::read(&x)))
         .unwrap_or_default()
         .into_iter()
         .map(|d| (d.key, d.name))

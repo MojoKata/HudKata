@@ -6,8 +6,9 @@
 //! drawn in Rust ([`draw`], [`panel`]): the HUD window ([`hudwindow`]), a HUD's frame, the id picker
 //! and a sector's label ([`views`]); the rolodex ([`rolodex`]); the user's apps, by their desktop
 //! entries, for launchers ([`apps`]); an app's icon when its window carries none ([`icons`]),
-//! both found in the XDG data folders ([`xdg`]); and the system's reduce-motion setting
-//! ([`motion`]).
+//! both found in the XDG data folders ([`xdg`]); the system's reduce-motion setting
+//! ([`motion`]); and the desktop's display scale, which the driver measures everything it hands the
+//! core in points by ([`scale`], R6.6).
 #![cfg(target_os = "linux")]
 
 pub mod apps;
@@ -23,6 +24,7 @@ pub mod overlay;
 pub mod panel;
 pub mod picture;
 pub mod rolodex;
+pub mod scale;
 pub mod slide;
 pub mod tray;
 pub mod views;

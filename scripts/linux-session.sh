@@ -4,8 +4,12 @@
 # on X11, compositing, as KDE Plasma 5.24 has it on Ubuntu 22.04. Exits with COMMAND's status.
 # HUDKATA_WM names another window manager that follows EWMH (R1.1) to run in KWin's place:
 # `muffin` (Cinnamon's, Linux Mint's own desktop), `xfwm4` (Xfce's) or `marco` (MATE's), each
-# compositing, or `openbox`, which doesn't. The window manager's log goes to $HUDKATA_LINUX_LOGS
-# (default: ./linux-logs), for when a test fails.
+# compositing, or `openbox`, which doesn't. HUDKATA_SCALE (default 1) is the desktop's display scale
+# (R6.6): another, 2 say, is set before the window manager starts as KDE, GNOME and Cinnamon set it,
+# `Xft.dpi` (96 times it) among the root window's X resources (RESOURCE_MANAGER), and again once
+# it's up if it cleared them, as KWin 6.6 does as it starts, and is passed on to
+# COMMAND. The window manager's log goes to $HUDKATA_LINUX_LOGS (default: ./linux-logs), for when a
+# test fails.
 #
 # The packages it needs are scripts/linux-packages.txt: CI's Ubuntu 22.04 runner installs them, and
 # tests/linux/Dockerfile's image has them (scripts/linux.sh runs this in it).
@@ -31,6 +35,18 @@ case $WM in
 kwin | muffin | xfwm4 | marco | openbox) ;;
 *) echo "linux-session.sh: HUDKATA_WM is kwin, muffin, xfwm4, marco or openbox, not $WM" >&2; exit 2 ;;
 esac
+# The desktop's scale, as Xft.dpi: none set at 1, as a desktop at 1 has none either.
+SCALE=${HUDKATA_SCALE:-1}
+case $SCALE in
+'' | *[!0-9.]* | *.*.* | .*) echo "linux-session.sh: HUDKATA_SCALE is a number, 2 say, not $SCALE" >&2; exit 2 ;;
+esac
+export HUDKATA_SCALE="$SCALE"
+if [ "$SCALE" != 1 ]; then
+    dpi=$(awk -v s="$SCALE" 'BEGIN { printf "%d", 96 * s + 0.5 }')
+    xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "$(printf 'Xft.dpi:\t%s' "$dpi")"
+    echo "linux-session.sh: the desktop's scale is $SCALE (Xft.dpi: $dpi)" >&2
+    export HUDKATA_DPI="$dpi"
+fi
 # The window manager, in a D-Bus session of its own, with the command; up when it names itself the
 # window manager (_NET_SUPPORTING_WM_CHECK, which EWMH has every one of them set).
 exec dbus-run-session -- sh -c '
@@ -49,5 +65,14 @@ exec dbus-run-session -- sh -c '
         sleep 0.1
     done
     echo "linux-session.sh: $WM is the window manager" >&2
+    # The scale as the window manager left it: one that rewrites the X resources as it starts drops
+    # Xft.dpi, which is then set again, so the session is at the scale asked.
+    if [ "${HUDKATA_SCALE:-1}" != 1 ]; then
+        echo "linux-session.sh: with $WM up, RESOURCE_MANAGER is: $(xprop -root RESOURCE_MANAGER 2>&1)" >&2
+        if ! xprop -root RESOURCE_MANAGER 2>/dev/null | grep -q "Xft.dpi"; then
+            xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "$(printf "Xft.dpi:\t%s" "$HUDKATA_DPI")"
+            echo "linux-session.sh: set again: $(xprop -root RESOURCE_MANAGER 2>&1)" >&2
+        fi
+    fi
     "$@"
 ' linux-session "$LOGS" "$WM" "$@"
