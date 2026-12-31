@@ -193,6 +193,87 @@ mod linux {
         last
     }
 
+    /// Where `w`'s frame is once it has been still a while (six polls alike), or the ceiling passes.
+    fn settled(x: &X, w: Window) -> Option<Rect> {
+        let mut last = None;
+        let mut still = 0;
+        until(|| {
+            let now = x.frame(w);
+            still = if now == last && now.is_some() {
+                still + 1
+            } else {
+                0
+            };
+            last = now;
+            (still >= 6).then_some(())
+        });
+        last
+    }
+
+    /// R5.2's proof of concept for a window manager that keeps a window wholly on the display
+    /// (Muffin, Marco; the owner, Dec 30): KWrite's window withdrawn as a client withdraws its own
+    /// (ICCCM 4.1.4: unmapped, and a synthetic UnmapNotify to the root), then mapped again at a
+    /// place set while no window manager holds it. Measured, not checked, under each window
+    /// manager: whether it lets the window go (out of its client list), how long that takes,
+    /// whether KWrite lives on with its title, where the window comes back, and how long that takes.
+    fn withdrawn(run: &mut Run, x: &X, w: Window, pid: u32) {
+        use x11rb::protocol::xproto::{
+            ConfigureWindowAux, EventMask, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
+        };
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let before = moved(x, w, (300, 200));
+        let title = x.title(w);
+        let start = Instant::now();
+        let _ = x.conn.unmap_window(w);
+        let event = UnmapNotifyEvent {
+            response_type: UNMAP_NOTIFY_EVENT,
+            sequence: 0,
+            event: x.root,
+            window: w,
+            from_configure: false,
+        };
+        let _ = x.conn.send_event(
+            false,
+            x.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        );
+        let _ = x.conn.flush();
+        let gone = until(|| (!x.clients().contains(&w)).then_some(()));
+        let gone_ms = ms(start);
+        let alive = std::path::Path::new(&format!("/proc/{pid}")).exists();
+        let parent = x
+            .conn
+            .query_tree(w)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|t| t.parent == x.root);
+        // Its place, set while no window manager holds it, then mapped.
+        let asked = (400, 300);
+        let _ = x
+            .conn
+            .configure_window(w, &ConfigureWindowAux::new().x(asked.0).y(asked.1));
+        let start = Instant::now();
+        let _ = x.conn.map_window(w);
+        let _ = x.conn.flush();
+        let back = until(|| x.clients().contains(&w).then_some(()));
+        let back_ms = ms(start);
+        let landed = settled(x, w);
+        run.measure(
+            "withdrawn, then mapped again (R5.2's proof of concept)",
+            json!({
+                "before": rect(before),
+                "let go": gone.is_some(), "let go, ms": gone_ms,
+                "on the root while withdrawn": parent,
+                "KWrite lives on": alive,
+                "its title the same after": x.title(w) == title,
+                "managed again": back.is_some(), "managed again, ms": back_ms,
+                "its client asked at": [asked.0, asked.1],
+                "its frame after": rect(landed),
+            }),
+        );
+    }
+
     /// The color the screen shows at `(px, py)`, as the compositor drew it: red, green, blue.
     fn on_screen(x: &X, px: i16, py: i16) -> Option<[u8; 3]> {
         use x11rb::protocol::xproto::ImageFormat;
@@ -923,6 +1004,7 @@ mod linux {
         }
 
         full_screen(&mut run, &x, &dir, o);
+        withdrawn(&mut run, &x, w, kwrite.0.id());
 
         drop((kwrite, other));
         let code = run.finish();
