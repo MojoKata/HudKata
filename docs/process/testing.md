@@ -245,8 +245,11 @@ its `ci` job is the one check the master branch requires.
   Mint's own desktop; xfwm4 (`xfwm4`), Xfce's; Marco (`marco`), MATE's, each compositing; and
   Openbox (`openbox`), which doesn't. What they measured is kept as the run's
   `linux-wm-<name>-results`. Under xfwm4 every check passes. Under the others HudKata has gaps,
-  known and written down (Dec 30), so their jobs are shown, failing, but don't decide the run
-  (`scripts/ci_gate.py`'s `REPORTED`) until the fix for each lands and takes it out:
+  known and written down (Dec 30), each listed as the checks it fails in
+  `tests/linux/known-gaps/<name>-<test>.txt` with why (`crates/linux/src/known_gaps.rs`), and
+  the job holds to exactly them: a listed check failing is printed `KNOWN`; one not listed failing
+  fails the job, and so does a listed one that passes, or that the run never reaches, so a list only
+  shrinks as its gaps are fixed. Under KWin no list is read. The gaps:
   - **Muffin and Marco** keep a window wholly on the display, so a parked window stays in view, and
     a window's picture there holds the frame's invisible border, 10 pixels round it, which the
     picture's checks don't expect.
@@ -265,9 +268,8 @@ its `ci` job is the one check the master branch requires.
   (`crates/linux/src/draw.rs`), not a drawing at 1x made larger; and HudKata quitting on SIGTERM,
   never having panicked. What it saw is kept as the run's `linux-scale-results` (`linux-scale.json`
   and the windows' pictures). At a scale of 1, the default, every other run is as it was.
-- **`ci`** passes only when every job before it did (a `linux-wm` job with known gaps shown but
-  not judged, above), or when `tested` answered `true` (`scripts/ci_gate.py`, which reads the
-  run's jobs). On master a Mac job must pass on both Macs.
+- **`ci`** passes only when every job before it did, or when `tested` answered `true`
+  (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
   are often short, and a Mac given no runner (cancelled) doesn't count against it (the owner,
   Dec 22). But when the owner's Mac took one Mac's jobs, a pull request that changes Mac code

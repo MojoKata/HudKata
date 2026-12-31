@@ -1,0 +1,5 @@
+# The X11 calls' known gaps under Marco, MATE's window manager (docs/process/testing.md,
+# `linux-wm`; crates/linux/src/known_gaps.rs): a check a line, its name, then " | " and why.
+its picture is its frame's size, and not blank | Marco's frame has an invisible border, 10 pixels round it, which the pixmap holds
+the overlay's picture shows the window | the overlay shows the whole pixmap, the invisible border included
+out of sight, it's parked past the display, or under the HUD window, still mapped | Marco keeps a window wholly on the display: parking it needs the owner's choice of another means (R5.2)

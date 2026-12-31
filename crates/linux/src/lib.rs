@@ -18,6 +18,7 @@ pub mod driver;
 pub mod hudwindow;
 pub mod icons;
 pub mod keys;
+pub mod known_gaps;
 pub mod motion;
 pub mod overlay;
 pub mod panel;

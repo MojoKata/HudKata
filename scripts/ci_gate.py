@@ -32,14 +32,6 @@ import sys
 
 # The jobs that decide nothing: this one, and what runs after it.
 NOT_JUDGED = {"ci", "dev"}
-# The jobs that run and are shown, failing or not, but whose failures don't fail the run: the window
-# managers under which HudKata has gaps known and written down (docs/process/testing.md,
-# `linux-wm`), each until the fix for its gaps lands and takes it out of here.
-REPORTED = {
-    "linux-wm (muffin)",
-    "linux-wm (marco)",
-    "linux-wm (openbox)",
-}
 PASSED = "success"
 NOT_RUN = {"cancelled", "skipped"}
 # Each Mac's runner label in a job's name: `macos (macos-26)`, `macos (macos-26-intel)`.
@@ -101,7 +93,7 @@ def verdicts(jobs, either, required=()):
     either Mac fails it."""
     runs = {}
     for name, conclusion in jobs:
-        if name in NOT_JUDGED or name in REPORTED:
+        if name in NOT_JUDGED:
             continue
         runs.setdefault(group(name), []).append((name, conclusion))
     out = {}
@@ -141,8 +133,7 @@ def main():
         return 0
     either = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
     required = required_macs(os.environ) if either else []
-    jobs = this_runs_jobs()
-    judged = verdicts(jobs, either, required)
+    judged = verdicts(this_runs_jobs(), either, required)
     if required:
         names = " and ".join({APPLE_SILICON: "Apple silicon", INTEL: "Intel"}[m] for m in required)
         print(f"a pull request changing Mac code, the owner's Mac on: {names}'s must pass")
@@ -152,8 +143,6 @@ def main():
         print("every Mac must pass")
     for job, (ok, conclusions) in sorted(judged.items()):
         print(f"{'passed' if ok else 'FAILED'}  {job}: {', '.join(str(c) for c in conclusions)}")
-    for name, conclusion in sorted(j for j in jobs if j[0] in REPORTED):
-        print(f"shown   {name}: {conclusion} (known gaps: it doesn't decide the run)")
     return 0 if judged and all(ok for ok, _ in judged.values()) else 1
 
 
