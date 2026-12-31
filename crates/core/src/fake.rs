@@ -171,8 +171,16 @@ pub struct Fake {
     pub window_apps: BTreeMap<WindowRef, String>,
     /// The ways it slides a HUD, best first (R5.1): a live picture and a still, as on Linux.
     pub ways: &'static [Way],
-    /// Each picture taken, by its reference, and the way it was taken (R5.5).
+    /// Each picture taken, by its reference, and the way it was taken (R5.5): a live one of a window
+    /// withdrawn, a still from then (A4.1).
     pub picture_ways: BTreeMap<PictureRef, Way>,
+    /// Each picture taken, by its reference, and its window.
+    pub picture_windows: BTreeMap<PictureRef, WindowRef>,
+    /// Keeps a window moved wholly on the main display, as Muffin and Marco do: playing Linux, a
+    /// window parked stays in view, and is withdrawn (R5.2, A4.1).
+    pub keeps_on_display: bool,
+    /// The windows withdrawn, playing Linux (A4.1).
+    pub withdrawn: Vec<WindowRef>,
 }
 
 /// An app that can be started, in the fake.
@@ -308,12 +316,12 @@ impl Fake {
             .1
     }
 
-    /// Whether `w` is out of sight: its app hidden, or parked past the display.
+    /// Whether `w` is out of sight: its app hidden, parked past the display, or withdrawn.
     pub fn out_of_sight(&self, w: WindowRef) -> bool {
         let win = self.win(w);
         let hidden = self.apps.get(&win.w.app).is_some_and(|a| a.hidden);
         let main = self.displays[0].frame;
-        hidden || win.w.frame.x >= main.x + main.w - 1.0
+        hidden || win.w.frame.x >= main.x + main.w - 1.0 || self.withdrawn.contains(&w)
     }
 
     /// The timers due by now, earliest first, taken off the list.
@@ -400,6 +408,42 @@ impl Driver for Fake {
             self.unlisted.push(w);
         }
         self.call(format!("listed {} {listed}", w.0));
+    }
+    fn can_withdraw(&self) -> bool {
+        self.plays_linux
+    }
+    fn withdraw(&mut self, w: WindowRef, shown: Rect) -> bool {
+        if !self.plays_linux || self.window(w).is_none() {
+            return false;
+        }
+        self.call(format!("withdraw {} shown at {shown:?}", w.0));
+        self.withdrawn.retain(|x| *x != w);
+        self.withdrawn.push(w);
+        // Its live pictures stills now; it is where the Linux driver says a withdrawn window is,
+        // past every display.
+        for (p, of) in &self.picture_windows {
+            if *of == w {
+                self.picture_ways.insert(*p, Way::Still);
+            }
+        }
+        let right = self
+            .displays
+            .iter()
+            .map(|d| d.frame.x + d.frame.w)
+            .fold(0.0, f64::max);
+        let win = self.win_mut(w);
+        win.w.frame.x = right + 100.0;
+        win.w.frame.y = 0.0;
+        true
+    }
+    fn map_back(&mut self, w: WindowRef, frame: Rect) -> bool {
+        if !self.withdrawn.contains(&w) {
+            return self.window(w).is_some();
+        }
+        self.call(format!("map back {} at {frame:?}", w.0));
+        self.withdrawn.retain(|x| *x != w);
+        self.win_mut(w).w.frame = frame;
+        true
     }
     fn set_app_hidden(&mut self, app: Pid, hidden: bool) {
         if let Some(a) = self.apps.get_mut(&app)
@@ -557,9 +601,16 @@ impl Driver for Fake {
     }
     fn set_position(&mut self, w: WindowRef, x: f64, y: f64) {
         self.call(format!("move {} to {x},{y}", w.0));
+        let main = self.displays.first().map(|d| d.frame);
+        let keeps = self.keeps_on_display;
         let win = self.win_mut(w);
         win.w.frame.x = x;
         win.w.frame.y = y;
+        if let Some(d) = main.filter(|_| keeps) {
+            let f = &mut win.w.frame;
+            f.x = f.x.min(d.x + d.w - f.w).max(d.x);
+            f.y = f.y.min(d.y + d.h - f.h).max(d.y);
+        }
     }
     fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
         self.call(format!("size {} to {width}x{height}", w.0));
@@ -625,6 +676,10 @@ impl Driver for Fake {
         way: Way,
     ) -> Option<(PictureRef, Rect)> {
         self.number(w)?;
+        // A window withdrawn draws nothing to take (A4.1).
+        if self.withdrawn.contains(&w) {
+            return None;
+        }
         if self.fail_pictures > 0 {
             self.fail_pictures -= 1;
             return None;
@@ -633,6 +688,7 @@ impl Driver for Fake {
         let p = PictureRef(self.next_picture);
         self.pictures.push(p);
         self.picture_ways.insert(p, way);
+        self.picture_windows.insert(p, w);
         Some((p, Rect::new(60.0, 60.0, frame.w, frame.h)))
     }
     fn picture_alone(&mut self, w: WindowRef, _scale: f64) -> Option<PictureRef> {
@@ -642,6 +698,7 @@ impl Driver for Fake {
     fn drop_picture(&mut self, p: PictureRef) {
         self.pictures.retain(|x| *x != p);
         self.picture_ways.remove(&p);
+        self.picture_windows.remove(&p);
     }
     fn overlay_show(
         &mut self,

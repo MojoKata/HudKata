@@ -62,6 +62,9 @@ pub enum Away {
     AppHidden,
     /// Parked in the corner past the right-most display.
     Parked,
+    /// Withdrawn (A4.1): where the window manager keeps a parked window in view, more of it than
+    /// the HUD window covers, unmapped as its own app would, the window manager letting it go.
+    Withdrawn,
 }
 
 /// A HUD's window being waited for, its app started or asked for one (R2.4).
@@ -347,6 +350,10 @@ pub struct Manager<D: Driver> {
     last_saved: Option<String>,
     /// The windows out of sight, each with how to bring it back, as written down (R2.7).
     away: Vec<(WindowRef, OutOfSight)>,
+    /// The window manager has kept a parked window in view, more of it than the HUD window covers:
+    /// from then on, for the rest of the session, every HUD's window is withdrawn at once, never
+    /// moved first (R5.2, A4.1).
+    withdrawing: bool,
     loading: bool,
     spot: Option<(Rect, bool)>,
     /// The Dock's frame as it was last read, none while it is hidden (R10.1).
@@ -397,6 +404,7 @@ impl<D: Driver> Manager<D> {
             focus_given: None,
             last_saved: None,
             away: Vec::new(),
+            withdrawing: false,
             loading: false,
             spot: None,
             dock_seen: None,
@@ -1573,9 +1581,33 @@ impl<D: Driver> Manager<D> {
     // MARK: The slides (R4, R5)
 
     /// The way HUD `h` slides (R5.1, R5.5): the best of the platform's ways no better than the one
-    /// chosen; none, and it shows and hides at once.
+    /// chosen; none, and it shows and hides at once. A window withdrawn, or to be withdrawn as it
+    /// goes, has no live picture while it's out of sight: a still at best, taken as it slid out
+    /// (A4.1).
     fn way_of(&self, h: &Hud) -> Option<Way> {
-        Way::pick(h.way, self.driver.ways())
+        let still = (h.away == Away::Withdrawn && !h.shown) || self.withdraws();
+        let chosen = match h.way {
+            _ if !still => h.way,
+            Some(w) => Some(w.max(Way::Still)),
+            None => Some(Way::Still),
+        };
+        Way::pick(chosen, self.driver.ways())
+    }
+
+    /// Whether every HUD's window is withdrawn as it goes, never moved first (R5.2, A4.1): the
+    /// window manager has kept a parked one in view, more of it than the HUD window covers.
+    fn withdraws(&self) -> bool {
+        self.withdrawing && self.driver.can_withdraw()
+    }
+
+    /// How a window parked goes now (R5.2): withdrawn once the window manager has kept a parked
+    /// one in view; else moved to the corner.
+    fn parked_away(&self) -> Away {
+        if self.withdraws() {
+            Away::Withdrawn
+        } else {
+            Away::Parked
+        }
     }
 
     fn take_picture(&mut self, i: usize) -> Option<(PictureRef, Rect)> {
@@ -1616,27 +1648,23 @@ impl<D: Driver> Manager<D> {
     /// HUD `i`'s window written down as it will go out of sight, by [`Self::put_out_of_sight`] with
     /// `park` (R2.7): false, it couldn't be, and mustn't go.
     fn write_down(&mut self, i: usize, park: bool) -> bool {
-        let parks = park || !self.driver.hides_apps();
-        self.remember_away(i, parks, !parks)
+        if park || !self.driver.hides_apps() {
+            let away = self.parked_away();
+            self.remember_away(i, away, false)
+        } else {
+            self.remember_away(i, Away::AppHidden, false)
+        }
     }
 
-    /// Out of sight, once written down ([`Self::write_down`]): parked, or its app hidden (R5.2);
-    /// always parked where the platform doesn't hide apps. Parked `whole`, it is also settled in its
-    /// corner and left out of the taskbar; a slide out leaves that for its arrival
+    /// Out of sight, once written down ([`Self::write_down`]): parked ([`Self::park`]), or its app
+    /// hidden (R5.2); always parked where the platform doesn't hide apps. Parked `whole`, it is also
+    /// settled in its corner and left out of the taskbar; a slide out leaves that for its arrival
     /// ([`Self::finish_parking`]). How long the window took to go, in ms.
     fn put_out_of_sight(&mut self, i: usize, park: bool, whole: bool) -> f64 {
         let w = self.huds[i].window.expect("bound");
         let app = self.huds[i].app;
-        let frame = self.huds[i].frame;
         if park || !self.driver.hides_apps() {
-            self.huds[i].away = Away::Parked;
-            let spot = self.driver.parking_spot(&self.driver.displays());
-            self.driver.set_position(w, spot.0, spot.1);
-            let ms = self.driver.wait_moved(w, Some((frame.x, frame.y)), None);
-            if whole {
-                self.finish_parking(i);
-            }
-            ms
+            self.park(i, whole, true)
         } else {
             self.huds[i].away = Away::AppHidden;
             self.driver.set_app_hidden(app, true);
@@ -1651,6 +1679,65 @@ impl<D: Driver> Manager<D> {
         let Some(w) = self.huds[i].window else { return };
         self.huds[i].parked_at = self.settle_in_corner(w);
         self.driver.set_listed(w, false);
+    }
+
+    /// HUD `i`'s window parked, written down so already (R5.2, R2.7): moved to the corner; or,
+    /// where the platform can withdraw a window (A4.1) and the window manager keeps a parked one in
+    /// view, more of it than the HUD window covers (found by what it does: the first window parked
+    /// is moved, then looked at, settled in the corner), withdrawn, written down so first. Once one
+    /// is, every window after it is withdrawn at once, for the rest of the session, never moved
+    /// first. Parked `whole`, a window moved is also settled and left out of the taskbar
+    /// ([`Self::finish_parking`]). How long the window took to go, in ms, its move waited for if
+    /// `wait`.
+    fn park(&mut self, i: usize, whole: bool, wait: bool) -> f64 {
+        let w = self.huds[i].window.expect("bound");
+        let frame = self.huds[i].frame;
+        // Written down withdrawn already ([`Self::parked_away`]); should it fail, a withdrawn
+        // window's entry brings one moved back too.
+        if self.withdraws() && self.withdraw(i) {
+            return 0.0;
+        }
+        self.huds[i].away = Away::Parked;
+        let spot = self.driver.parking_spot(&self.driver.displays());
+        self.driver.set_position(w, spot.0, spot.1);
+        let ms = if wait {
+            self.driver.wait_moved(w, Some((frame.x, frame.y)), None)
+        } else {
+            0.0
+        };
+        if self.driver.can_withdraw() && !self.withdrawing {
+            let parked = self.settle_in_corner(w);
+            let displays = self.driver.displays();
+            if let Some(f) = parked.filter(|f| places::shows_past_hud_window(&displays, *f)) {
+                self.withdrawing = true;
+                let id = self.huds[i].id;
+                self.note(format!(
+                    "HUD {id}: parked, it shows past the HUD window at {:?}: withdrawn, as every window parked from now on",
+                    store::kept(f)
+                ));
+                if self.remember_away(i, Away::Withdrawn, false) && self.withdraw(i) {
+                    return ms;
+                }
+            }
+        }
+        if whole {
+            self.finish_parking(i);
+        }
+        ms
+    }
+
+    /// HUD `i`'s window withdrawn, to come back where it showed (A4.1): whether it was.
+    fn withdraw(&mut self, i: usize) -> bool {
+        let Some(w) = self.huds[i].window else {
+            return false;
+        };
+        let shown = self.huds[i].frame;
+        let done = self.driver.withdraw(w, shown);
+        if done {
+            self.huds[i].away = Away::Withdrawn;
+            self.huds[i].parked_at = None;
+        }
+        done
     }
 
     /// HUD `i` sent out from shown (R4.10): written down (R2.7), the picture over the window, the
@@ -1942,7 +2029,8 @@ impl<D: Driver> Manager<D> {
     }
 
     /// HUD `i`'s arrival in view at `target`, under the picture if one slid: shown again where it was
-    /// hidden, moved back and listed where it was parked (R5.2); in front, its app the active one
+    /// hidden, moved back and listed where it was parked, mapped back there where it was withdrawn
+    /// (R5.2, A4.1); in front, its app the active one
     /// (R3.3), unless another HUD asked for after it is shown or on its way in, which keeps the focus
     /// (R4.10); then the picture gone (A1.5), the window crossed off the list (R2.7), its frame
     /// (R4.9), and an edge or display chosen meanwhile (R4.1). Whether it was in view at once, and
@@ -1950,7 +2038,21 @@ impl<D: Driver> Manager<D> {
     fn arrive_in(&mut self, i: usize, target: Rect, picture: bool) -> (bool, bool) {
         let w = self.huds[i].window.expect("bound");
         let app = self.huds[i].app;
-        if self.huds[i].away == Away::Parked {
+        if self.huds[i].away == Away::Withdrawn {
+            // Mapped back at its frame under the picture, and managed there (A4.1); then the size
+            // it had, if the app took another (R5.6).
+            self.huds[i].hide_when_free = None;
+            if !self.driver.map_back(w, target) {
+                let id = self.huds[i].id;
+                self.note(format!("HUD {id}: not managed again at once, mapped back"));
+            }
+            if let Some(back) = self.driver.window(w)
+                && ((back.frame.w - target.w).abs() > 0.5 || (back.frame.h - target.h).abs() > 0.5)
+            {
+                self.set_frame(w, target);
+            }
+            self.huds[i].parked_at = None;
+        } else if self.huds[i].away == Away::Parked {
             self.huds[i].hide_when_free = None;
             if self.huds[i].hidden_while_parked {
                 self.driver.set_app_hidden(app, false);
@@ -2260,14 +2362,12 @@ impl<D: Driver> Manager<D> {
         if self.driver.app_hidden(self.huds[i].app) {
             self.huds[i].away = Away::AppHidden;
         } else {
-            if !self.remember_away(i, true, false) {
+            let away = self.parked_away();
+            if !self.remember_away(i, away, false) {
                 return;
             }
-            self.huds[i].away = Away::Parked;
-            let spot = self.driver.parking_spot(&self.driver.displays());
-            self.driver.set_position(w, spot.0, spot.1);
-            self.huds[i].parked_at = self.settle_in_corner(w);
-            self.driver.set_listed(w, false);
+            // On another Space, its move isn't waited for.
+            self.park(i, true, false);
         }
         self.huds[i].shown = false;
         let id = self.huds[i].id;
@@ -2311,10 +2411,16 @@ impl<D: Driver> Manager<D> {
         if self.huds[i].shown {
             return;
         }
-        if self.huds[i].away == Away::Parked {
-            let f = self.huds[i].frame;
-            self.set_frame(w, f);
-            self.driver.set_listed(w, true);
+        let f = self.huds[i].frame;
+        match self.huds[i].away {
+            Away::Parked => {
+                self.set_frame(w, f);
+                self.driver.set_listed(w, true);
+            }
+            Away::Withdrawn => {
+                self.driver.map_back(w, f);
+            }
+            Away::AppHidden => {}
         }
         self.huds[i].hide_when_free = None;
         self.huds[i].hidden_while_parked = false;
@@ -2590,9 +2696,12 @@ impl<D: Driver> Manager<D> {
     /// with its app hidden, so that a crash at any step brings it back, then, its app shown, as
     /// parked only (R2.7). Not written down, it is brought back into view, as its app shown shows it.
     fn park_while_hidden(&mut self, j: usize) {
-        let Some(w) = self.huds[j].window else { return };
+        if self.huds[j].window.is_none() {
+            return;
+        }
         let id = self.huds[j].id;
-        if !self.remember_away(j, true, true) {
+        let away = self.parked_away();
+        if !self.remember_away(j, away, true) {
             self.restore(j);
             self.dock(j);
             self.decorate(j, None);
@@ -2600,14 +2709,11 @@ impl<D: Driver> Manager<D> {
                 "HUD {id}: not written down, so brought back as its app is shown for another HUD"
             ));
         }
-        let spot = self.driver.parking_spot(&self.driver.displays());
-        self.driver.set_position(w, spot.0, spot.1);
-        self.huds[j].parked_at = self.settle_in_corner(w);
-        self.driver.set_listed(w, false);
-        self.huds[j].away = Away::Parked;
+        self.park(j, true, false);
         self.driver.set_app_hidden(self.huds[j].app, false);
         // Not written, the list still brings it back, its app shown again as it is already.
-        self.remember_away(j, true, false);
+        let away = self.huds[j].away;
+        self.remember_away(j, away, false);
         self.note(format!("HUD {id}: parked, its app shown for another HUD"));
     }
 
@@ -2712,7 +2818,7 @@ impl<D: Driver> Manager<D> {
             if !h.pinned {
                 // Parked, it is HudKata's to bring back; its app hidden may be the user's doing, so
                 // isn't written down to show.
-                if !parked || self.remember_away(i, true, false) {
+                if !parked || self.remember_away(i, Away::Parked, false) {
                     return format!("taken back out of sight ({:?})", self.huds[i].away);
                 }
                 self.restore(i);
@@ -2780,15 +2886,16 @@ impl<D: Driver> Manager<D> {
                 .is_some_and(|s| (s - started).abs() < 1.0)
     }
 
-    /// HUD `i`'s window written down as out of sight, before it is: parked, its app hidden, or both,
-    /// and where it showed. False, the list couldn't be written: the list is as it was, the user is
-    /// told why, and the window mustn't go.
+    /// HUD `i`'s window written down as out of sight, before it is: `away`, parked, withdrawn or its
+    /// app hidden, and its app hidden too if `app_hidden` (parked while a panel held the keyboard,
+    /// R5.2); and where it showed. False, the list couldn't be written: the list is as it was, the
+    /// user is told why, and the window mustn't go.
     ///
     /// A write is the file and its folder synced to the disk, which the slide waits for: some
     /// milliseconds on an SSD (5 ms at the median, 11 at most, on a Linux VM's XFS), more on a busy
     /// or spinning disk. So the list is written only when what it says changes: an entry as it was
     /// isn't written again.
-    fn remember_away(&mut self, i: usize, parked: bool, app_hidden: bool) -> bool {
+    fn remember_away(&mut self, i: usize, away: Away, app_hidden: bool) -> bool {
         let h = &self.huds[i];
         let Some(w) = h.window else { return true };
         let entry = OutOfSight {
@@ -2797,8 +2904,9 @@ impl<D: Driver> Manager<D> {
             boot: self.driver.boot(),
             window_number: self.driver.number(w).unwrap_or(h.number),
             title: self.driver.window(w).map(|w| w.title).unwrap_or_default(),
-            parked,
-            app_hidden,
+            parked: away == Away::Parked,
+            app_hidden: app_hidden || away == Away::AppHidden,
+            withdrawn: away == Away::Withdrawn,
             frame: store::kept(h.frame),
         };
         if self.away.iter().any(|(x, e)| *x == w && *e == entry) {
@@ -2847,8 +2955,9 @@ impl<D: Driver> Manager<D> {
     }
 
     /// As HudKata starts, the windows a HudKata before it left out of sight (it crashed, or the
-    /// computer lost power) brought back into view, each still there: its app shown, and, parked,
-    /// moved back where it showed and listed again. Then the list is empty.
+    /// computer lost power) brought back into view, each still there: its app shown; parked, moved
+    /// back where it showed and listed again; withdrawn, mapped back there if it's still unmapped,
+    /// what withdrawing it changed put back, then as a parked one. Then the list is empty.
     fn bring_back_left_out_of_sight(&mut self) {
         let Some(text) = self.driver.load_out_of_sight() else {
             return;
@@ -2880,9 +2989,22 @@ impl<D: Driver> Manager<D> {
                 self.driver.set_app_hidden(e.pid, false);
             }
             match w {
-                Some(w) if e.parked => {
-                    if let Some(f) = store::frame_of(&e.frame) {
-                        let f = places::in_sight(&displays, f);
+                Some(w) if e.parked || e.withdrawn => {
+                    // Where it showed, or, that unknown, where it is now, both made to be seen.
+                    let shown = store::frame_of(&e.frame)
+                        .or_else(|| {
+                            e.withdrawn
+                                .then(|| self.driver.window(w).map(|w| w.frame))
+                                .flatten()
+                        })
+                        .map(|f| places::in_sight(&displays, f));
+                    if let Some(f) = shown {
+                        // Withdrawn, mapped back there if it's still unmapped (the X server maps
+                        // it back as HudKata dies), what withdrawing it changed put back (A4.1);
+                        // then as a parked one, which it may have been as HudKata died.
+                        if e.withdrawn {
+                            self.driver.map_back(w, f);
+                        }
                         self.set_frame(w, f);
                         self.driver.wait_moved(w, None, Some((f.x, f.y)));
                     }
@@ -3244,7 +3366,8 @@ impl<D: Driver> Manager<D> {
                     let (app, id) = (h.app, h.id);
                     self.huds[i].hide_when_free = None;
                     // Not written down, it stays parked, its app not hidden (R2.7).
-                    if self.remember_away(i, true, true) {
+                    let away = self.huds[i].away;
+                    if self.remember_away(i, away, true) {
                         self.driver.set_app_hidden(app, true);
                         self.huds[i].hidden_while_parked = true;
                         self.note(format!(

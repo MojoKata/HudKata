@@ -104,6 +104,28 @@ pub fn hud_window_spot(displays: &[Display], dock: Option<Rect>) -> (Rect, bool)
     (r, true)
 }
 
+/// Whether a window parked at `frame` shows more than the HUD window covers (R5.2, R5.6): some part
+/// of it on a display lies outside the HUD window's rectangle at the parking corner. A window wholly
+/// past every display shows nowhere; one kept in the corner within that rectangle (xfwm4 keeps 29
+/// pixels) is covered; one kept wider or taller there (Openbox, 115 by 67), or wholly on the display
+/// (Muffin, Marco), shows. Where the platform can, such a window is withdrawn instead (A4.1).
+pub fn shows_past_hud_window(displays: &[Display], frame: Rect) -> bool {
+    // A point's slack, for frames rounded at a desktop's scale (R6.6).
+    const SLACK: f64 = 1.0;
+    let (hud, _) = hud_window_spot(displays, None);
+    displays.iter().any(|d| {
+        let (x0, y0) = (frame.x.max(d.frame.x), frame.y.max(d.frame.y));
+        let x1 = (frame.x + frame.w).min(d.frame.x + d.frame.w);
+        let y1 = (frame.y + frame.h).min(d.frame.y + d.frame.h);
+        let on = x1 - x0 > SLACK && y1 - y0 > SLACK;
+        let covered = x0 >= hud.x - SLACK
+            && y0 >= hud.y - SLACK
+            && x1 <= hud.x + hud.w + SLACK
+            && y1 <= hud.y + hud.h + SLACK;
+        on && !covered
+    })
+}
+
 /// Whether a window at `frame` is parked: its top-left by the parking corner's side, the rest past
 /// the display (A2.3), as a HUD taken back after a restart may find it.
 pub fn looks_parked(frame: Rect, corner: (f64, f64)) -> bool {
@@ -304,6 +326,43 @@ mod tests {
             hud_window_spot(&d, Some(right)),
             (Rect::new(1306.0, 792.0, 64.0, 108.0), false)
         );
+    }
+
+    /// R5.2, R5.6, A4.1: a parked window shows more than the HUD window covers when some part of it
+    /// on a display lies outside the HUD window's rectangle at the parking corner, measured as each
+    /// window manager keeps it there: KWin lets it go wholly past, xfwm4 keeps 29 pixels, Openbox
+    /// 115 by 67, Muffin and Marco all of it.
+    #[test]
+    fn a_parked_window_shows_past_the_hud_window_by_what_is_kept_in_view() {
+        let one = vec![display("main", Rect::new(0.0, 0.0, 1920.0, 1080.0))];
+        let (w, h) = (648.0, 515.0);
+        let kept = |x: f64, y: f64| Rect::new(x, y, w, h);
+        // KWin: wholly past.
+        assert!(!shows_past_hud_window(&one, kept(1920.0, 1080.0)));
+        // xfwm4: 29 by 29 in the corner, within the HUD window's 64 by 108.
+        assert!(!shows_past_hud_window(&one, kept(1891.0, 1051.0)));
+        // Openbox: 115 wide, 67 tall, wider than the HUD window.
+        assert!(shows_past_hud_window(&one, kept(1805.0, 1013.0)));
+        // Taller than it, though narrow.
+        assert!(shows_past_hud_window(&one, kept(1880.0, 900.0)));
+        // Muffin and Marco: wholly on the display, at its bottom right.
+        assert!(shows_past_hud_window(&one, kept(1920.0 - w, 1080.0 - h)));
+        // Just the HUD window's size, exactly in the corner, and a point over it, rounding: covered.
+        assert!(!shows_past_hud_window(&one, kept(1856.0, 972.0)));
+        assert!(!shows_past_hud_window(&one, kept(1855.5, 971.5)));
+        // Past the right, but along the bottom of another display: it shows there.
+        let two = vec![
+            display("main", Rect::new(0.0, 0.0, 1920.0, 1080.0)),
+            display("below", Rect::new(1920.0, 1080.0, 1280.0, 800.0)),
+        ];
+        assert!(!shows_past_hud_window(
+            &two,
+            Rect::new(3200.0, 1880.0, w, h)
+        ));
+        assert!(shows_past_hud_window(&two, Rect::new(1940.0, 1100.0, w, h)));
+        // Past the right of the main display, beside the corner's display, but on neither.
+        assert!(!shows_past_hud_window(&two, Rect::new(1920.0, 0.0, w, h)));
+        assert!(!shows_past_hud_window(&[], kept(0.0, 0.0)), "no displays");
     }
 
     #[test]

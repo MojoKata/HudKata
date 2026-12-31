@@ -167,6 +167,10 @@ pub struct OutOfSight {
     pub parked: bool,
     /// Its app hidden: shown again.
     pub app_hidden: bool,
+    /// Withdrawn (A4.1): mapped back at `frame` if it's still unmapped, what withdrawing it changed
+    /// put back, then as a parked one, moved back to `frame` and listed again.
+    #[serde(default, skip_serializing_if = "no")]
+    pub withdrawn: bool,
     /// Where it showed: x, y, width, height.
     pub frame: Vec<f64>,
 }
@@ -285,6 +289,7 @@ mod tests {
                 title: "note.txt".into(),
                 parked: true,
                 app_hidden: false,
+                withdrawn: false,
                 frame: kept(Rect::new(420.0, 25.0, 600.0, 400.0)),
             },
             OutOfSight {
@@ -292,9 +297,38 @@ mod tests {
                 app_hidden: true,
                 ..OutOfSight::default()
             },
+            OutOfSight {
+                pid: 9,
+                window_number: 4321,
+                withdrawn: true,
+                frame: kept(Rect::new(0.0, 0.0, 648.0, 515.0)),
+                ..OutOfSight::default()
+            },
         ];
         assert_eq!(read_out_of_sight(&write_out_of_sight(&list)), list);
         assert_eq!(read_out_of_sight(&write_out_of_sight(&[])), vec![]);
         assert!(read_out_of_sight("not json").is_empty());
+    }
+
+    /// R2.7, A4.1: a window withdrawn is written down so, and only one withdrawn: a list written
+    /// before withdrawing was a way, without the field, reads as no window withdrawn.
+    #[test]
+    fn a_withdrawn_window_is_written_down_so() {
+        let withdrawn = OutOfSight {
+            withdrawn: true,
+            ..OutOfSight::default()
+        };
+        let text = write_out_of_sight(std::slice::from_ref(&withdrawn));
+        assert!(text.contains("\"withdrawn\": true"), "{text}");
+        let parked = write_out_of_sight(&[OutOfSight {
+            parked: true,
+            ..OutOfSight::default()
+        }]);
+        assert!(!parked.contains("withdrawn"), "{parked}");
+        let before = r#"[{"pid":7,"started":1.5,"windowNumber":9,"title":"t","parked":true,
+            "appHidden":false,"frame":[0,25,600,400]}]"#;
+        let read = read_out_of_sight(before);
+        assert_eq!(read.len(), 1);
+        assert!(read[0].parked && !read[0].withdrawn);
     }
 }
