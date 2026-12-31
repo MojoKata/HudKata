@@ -73,6 +73,7 @@ pub struct Held {
 
 /// Holds `top`'s picture: its pixmap named, to show in the overlay until [`release`]d.
 pub fn hold(x: &X, top: Window) -> Result<Held, Error> {
+    crate::picture::redirect(x, top)?;
     let pixmap = x.conn.generate_id()?;
     x.conn.composite_name_window_pixmap(top, pixmap)?;
     let held = (|| -> Result<Held, Error> {

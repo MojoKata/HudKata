@@ -64,9 +64,45 @@ pub fn shown(x: &X, w: Window) -> Result<Picture, Error> {
     })
 }
 
+/// Whether a compositing manager runs on the screen: one owns its `_NET_WM_CM_S<screen>` selection,
+/// as EWMH has it (KWin, Muffin, xfwm4 and Marco compositing; Openbox never).
+pub fn compositing(x: &X) -> bool {
+    let name = format!("_NET_WM_CM_S{}", x.screen);
+    let owner = x
+        .conn
+        .intern_atom(false, name.as_bytes())
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|a| x.conn.get_selection_owner(a.atom).ok())
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.owner);
+    owner.is_some_and(|o| o != x11rb::NONE)
+}
+
+/// Makes sure `top` draws into a pixmap of its own, for its picture to be named. A compositing
+/// manager has every top-level window do so; without one, as under Openbox, none does, so HudKata
+/// redirects `top` itself, automatically: the X server goes on drawing it on the screen as before,
+/// and into its pixmap too (Composite's `RedirectWindow`, which lasts while HudKata runs). Each
+/// window is asked once.
+pub fn redirect(x: &X, top: Window) -> Result<(), Error> {
+    let mut done = x
+        .redirected
+        .lock()
+        .map_err(|_| "the redirected windows' lock")?;
+    if done.contains(&top) || compositing(x) {
+        return Ok(());
+    }
+    x.conn
+        .composite_redirect_window(top, x11rb::protocol::composite::Redirect::AUTOMATIC)?
+        .check()?;
+    done.insert(top);
+    Ok(())
+}
+
 /// The picture of `w`'s top-level window (its frame, the window manager's decorations included).
 pub fn picture(x: &X, w: Window) -> Result<Picture, Error> {
     let top = x.top_level(w).ok_or("no top-level window")?;
+    redirect(x, top)?;
     let pixmap = x.conn.generate_id()?;
     x.conn.composite_name_window_pixmap(top, pixmap)?;
     // Read, or not, the pixmap named goes.

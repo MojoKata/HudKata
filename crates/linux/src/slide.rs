@@ -1,6 +1,7 @@
 //! A slide on X11 (R4.2, A1.5, A4.1): X11 has no compositor animation to hand it to, so HudKata moves
 //! the picture in its overlay each frame itself, the core's [`Slide`] saying where. Out of sight, a
-//! window is parked past every display: KWin lets it go there (A4.1), and it stays mapped, so its
+//! window is parked past every display, at the bottom-right corner: KWin lets it go there (A4.1),
+//! and what xfwm4 or Openbox keep of it on the display is under the HUD window; it stays mapped, so its
 //! picture is current when it slides back in; while it's there, it's left out of the taskbar, the
 //! pager and the window switcher ([`X::set_listed`]). The handover (A1.5): sliding out, the picture shows at
 //! the window's frame before the window is parked; sliding in, the window is back at its frame, and
@@ -28,10 +29,11 @@ pub struct Measured {
     pub positions: Vec<Rect>,
 }
 
-/// Where `w` goes out of sight: past the right of every display (the root window's right covers
-/// them all), at the height it had.
-pub fn parked(x: &X, shown: Rect) -> (i32, i32) {
-    (x.size.0 as i32 + 100, shown.y as i32)
+/// Where `w` goes out of sight (R5.2): its corner at the screen's bottom-right corner, so the whole
+/// window is past every display; under a window manager that keeps part of a window on the display
+/// (xfwm4, Openbox), what it keeps is that corner's, under the HUD window (R5.6), as on the Mac.
+pub fn parked(x: &X, _shown: Rect) -> (i32, i32) {
+    (x.size.0 as i32, x.size.1 as i32)
 }
 
 /// Waits until every request so far has reached the X server.

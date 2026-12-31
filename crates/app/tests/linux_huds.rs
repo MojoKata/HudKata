@@ -641,6 +641,11 @@ mod linux {
             return at_scale(&mut run, &x, &dir, &report, scale);
         }
         let sw = x.size.0 as f64;
+        // Parked (R5.2): at the bottom-right corner, wholly past the display under KWin; what
+        // another window manager keeps on the display, within the HUD window's corner (R5.6).
+        let (hw, hh) = hudkata_core::places::HUD_WINDOW;
+        let sh = x.size.1 as f64;
+        let past = move |f: hudkata_core::geometry::Rect| f.x >= sw - hw && f.y >= sh - hh;
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         let mut kwrite = KWrite::start(
@@ -725,7 +730,7 @@ mod linux {
         let opened = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|r| r.hud("1")["shown"] == false)
-            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+            && run.until(|_| frame(&x, w).is_some_and(past));
         let a = &x.atoms;
         let unlisted = x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR);
         run.check(
@@ -1361,7 +1366,7 @@ mod linux {
         prefix(&x);
         let _ = run.mode(true);
         tap(&x, ONE);
-        let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let out = run.until(|_| frame(&x, w).is_some_and(past));
         // A desktop's panel along the bottom, mapped after HudKata: the work area ends above it, and
         // the HUD window stays over it.
         let panel = bottom_panel(&x, 60);
@@ -1414,7 +1419,7 @@ mod linux {
             }
         }
         let ended = ends(&mut app);
-        let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
+        let visible = run.until(|_| frame(&x, w).is_some_and(|f| !past(f)));
         run.check(
             "Quit HudKata in its menu brings its window back into view",
             out && ended && visible,
@@ -1436,10 +1441,10 @@ mod linux {
             let _ = run.mode(true);
             tap(&x, ONE);
         }
-        let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let out = run.until(|_| frame(&x, w).is_some_and(past));
         terminate(again.id());
         let ended = ends(&mut again);
-        let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
+        let visible = run.until(|_| frame(&x, w).is_some_and(|f| !past(f)));
         run.check(
             "SIGTERM, as at logout, brings its window back into view",
             up && out && ended && visible,
@@ -1461,12 +1466,12 @@ mod linux {
         let _ = std::fs::remove_file(&report);
         let mut third = start(&dir, &report, 2);
         let out = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false)
-            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+            && run.until(|_| frame(&x, w).is_some_and(past));
         let written = listed(w);
         kill_hard(third.id());
         let ended = ends(&mut third);
         sleep(600);
-        let still = frame(&x, w).is_some_and(|f| f.x >= sw) && listed(w);
+        let still = frame(&x, w).is_some_and(past) && listed(w);
         run.check(
             "HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, written down",
             out && written && ended && still,
@@ -1511,7 +1516,7 @@ mod linux {
         let mut fifth = start(&dir, &report, 4);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
         let visible = run.until(|_| {
-            frame(&x, w).is_some_and(|f| f.x < sw)
+            frame(&x, w).is_some_and(|f| !past(f))
                 && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR)
         });
         let emptied = run.until(|_| {

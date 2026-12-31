@@ -364,7 +364,16 @@ mod linux {
             to.is_some_and(|f| (f.x - 200.0).abs() <= 1.0 && (f.y - 150.0).abs() <= 1.0),
             rect(to),
         );
+        // Wholly past an edge, as a parked window goes: what each window manager allows (R5.2).
+        let fh = first.map_or(700, |f| f.h as i32);
+        let fw = first.map_or(1200, |f| f.w as i32);
         for (name, at) in [
+            ("moved wholly above the display's top", (200, -(fh + 100))),
+            (
+                "moved wholly past the display's right",
+                (sw as i32 + 100, 150),
+            ),
+            ("moved wholly past the display's left", (-(fw + 100), 150)),
             ("moved above the display's top", (200, -300)),
             ("moved past the display's right", (sw as i32 + 50, 150)),
             ("moved past the display's bottom", (200, sh as i32 + 50)),
@@ -616,8 +625,15 @@ mod linux {
                             "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()) })
                 };
                 let out = slide::slide_out(&x, &mut overlay, w, shown, Edge::Top, area, duration);
+                // Parked at the bottom-right corner: wholly past the display under KWin; what
+                // another window manager keeps on the display within the HUD window's corner
+                // (R5.6), which covers it.
                 let parked = slide::parked(&x, shown);
-                let gone = until(|| x.frame(w).filter(|f| f.x as i32 == parked.0));
+                let (hw, hh) = hudkata_core::places::HUD_WINDOW;
+                let gone = until(|| {
+                    x.frame(w)
+                        .filter(|f| f.x >= parked.0 as f64 - hw && f.y >= parked.1 as f64 - hh)
+                });
                 match &out {
                     Ok(m) => {
                         run.check(
@@ -631,16 +647,19 @@ mod linux {
                     Err(e) => run.check("slid out", false, json!(e.to_string())),
                 }
                 run.check(
-                    "out of sight, it's parked past the display, still mapped",
+                    "out of sight, it's parked past the display, or under the HUD window, still mapped",
                     gone.is_some() && !x.hidden(w),
                     json!({ "frame": rect(x.frame(w)), "hidden": x.hidden(w) }),
                 );
                 let a = &x.atoms;
-                let skips = [
-                    a._NET_WM_STATE_SKIP_TASKBAR,
-                    a._NET_WM_STATE_SKIP_PAGER,
-                    a._KDE_NET_WM_STATE_SKIP_SWITCHER,
-                ];
+                // KDE's own state for Alt+Tab, which only KWin keeps: other window managers drop
+                // a state they don't know, and leave a window out of their switchers by the
+                // taskbar's (scripts/linux-session.sh's HUDKATA_WM, KWin when unset).
+                let kwin = std::env::var("HUDKATA_WM").map_or(true, |wm| wm == "kwin");
+                let mut skips = vec![a._NET_WM_STATE_SKIP_TASKBAR, a._NET_WM_STATE_SKIP_PAGER];
+                if kwin {
+                    skips.push(a._KDE_NET_WM_STATE_SKIP_SWITCHER);
+                }
                 let unlisted = until(|| {
                     let s = x.states(w);
                     skips.iter().all(|k| s.contains(k)).then_some(())

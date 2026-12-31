@@ -51,7 +51,8 @@ exec dbus-run-session -- sh -c '
     LOGS=$1 WM=$2; shift 2
     case $WM in
     kwin) KWIN_COMPOSE=O2 kwin_x11 --replace >"$LOGS/kwin.log" 2>&1 & ;;
-    muffin) muffin --replace >"$LOGS/muffin.log" 2>&1 & ;;
+    # Muffin asks the session its type, which no login manager set here
+    muffin) XDG_SESSION_TYPE=x11 muffin --replace >"$LOGS/muffin.log" 2>&1 & ;;
     xfwm4) xfwm4 --replace --compositor=on >"$LOGS/xfwm4.log" 2>&1 & ;;
     marco) marco --replace --composite >"$LOGS/marco.log" 2>&1 & ;;
     openbox) openbox --replace >"$LOGS/openbox.log" 2>&1 & ;;

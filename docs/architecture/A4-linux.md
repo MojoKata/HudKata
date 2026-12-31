@@ -36,7 +36,11 @@ slide.
   a frame at a time as the event loop runs (`step_slides`, the loop woken for the next frame), so
   several move at once (R4.10) and nothing waits on one, and a press turns one back (R4.6) from where
   its picture is. Out of sight, the window is parked past every display rather than
-  minimized: KWin lets it go there, and it stays mapped, so its picture is current when it slides
+  minimized, its corner at the bottom-right corner of the right-most display, as on the Mac
+  (`parking_spot`, Dec 30): KWin lets it go there, wholly past; xfwm4 keeps 29 pixels of a window
+  on the display at every edge and Openbox about 67 to 115, so there what they keep is that
+  corner's, under the HUD window (R5.6), and the core sends it again while more shows than the HUD
+  window covers. It stays mapped, so its picture is current when it slides
   back in, and no minimize animation can show; while it's there it's left out of the taskbar, the
   pager and the window switcher (`_NET_WM_STATE_SKIP_TASKBAR`, `_SKIP_PAGER`, KWin's
   `_KDE_NET_WM_STATE_SKIP_SWITCHER`), so nothing lists a window that can't be seen, and it comes back
