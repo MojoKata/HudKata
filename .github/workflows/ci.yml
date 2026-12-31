@@ -488,6 +488,14 @@ jobs:
         run: sh packaging/appimage.sh "$GITHUB_SHA" dist
       - name: The AppImage runs
         run: scripts/linux-session.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
+      # the same AppImage opened as a desktop opens it, mounted through FUSE, which the runner's VM
+      # has: Ubuntu 22.04's desktop ships fuse3, installed here when the runner has no fusermount
+      - name: The AppImage runs through FUSE
+        env:
+          HUDKATA_FUSE: 1
+        run: |
+          command -v fusermount3 || command -v fusermount || sudo apt-get install -y -q --no-install-recommends fuse3
+          scripts/linux-session.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
       - name: Keep the AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -530,7 +538,8 @@ jobs:
   # The AppImage people download, the one `linux` built on Ubuntu 22.04, started on Linux Mint 27
   # (#59) in linux-mint's container (scripts/linux.sh, HUDKATA_DISTRO=mint27) by
   # packaging/appimage-check.sh: it answers whether it starts at login, puts up its HUD window, and
-  # quits on SIGTERM. Its own job, so linux-mint's tests don't wait for `linux`.
+  # quits on SIGTERM; unpacked, then mounted through FUSE as a desktop opens it. Its own job, so
+  # linux-mint's tests don't wait for `linux`.
   appimage-mint:
     needs: [tested, linux]
     if: needs.tested.outputs.tested != 'true'
@@ -552,6 +561,12 @@ jobs:
           image=$(ls dist/*.AppImage)
           chmod +x "$image"
           scripts/linux.sh sh packaging/appimage-check.sh "$image"
+      # and mounted through FUSE, as a Mint desktop opens it (fuse3, which Mint ships): the
+      # container is given the runner's /dev/fuse (scripts/linux.sh, HUDKATA_FUSE=1)
+      - name: The AppImage runs on Mint through FUSE
+        env:
+          HUDKATA_FUSE: 1
+        run: scripts/linux.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
 
   ci:
     if: always() && (github.repository == 'MojoKata/HudKata' || github.event_name != 'push')
