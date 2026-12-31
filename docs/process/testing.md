@@ -229,6 +229,12 @@ its `ci` job is the one check the master branch requires.
   by `scripts/linux.sh` with `HUDKATA_DISTRO=mint27`, as on any machine with Docker; what they
   measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
   through its desktop file, as KDE Frameworks 6's apps set none on their window (A4.1).
+- **`appimage-mint`,** the AppImage people download on Mint (#59): the one `linux` built on Ubuntu
+  22.04 and kept as `hudkata-appimage`, started once in `linux-mint`'s container by
+  `packaging/appimage-check.sh`, as in `linux`: it answers whether it starts at login, puts up its
+  HUD window, and quits on SIGTERM. It waits for `linux`, so it is a job of its own, and
+  `linux-mint`'s tests don't wait with it. Like `linux`'s check it runs without FUSE, which a
+  container has none of, so whether a Mint desktop mounts the AppImage itself isn't tested.
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners

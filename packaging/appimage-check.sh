@@ -2,7 +2,8 @@
 # appimage-check.sh IMAGE: the AppImage runs, in an X11 session (scripts/linux-session.sh): it says
 # whether it starts at login, then starts as the app and puts up its HUD window, and quits on SIGTERM
 # as at logout. Run without FUSE (APPIMAGE_EXTRACT_AND_RUN), as CI's runner and the container have
-# none. CI's `linux` job runs it on the AppImage it built.
+# none. CI's `linux` job runs it on the AppImage it built, and `appimage-mint` runs it on that same
+# AppImage in the Linux Mint 27 container (scripts/linux.sh, HUDKATA_DISTRO=mint27).
 set -eu
 [ $# = 1 ] || { sed -n '2,/^set -eu/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 2; }
 IMAGE=$1

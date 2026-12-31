@@ -148,7 +148,8 @@ slide.
   there (`_NET_FRAME_EXTENTS`), but not the Plasma desktop (`plasma-desktop`), which nothing tested
   needs. It is the same driver, tested by the
   same tests in a container of Mint's own image (`tests/linux/mint27.Dockerfile`), on CI's
-  `linux-mint` job and with `HUDKATA_DISTRO=mint27 scripts/linux.sh`.
+  `linux-mint` job and with `HUDKATA_DISTRO=mint27 scripts/linux.sh`. The AppImage that CI's
+  `linux` job builds on Ubuntu 22.04 is started in that same container too (`appimage-mint`).
 - **What KWin 6.6 does differently** (Mint 27, the X11 calls, Dec 22): what A4.1 relies on is
   as on 5.24: a window goes wherever it's asked, past every edge; minimizing and activating, the
   focus away and back, XInput 2's raw keys, the picture through Composite (about 11 ms in the
