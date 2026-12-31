@@ -564,6 +564,9 @@ impl<D: Driver> Manager<D> {
             "modeWaits": self.mode_open && self.mode_waits,
             // Which of HudKata's own panels holds the keyboard; none, none of them.
             "keyboard": self.keyboard.map(KeyHolder::name),
+            // Whether the window manager keeps a parked window in view, as the driver found as
+            // HudKata started (R5.2): true, HUDs' windows are withdrawn; none, not known.
+            "parkedInView": self.driver.parked_in_view(),
             "hovered": self.hovered.map(|h| h.to_string()),
             "hint": self.hovered.and_then(|h| self.index(h)).map(|i| self.hud_line(&self.huds[i])),
             "picking": self.picking.map(|p| p.to_string()),
@@ -1595,9 +1598,10 @@ impl<D: Driver> Manager<D> {
     }
 
     /// Whether every HUD's window is withdrawn as it goes, never moved first (R5.2, A4.1): the
-    /// window manager has kept a parked one in view, more of it than the HUD window covers.
+    /// window manager keeps a parked window in view, more of it than the HUD window covers, as the
+    /// driver found as HudKata started; or, that not known, as the first window parked showed.
     fn withdraws(&self) -> bool {
-        self.withdrawing && self.driver.can_withdraw()
+        self.driver.can_withdraw() && self.driver.parked_in_view().unwrap_or(self.withdrawing)
     }
 
     /// How a window parked goes now (R5.2): withdrawn once the window manager has kept a parked
@@ -1683,10 +1687,11 @@ impl<D: Driver> Manager<D> {
 
     /// HUD `i`'s window parked, written down so already (R5.2, R2.7): moved to the corner; or,
     /// where the platform can withdraw a window (A4.1) and the window manager keeps a parked one in
-    /// view, more of it than the HUD window covers (found by what it does: the first window parked
-    /// is moved, then looked at, settled in the corner), withdrawn, written down so first. Once one
-    /// is, every window after it is withdrawn at once, for the rest of the session, never moved
-    /// first. Parked `whole`, a window moved is also settled and left out of the taskbar
+    /// view, more of it than the HUD window covers, withdrawn, never moved first. Which, the driver
+    /// found as HudKata started, with a window of its own ([`Driver::parked_in_view`]). Should it
+    /// not know, the first window parked is moved, then looked at, settled in the corner, and, shown
+    /// past the HUD window, withdrawn, written down so first; every window after it then is
+    /// withdrawn at once, for the rest of the session. Parked `whole`, a window moved is also settled and left out of the taskbar
     /// ([`Self::finish_parking`]). How long the window took to go, in ms, its move waited for if
     /// `wait`.
     fn park(&mut self, i: usize, whole: bool, wait: bool) -> f64 {
@@ -1705,7 +1710,9 @@ impl<D: Driver> Manager<D> {
         } else {
             0.0
         };
-        if self.driver.can_withdraw() && !self.withdrawing {
+        // The driver couldn't tell as HudKata started: this window, moved, is looked at instead.
+        if self.driver.can_withdraw() && self.driver.parked_in_view().is_none() && !self.withdrawing
+        {
             let parked = self.settle_in_corner(w);
             let displays = self.driver.displays();
             if let Some(f) = parked.filter(|f| places::shows_past_hud_window(&displays, *f)) {

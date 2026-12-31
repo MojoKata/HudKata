@@ -5171,7 +5171,8 @@ fn way_now(m: &Manager<Fake>, c: char) -> serde_json::Value {
         .unwrap_or_default()
 }
 
-/// R5.2, R2.7: the first window parked that the window manager keeps in view, more of it than
+/// R5.2, R2.7: the driver not knowing as HudKata started (the fallback), the first window parked
+/// that the window manager keeps in view, more of it than
 /// the HUD window covers, is moved, then withdrawn, written down so first; its picture, live as it
 /// slid out, is a still from then, and its slide in, which maps it back where it showed, uses it;
 /// back, it is crossed off. Every window after is withdrawn at once, never moved first, its picture
@@ -5461,6 +5462,75 @@ fn after_a_crash_each_withdrawn_window_left_is_brought_back_or_skipped() {
         assert!(m.events.contains(&note), "{note}: {:?}", m.events);
     }
     assert!(away(&m).is_empty());
+}
+
+/// R5.2: the driver having found as HudKata started that the window manager keeps a parked window
+/// in view, a HUD's window is withdrawn from its very first park, never moved to the corner first,
+/// written down so first; its way is a still from the start.
+#[test]
+fn the_answer_found_at_start_withdraws_from_the_first_park_never_moving_it() {
+    use crate::slide::Way;
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    assert_eq!(way_now(&m, '1'), "still", "before it ever parks");
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = &m.driver().calls;
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with(&format!("move {} to", note.0))),
+        "never moved: {calls:?}"
+    );
+    let before = written_before(&m, &format!("withdraw {} shown at {docked:?}", note.0))
+        .expect("written before");
+    assert!(before[0].withdrawn);
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Still), "taken as a still");
+    assert!(
+        !m.events
+            .iter()
+            .any(|e| e.contains("it shows past the HUD window")),
+        "no first park looked at: {:?}",
+        m.events
+    );
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(r["parkedInView"], true);
+}
+
+/// R5.2: the driver having found that the window manager lets a parked window go past the
+/// displays, a HUD's window is moved, never looked at nor withdrawn, whatever it shows.
+#[test]
+fn the_answer_found_at_start_moves_a_window_never_looked_at() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(false);
+    bind(&mut m);
+    for _ in 0..2 {
+        press(&mut m, Key::Char('1'));
+        assert_eq!(hud(&m, '1').away, Away::Parked);
+        assert!(m.driver().unlisted.contains(&note));
+        press(&mut m, Key::Char('1'));
+    }
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("withdraw")));
+    assert_eq!(way_now(&m, '1'), "live");
+}
+
+/// R5.2: the window manager replaced, the driver's answer found again is taken from the next park
+/// on: withdrawn, then moved.
+#[test]
+fn the_answer_found_again_for_a_new_window_manager_is_taken_at_the_next_park() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().parked_in_view = Some(false);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked);
+    assert!(m.driver().unlisted.contains(&note));
 }
 
 /// The fake's app mapping its withdrawn window `w` again by itself, as the Linux driver reports it:

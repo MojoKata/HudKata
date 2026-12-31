@@ -181,6 +181,9 @@ pub struct Fake {
     pub keeps_on_display: bool,
     /// The windows withdrawn, playing Linux (A4.1).
     pub withdrawn: Vec<WindowRef>,
+    /// Whether the window manager keeps a parked window in view, as the Linux driver finds with a
+    /// window of its own as HudKata starts (R5.2); none, it couldn't tell.
+    pub parked_in_view: Option<bool>,
 }
 
 /// An app that can be started, in the fake.
@@ -411,6 +414,9 @@ impl Driver for Fake {
     }
     fn can_withdraw(&self) -> bool {
         self.plays_linux
+    }
+    fn parked_in_view(&self) -> Option<bool> {
+        self.parked_in_view
     }
     fn withdraw(&mut self, w: WindowRef, shown: Rect) -> bool {
         if !self.plays_linux || self.window(w).is_none() {
