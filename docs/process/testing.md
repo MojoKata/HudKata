@@ -239,6 +239,12 @@ its `ci` job is the one check the master branch requires.
   it (Mint's `fuse3`; `scripts/linux.sh` gives the container the runner's `/dev/fuse` with
   `HUDKATA_FUSE=1`). It waits for `linux`, so it is a job of its own, and `linux-mint`'s tests
   don't wait with it.
+- **`linux-wm`,** `linux-mint`'s two tests under the other window managers that follow EWMH, which
+  R1.1 promises HudKata runs under, each in KWin's place in the same Mint 27 container
+  (`scripts/linux-session.sh`, `HUDKATA_WM`), one job each: Muffin (`muffin`), Cinnamon's, Linux
+  Mint's own desktop; xfwm4 (`xfwm4`), Xfce's; Marco (`marco`), MATE's, each compositing; and
+  Openbox (`openbox`), which doesn't. What they measured is kept as the run's
+  `linux-wm-<name>-results`.
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners

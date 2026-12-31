@@ -19,3 +19,7 @@ libgl1
 libegl1
 libgl1-mesa-dri
 fuse3
+muffin
+xfwm4
+marco
+openbox
