@@ -44,6 +44,7 @@ if [ "$SCALE" != 1 ]; then
     dpi=$(awk -v s="$SCALE" 'BEGIN { printf "%d", 96 * s + 0.5 }')
     xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "$(printf 'Xft.dpi:\t%s' "$dpi")"
     echo "linux-session.sh: the desktop's scale is $SCALE (Xft.dpi: $dpi)" >&2
+    export HUDKATA_DPI="$dpi"
 fi
 # The window manager, in a D-Bus session of its own, with the command; up when it names itself the
 # window manager (_NET_SUPPORTING_WM_CHECK, which EWMH has every one of them set).
@@ -63,5 +64,14 @@ exec dbus-run-session -- sh -c '
         sleep 0.1
     done
     echo "linux-session.sh: $WM is the window manager" >&2
+    # The scale as the window manager left it: one that rewrites the X resources as it starts drops
+    # Xft.dpi, which is then set again, so the session is at the scale asked.
+    if [ "${HUDKATA_SCALE:-1}" != 1 ]; then
+        echo "linux-session.sh: with $WM up, RESOURCE_MANAGER is: $(xprop -root RESOURCE_MANAGER 2>&1)" >&2
+        if ! xprop -root RESOURCE_MANAGER 2>/dev/null | grep -q "Xft.dpi"; then
+            xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "$(printf "Xft.dpi:\t%s" "$HUDKATA_DPI")"
+            echo "linux-session.sh: set again: $(xprop -root RESOURCE_MANAGER 2>&1)" >&2
+        fi
+    fi
     "$@"
 ' linux-session "$LOGS" "$WM" "$@"

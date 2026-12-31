@@ -2589,6 +2589,6 @@ mod linux {
         let out = serde_json::to_string_pretty(&Value::Object(std::mem::take(&mut run.seen)))
             .unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-scale.json"), out);
-        if run.passed { 0 } else { 1 }
+        run.finish()
     }
 }
