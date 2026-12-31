@@ -743,8 +743,10 @@ impl LinuxDriver {
     }
 
     /// `w` mapped or stacked anew: if it is a desktop's panel and now lies over the HUD window, as one
-    /// started after HudKata does (R10.1), HudKata's windows are raised over it again, in their order.
-    /// Only a panel: a notification or another app's window over the corner stays over it.
+    /// started after HudKata does (R10.1), or an app's window filling a display, in full screen, as
+    /// Marco leaves the only window it manages where X made it, over every other (R6.4), HudKata's
+    /// windows are raised over it again, in their order. Only those: a notification or another
+    /// app's window over the corner stays over it.
     fn keep_on_top(&self, w: XWindow) {
         use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
         let ours = self.ours_on_top();
@@ -762,7 +764,9 @@ impl LinuxDriver {
             return;
         };
         let at = |x: XWindow| tree.children.iter().position(|c| *c == x);
-        if !at(w).zip(at(hud)).is_some_and(|(w, hud)| w > hud) || !self.x.is_dock(w) {
+        if !at(w).zip(at(hud)).is_some_and(|(w, hud)| w > hud)
+            || !(self.x.is_dock(w) || self.fills_a_display(w))
+        {
             return;
         }
         for o in ours {
@@ -772,6 +776,29 @@ impl LinuxDriver {
                 .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         }
         let _ = self.x.conn.flush();
+    }
+
+    /// Whether the top-level window `top` fills a display, as an app's window in full screen does
+    /// (R6.4): by its own geometry, as it's stacked, whatever its state says yet.
+    fn fills_a_display(&self, top: XWindow) -> bool {
+        let Some(g) = self
+            .x
+            .conn
+            .get_geometry(top)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return false;
+        };
+        let f = Rect::new(
+            f64::from(g.x),
+            f64::from(g.y),
+            f64::from(g.width),
+            f64::from(g.height),
+        );
+        displays_in_pixels(&self.x)
+            .iter()
+            .any(|d| hudkata_core::places::fills(d, f))
     }
 
     /// The desktop's scale read again, as its X resources change (R6.6). Changed, the menu and a

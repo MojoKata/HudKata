@@ -478,6 +478,69 @@ mod linux {
         })
     }
 
+    /// The whole root stacking, bottom to top, for a check's figures: each root child's id, whether
+    /// it's override-redirect, its map state, and the WM_CLASS and title of it or, a frame, of the
+    /// client in it; which are HudKata's (by the X resource base of the HUD window `hud`, which every
+    /// window of one connection shares), and which is the HUD window.
+    fn root_stacking(x: &X, hud: Option<Window>) -> Value {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+        let Some(tree) = x.conn.query_tree(x.root).ok().and_then(|c| c.reply().ok()) else {
+            return Value::Null;
+        };
+        let mask = x.conn.setup().resource_id_mask;
+        let ours = |w: Window| hud.is_some_and(|h| w & !mask == h & !mask);
+        // It, or the first window under it, two levels down, that names its class.
+        let named = |w: Window| -> Option<Window> {
+            let has = |c: Window| x.wm_class(c).is_some();
+            if has(w) {
+                return Some(w);
+            }
+            let kids = x.conn.query_tree(w).ok()?.reply().ok()?.children;
+            kids.iter().copied().find(|c| has(*c)).or_else(|| {
+                kids.iter().find_map(|k| {
+                    x.conn
+                        .query_tree(*k)
+                        .ok()?
+                        .reply()
+                        .ok()?
+                        .children
+                        .into_iter()
+                        .find(|c| has(*c))
+                })
+            })
+        };
+        let rows: Vec<Value> = tree
+            .children
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let a = x
+                    .conn
+                    .get_window_attributes(*w)
+                    .ok()
+                    .and_then(|c| c.reply().ok());
+                let client = named(*w);
+                json!({
+                    "at": i,
+                    "id": w,
+                    "override": a.as_ref().map(|a| a.override_redirect),
+                    "map": a.as_ref().map(|a| match a.map_state {
+                        MapState::UNMAPPED => "unmapped",
+                        MapState::UNVIEWABLE => "unviewable",
+                        _ => "viewable",
+                    }),
+                    "client": client.filter(|c| c != w),
+                    "class": client.and_then(|c| x.wm_class(c)).map(|(i, c)| format!("{i}/{c}")),
+                    "title": client.map(|c| x.title(c)),
+                    "hudkata": ours(*w),
+                    "hud window": Some(*w) == hud,
+                })
+            })
+            .collect();
+        Value::Array(rows)
+    }
+
     /// Waits until HudKata's HUD window `hw` is in HUD mode (`open`), or idle: whether it was. Seen
     /// in X, as the user sees it, while a slide runs: open, the quarter-disc, larger than
     /// its idle `spot`, taking clicks only on its circle, an input shape HudKata sets in the same
@@ -2352,10 +2415,11 @@ mod linux {
         // Its tab, dark, where the app in full screen shows light.
         let tab = spot.map(|(hx, hy, _, _)| (hx + 32.0, hy + 90.0));
         let dark = |x: &X| tab.and_then(|t| on_screen(x, t)).is_some_and(|c| c[0] < 60);
+        let shows = over(x) && run.until(|_| dark(x));
         run.check(
             "the HUD window shows over it",
-            over(x) && run.until(|_| dark(x)),
-            json!({ "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs), "screen": tab.and_then(|t| on_screen(x, t)) }),
+            shows,
+            json!({ "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs), "screen": tab.and_then(|t| on_screen(x, t)), "stacking": root_stacking(x, hud_window) }),
         );
         prefix(x);
         let opened = run.mode(true);

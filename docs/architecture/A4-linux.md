@@ -165,6 +165,10 @@ slide.
   brings, so the build has one. The HUD window, an override-redirect window KWin doesn't keep on
   top, is raised again whenever a desktop's panel (`_NET_WM_WINDOW_TYPE_DOCK`) is mapped or stacked
   over it; another app's window or a notification over the corner stays over it (the owner, Dec 22).
+  An app's window filling a display (in full screen, R6.4) stacked over it raises it again too:
+  Marco stacks a window it raises just above the topmost window it manages, so under HudKata's
+  own, but with no other window to manage (the HUD's own withdrawn) it leaves it where X made it,
+  over every window, HudKata's included (linux-wm, Dec 31).
   Scroll Lock or Pause, as the prefix, is grabbed on the root (any modifiers), so no app gets it;
   its press and release come as the grab's own events, as its raw release doesn't while grabbed, and
   XKB's detectable auto-repeat keeps a held key from looking like taps. KWin moves and resizes a
