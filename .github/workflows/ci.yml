@@ -13,8 +13,10 @@
 # pre-release `dev` (packaging/release-dev.sh). `linux`: the X11 calls of A4.1 on Ubuntu 22.04, with
 # KWin on a virtual display (scripts/linux-session.sh). `linux-mint`: the same on Linux Mint 27 with
 # KDE Plasma 6.6's KWin on X11, in a container (scripts/linux.sh, HUDKATA_DISTRO=mint27).
-# `appimage-mint`: the AppImage `linux` built, started in that same Mint container. `ci` is the one
-# check the branch requires, and passes only when every job before it did (scripts/ci_gate.py).
+# `appimage-mint`: the AppImage `linux` built, started in that same Mint container. `linux-wm`:
+# linux-mint's tests under Muffin, xfwm4, Marco and Openbox in KWin's place (HUDKATA_WM). `ci` is
+# the one check the branch requires, and passes only when every job before it did
+# (scripts/ci_gate.py).
 # HudKata supports the newest macOS, 26, on Apple silicon and Intel (R1.1): each Mac job runs on
 # both (`macos-26`, `macos-26-intel`). On GitHub's Intel image, which doesn't grant Accessibility
 # (the owner, Dec 22), `macos` builds, packages and checks the login item but runs no end-to-end
@@ -568,9 +570,46 @@ jobs:
           HUDKATA_FUSE: 1
         run: scripts/linux.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
 
+  # linux-mint's two tests under the other window managers that follow EWMH (R1.1), in KWin's place
+  # in the same Mint 27 container (scripts/linux-session.sh, HUDKATA_WM): Muffin, Cinnamon's, Linux
+  # Mint's own desktop; xfwm4, Xfce's; Marco, MATE's; each compositing; and Openbox, which doesn't.
+  # What they measured kept as the run's `linux-wm-<name>-results`.
+  linux-wm:
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    name: linux-wm (${{ matrix.wm }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        wm: [muffin, xfwm4, marco, openbox]
+    env:
+      HUDKATA_DISTRO: mint27
+      HUDKATA_WM: ${{ matrix.wm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/mint27
+          key: cargo-linux-mint27-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tests/linux/mint27.Dockerfile', 'scripts/linux-packages-mint27.txt') }}
+      - name: The X11 calls of A4.1
+        run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
+      - name: HudKata's HUDs, end to end
+        run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-wm-${{ matrix.wm }}-results
+          path: linux-results
+          if-no-files-found: ignore
+
   ci:
     if: always() && (github.repository == 'MojoKata/HudKata' || github.event_name != 'push')
-    needs: [tested, unit, macos, linux, linux-mint, appimage-mint]
+    needs: [tested, unit, macos, linux, linux-mint, appimage-mint, linux-wm]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

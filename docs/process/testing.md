@@ -239,6 +239,23 @@ its `ci` job is the one check the master branch requires.
   it (Mint's `fuse3`; `scripts/linux.sh` gives the container the runner's `/dev/fuse` with
   `HUDKATA_FUSE=1`). It waits for `linux`, so it is a job of its own, and `linux-mint`'s tests
   don't wait with it.
+- **`linux-wm`,** `linux-mint`'s two tests under the other window managers that follow EWMH, which
+  R1.1 promises HudKata runs under, each in KWin's place in the same Mint 27 container
+  (`scripts/linux-session.sh`, `HUDKATA_WM`), one job each: Muffin (`muffin`), Cinnamon's, Linux
+  Mint's own desktop; xfwm4 (`xfwm4`), Xfce's; Marco (`marco`), MATE's, each compositing; and
+  Openbox (`openbox`), which doesn't. What they measured is kept as the run's
+  `linux-wm-<name>-results`. Under xfwm4 every check passes. Under the others HudKata has gaps,
+  known and written down (Dec 30), each listed as the checks it fails in
+  `tests/linux/known-gaps/<name>-<test>.txt` with why (`crates/linux/src/known_gaps.rs`), and
+  the job holds to exactly them: a listed check failing is printed `KNOWN`; one not listed failing
+  fails the job, and so does a listed one that passes, or that the run never reaches, so a list only
+  shrinks as its gaps are fixed. Under KWin no list is read. The gaps:
+  - **Muffin and Marco** keep a window wholly on the display, so a parked window stays in view, and
+    a window's picture there holds the frame's invisible border, 10 pixels round it, which the
+    picture's checks don't expect.
+  - **Openbox** keeps 67 to 115 pixels of a window on the display, more than the HUD window covers
+    at the parking corner, and a window moved back from past the display ends a few pixels from
+    where it was asked to go.
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners

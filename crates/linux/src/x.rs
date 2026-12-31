@@ -56,6 +56,11 @@ pub struct X {
     /// The apps' icons found through their desktop files (`crate::icons`), by the names looked up,
     /// so each is read once.
     pub(crate) icons: std::sync::Mutex<std::collections::HashMap<Vec<String>, Option<Icon>>>,
+    /// The screen's number, for the selections named by it (`_NET_WM_CM_S0`).
+    pub screen: usize,
+    /// The windows HudKata has redirected itself, with no compositing manager to (`crate::picture`),
+    /// so each is asked once.
+    pub(crate) redirected: std::sync::Mutex<std::collections::HashSet<Window>>,
 }
 
 /// Why an X call failed.
@@ -91,6 +96,8 @@ impl X {
             size,
             atoms,
             icons: Default::default(),
+            screen,
+            redirected: Default::default(),
         })
     }
 }

@@ -21,6 +21,7 @@ mod linux {
 
     use hudkata_core::slide::Edge;
     use hudkata_linux::keys;
+    use hudkata_linux::known_gaps::{KnownGaps, Verdict};
     use hudkata_linux::x::X;
     use serde_json::{Value, json};
     use x11rb::protocol::xproto::Window;
@@ -46,16 +47,36 @@ mod linux {
         passed: bool,
         seen: serde_json::Map<String, Value>,
         report: PathBuf,
+        gaps: KnownGaps,
     }
 
     impl Run {
         fn check(&mut self, name: &str, ok: bool, seen: Value) {
-            println!("{} {name}", if ok { "ok  " } else { "FAIL" });
+            let verdict = self.gaps.verdict(name, ok);
+            match &verdict {
+                Verdict::Passed => println!("ok   {name}"),
+                Verdict::Known(why) => println!("KNOWN {name}: {why}"),
+                Verdict::Failed => println!("FAIL {name}"),
+                Verdict::NowPasses => {
+                    println!("FAIL {name}: it passes now, so it comes off the known gaps")
+                }
+            }
             if !ok {
                 println!("     saw {seen}");
+            }
+            if !verdict.ok() {
                 self.passed = false;
             }
             self.seen.insert(name.into(), seen);
+        }
+
+        /// Whether the run passed: every check as it should be, and every known gap reached.
+        fn finish(&mut self) -> i32 {
+            for name in self.gaps.unseen() {
+                println!("FAIL {name}: a known gap the run never reached");
+                self.passed = false;
+            }
+            if self.passed { 0 } else { 1 }
         }
 
         fn state(&self) -> Value {
@@ -625,6 +646,13 @@ mod linux {
             passed: true,
             seen: Default::default(),
             report: report.clone(),
+            gaps: KnownGaps::for_test(
+                std::path::Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/linux/known-gaps"
+                )),
+                "linux_huds",
+            ),
         };
         let Ok(x) = X::connect() else {
             run.check(
@@ -635,6 +663,11 @@ mod linux {
             return 1;
         };
         let sw = x.size.0 as f64;
+        // Parked (R5.2): at the bottom-right corner, wholly past the display under KWin; what
+        // another window manager keeps on the display, within the HUD window's corner (R5.6).
+        let (hw, hh) = hudkata_core::places::HUD_WINDOW;
+        let sh = x.size.1 as f64;
+        let past = move |f: hudkata_core::geometry::Rect| f.x >= sw - hw && f.y >= sh - hh;
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         let mut kwrite = KWrite::start(
@@ -719,7 +752,7 @@ mod linux {
         let opened = run.mode(true);
         tap(&x, ONE);
         let out = run.until(|r| r.hud("1")["shown"] == false)
-            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+            && run.until(|_| frame(&x, w).is_some_and(past));
         let a = &x.atoms;
         let unlisted = x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR);
         run.check(
@@ -1355,7 +1388,7 @@ mod linux {
         prefix(&x);
         let _ = run.mode(true);
         tap(&x, ONE);
-        let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let out = run.until(|_| frame(&x, w).is_some_and(past));
         // A desktop's panel along the bottom, mapped after HudKata: the work area ends above it, and
         // the HUD window stays over it.
         let panel = bottom_panel(&x, 60);
@@ -1408,7 +1441,7 @@ mod linux {
             }
         }
         let ended = ends(&mut app);
-        let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
+        let visible = run.until(|_| frame(&x, w).is_some_and(|f| !past(f)));
         run.check(
             "Quit HudKata in its menu brings its window back into view",
             out && ended && visible,
@@ -1430,10 +1463,10 @@ mod linux {
             let _ = run.mode(true);
             tap(&x, ONE);
         }
-        let out = run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+        let out = run.until(|_| frame(&x, w).is_some_and(past));
         terminate(again.id());
         let ended = ends(&mut again);
-        let visible = run.until(|_| frame(&x, w).is_some_and(|f| f.x < sw));
+        let visible = run.until(|_| frame(&x, w).is_some_and(|f| !past(f)));
         run.check(
             "SIGTERM, as at logout, brings its window back into view",
             up && out && ended && visible,
@@ -1455,12 +1488,12 @@ mod linux {
         let _ = std::fs::remove_file(&report);
         let mut third = start(&dir, &report, 2);
         let out = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false)
-            && run.until(|_| frame(&x, w).is_some_and(|f| f.x >= sw));
+            && run.until(|_| frame(&x, w).is_some_and(past));
         let written = listed(w);
         kill_hard(third.id());
         let ended = ends(&mut third);
         sleep(600);
-        let still = frame(&x, w).is_some_and(|f| f.x >= sw) && listed(w);
+        let still = frame(&x, w).is_some_and(past) && listed(w);
         run.check(
             "HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, written down",
             out && written && ended && still,
@@ -1505,7 +1538,7 @@ mod linux {
         let mut fifth = start(&dir, &report, 4);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
         let visible = run.until(|_| {
-            frame(&x, w).is_some_and(|f| f.x < sw)
+            frame(&x, w).is_some_and(|f| !past(f))
                 && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR)
         });
         let emptied = run.until(|_| {
@@ -1607,9 +1640,10 @@ mod linux {
             json!(errors.lines().last()),
         );
         drop(kwrite);
+        let code = run.finish();
         let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
         let _ = std::fs::write(dir.join("linux-huds.json"), out);
-        if run.passed { 0 } else { 1 }
+        code
     }
 
     /// Shift+TAB, as a keyboard would: Shift held while TAB is tapped.

@@ -16,7 +16,8 @@
 # The build goes to target/ubuntu-22.04 or target/mint27, apart from the host's; the crates and the
 # toolchain are kept between runs in the Docker volumes hudkata-linux-cargo and hudkata-linux-rustup
 # (Mint's: hudkata-mint27-cargo and hudkata-mint27-rustup; `docker volume rm` them to start afresh).
-# With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
+# HUDKATA_WM, passed on, names the window manager to run in KWin's place (scripts/linux-session.sh;
+# Mint's image has each of them). With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
 # HUDKATA_FUSE=1 is passed on, so packaging/appimage-check.sh opens the AppImage as a desktop does.
 set -eu
 cd "$(dirname "$0")/.."
@@ -57,4 +58,5 @@ exec docker run --rm $tty $fuse --init \
     -v $VOLUMES-rustup:/home/tester/.rustup \
     -e CARGO_TARGET_DIR=/work/target/$TARGET \
     -e HUDKATA_LINUX_LOGS=/work/linux-results/logs \
+    -e HUDKATA_WM="${HUDKATA_WM:-kwin}" \
     "$TAG" scripts/linux-session.sh "$@"
