@@ -1639,6 +1639,9 @@ impl Driver for LinuxDriver {
             Ok(_) => println!("HudKata: {c} withdrawn, not let go after {ms:.0} ms"),
             Err(e) => println!("HudKata: {c} withdrawn, its place not set: {e}"),
         }
+        // HudKata's own windows over every other again, as letting a window go restacks the root's
+        // windows: as after a window is mapped back.
+        self.raise_ours();
         true
     }
     /// Mapped back at `frame` if it's still unmapped (`crate::withdraw`), HudKata's own windows over

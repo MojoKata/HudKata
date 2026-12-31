@@ -76,6 +76,11 @@ slide.
   - **Withdrawing** is ICCCM 4.1.4's: the window unmapped, and a synthetic `UnmapNotify` sent to
     the root; every window manager lets it go (it leaves `_NET_CLIENT_LIST`) within about 50 ms,
     waited for 2 s at most, the events read meanwhile so other HUDs' pictures move on (R4.10).
+    Letting it go, the window manager reparents it to the root, which puts it on top of every window
+    there, HudKata's own too; Marco then stacks a window it raises just above the topmost window it
+    knows, which put an app in full screen over the HUD window (CI, Dec 31). So the window,
+    unmapped, is put back at the bottom, below HudKata's windows as it was inside its frame, and
+    HudKata's own windows are raised again, as they are after a window is mapped back.
   - **What the window manager forgets** is written back on the window once it's let go: its
     `_NET_WM_STATE` and `_NET_WM_DESKTOP`, which all six take off a window they let go, and which
     written back brought back being maximized, kept on top, and on another workspace, under all six.

@@ -347,6 +347,14 @@ impl Withdrawing {
             )?;
         }
         place(x, c, shown, &self.mark)?;
+        // The window manager reparents a window it lets go to the root, which puts it on top of
+        // every window there, HudKata's own too: unmapped, it's put back at the bottom, below them
+        // as it was inside its frame, so a window manager stacking a window above the topmost it
+        // knows (Marco) never puts one over HudKata's for it.
+        x.conn.configure_window(
+            c,
+            &ConfigureWindowAux::new().stack_mode(x11rb::protocol::xproto::StackMode::BELOW),
+        )?;
         sync(x)?;
         Ok(self.mark)
     }
@@ -439,9 +447,10 @@ pub fn map_back(x: &X, c: Window, frame: Rect) -> Result<bool, Error> {
     Ok(managed)
 }
 
-/// Where `w`'s frame is kept once moved to `to` (pixels): there, or, the window manager keeping it
-/// elsewhere, once it has been still a while (KWin moves a window a moment after it's asked);
-/// waited for 2 s at most.
+/// Where `w`'s frame is kept once moved to `to` (pixels): there; or, the window manager keeping it
+/// elsewhere, once it has moved and been still a while (KWin moves a window a moment after it's
+/// asked); or, kept where it was (Marco keeps a window already on the display there), once it has
+/// stayed half a second; waited for 2 s at most.
 pub fn kept_at(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
     let from = x.frame(w);
     let end = Instant::now() + Duration::from_secs(2);
@@ -453,7 +462,7 @@ pub fn kept_at(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
         let there = now.is_some_and(|f| {
             (f.x - f64::from(to.0)).abs() <= 1.0 && (f.y - f64::from(to.1)).abs() <= 1.0
         });
-        if there || (now != from && still >= 6) {
+        if there || (now != from && still >= 6) || still >= 25 {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
