@@ -1,8 +1,8 @@
 #!/bin/sh
 # linux.sh [COMMAND...]: HudKata's Linux tests, on any machine with Docker, as CI's linux,
-# linux-mint and appimage-mint jobs run them (A4.1, #54, #59). It builds the test machine's image, tagged by what it's
-# made from so a change rebuilds it, and runs in it, with this checkout at /work, in an X11 session
-# (scripts/linux-session.sh):
+# linux-mint and appimage-mint jobs run them (A4.1, #54, #59). It builds the test machine's image,
+# tagged by what it's made from so a change rebuilds it, and runs in it, with this checkout at
+# /work, in an X11 session (scripts/linux-session.sh):
 #
 #     the workspace's unit tests, then the X11 calls (crates/linux/tests/x11_calls.rs) and HudKata's
 #     HUDs end to end (crates/app/tests/linux_huds.rs), their results in linux-results/
@@ -16,6 +16,8 @@
 # The build goes to target/ubuntu-22.04 or target/mint27, apart from the host's; the crates and the
 # toolchain are kept between runs in the Docker volumes hudkata-linux-cargo and hudkata-linux-rustup
 # (Mint's: hudkata-mint27-cargo and hudkata-mint27-rustup; `docker volume rm` them to start afresh).
+# With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
+# HUDKATA_FUSE=1 is passed on, so packaging/appimage-check.sh opens the AppImage as a desktop does.
 set -eu
 cd "$(dirname "$0")/.."
 case ${HUDKATA_DISTRO:-ubuntu22.04} in
@@ -46,7 +48,10 @@ if [ $# -eq 0 ]; then
 fi
 tty=""
 [ -t 0 ] && tty="-it"
-exec docker run --rm $tty --init \
+fuse=""
+[ "${HUDKATA_FUSE:-0}" = 1 ] &&
+    fuse="--device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined -e HUDKATA_FUSE=1"
+exec docker run --rm $tty $fuse --init \
     -v "$PWD:/work" \
     -v $VOLUMES-cargo:/home/tester/.cargo/registry \
     -v $VOLUMES-rustup:/home/tester/.rustup \

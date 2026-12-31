@@ -217,8 +217,11 @@ its `ci` job is the one check the master branch requires.
   window in, docked at the top.
   Then it builds HudKata's AppImage (`packaging/appimage.sh`), so a change that breaks the
   packaging fails before it merges, and starts it once in the session (`packaging/appimage-check.sh`:
-  it answers whether it starts at login, puts up its HUD window, and quits on SIGTERM), keeping it
-  as `hudkata-appimage`, which the `dev` job puts in the `dev` draft on a push to master.
+  it answers whether it starts at login, puts up its HUD window, and quits on SIGTERM), twice:
+  unpacked (`APPIMAGE_EXTRACT_AND_RUN`), then as a desktop opens it, mounted through FUSE
+  (`HUDKATA_FUSE=1`, with Ubuntu 22.04's `fuse3`), the check also seeing the mount while the app
+  runs. It keeps it as `hudkata-appimage`, which the `dev` job puts in the `dev` draft on a push to
+  master.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
 - **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
@@ -230,11 +233,12 @@ its `ci` job is the one check the master branch requires.
   measured kept as the run's `linux-mint-results`. On Mint the X11 calls also find KWrite's icon
   through its desktop file, as KDE Frameworks 6's apps set none on their window (A4.1).
 - **`appimage-mint`,** the AppImage people download on Mint (#59): the one `linux` built on Ubuntu
-  22.04 and kept as `hudkata-appimage`, started once in `linux-mint`'s container by
+  22.04 and kept as `hudkata-appimage`, started in `linux-mint`'s container by
   `packaging/appimage-check.sh`, as in `linux`: it answers whether it starts at login, puts up its
-  HUD window, and quits on SIGTERM. It waits for `linux`, so it is a job of its own, and
-  `linux-mint`'s tests don't wait with it. Like `linux`'s check it runs without FUSE, which a
-  container has none of, so whether a Mint desktop mounts the AppImage itself isn't tested.
+  HUD window, and quits on SIGTERM, unpacked and then mounted through FUSE, as a Mint desktop opens
+  it (Mint's `fuse3`; `scripts/linux.sh` gives the container the runner's `/dev/fuse` with
+  `HUDKATA_FUSE=1`). It waits for `linux`, so it is a job of its own, and `linux-mint`'s tests
+  don't wait with it.
 - **`ci`** passes only when every job before it did, or when `tested` answered `true`
   (`scripts/ci_gate.py`, which reads the run's jobs). On master a Mac job must pass on both Macs.
   On a pull request it passes when it passed on either and failed on neither: GitHub's Mac runners
