@@ -38,6 +38,7 @@ use hudkata_core::store::{self, SavedHud};
 
 use crate::login::{self, Login};
 use crate::paths;
+use crate::permissions::Permission;
 
 const NAVY: Color32 = Color32::from_rgb(0x19, 0x21, 0x37);
 const DEEP: Color32 = Color32::from_rgb(0x10, 0x15, 0x26);
@@ -198,34 +199,32 @@ fn secure_input() -> bool {
     false
 }
 
-/// A permission HudKata uses (R8.1): its name, whether it has it, and its place in System Settings.
-struct Permission {
-    name: &'static str,
+/// A permission HudKata uses (R8.1), whose name and place in System Settings are its own, and
+/// whether it has it.
+struct PermissionState {
+    which: Permission,
     granted: bool,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pane: &'static str,
 }
 
 /// The permissions HudKata uses on this platform, read now: on macOS, Accessibility and Screen
 /// Recording (R8.1); elsewhere none.
 #[cfg(target_os = "macos")]
-fn permissions() -> Vec<Permission> {
-    vec![
-        Permission {
-            name: "Accessibility",
-            granted: hudkata_macos::ax::trusted(),
-            pane: "Privacy_Accessibility",
-        },
-        Permission {
-            name: "Screen Recording",
-            granted: objc2_core_graphics::CGPreflightScreenCaptureAccess(),
-            pane: "Privacy_ScreenCapture",
-        },
-    ]
+fn permissions() -> Vec<PermissionState> {
+    let granted = crate::permissions::Granted {
+        accessibility: hudkata_macos::ax::trusted(),
+        screen_recording: objc2_core_graphics::CGPreflightScreenCaptureAccess(),
+    };
+    Permission::ALL
+        .into_iter()
+        .map(|which| PermissionState {
+            which,
+            granted: granted.has(which),
+        })
+        .collect()
 }
 
 #[cfg(not(target_os = "macos"))]
-fn permissions() -> Vec<Permission> {
+fn permissions() -> Vec<PermissionState> {
     Vec::new()
 }
 
@@ -598,7 +597,7 @@ struct Window {
     hovered: Option<HudId>,
     opened: Instant,
     secure_input: bool,
-    permissions: Vec<Permission>,
+    permissions: Vec<PermissionState>,
     permissions_read: Instant,
     report: Option<std::path::PathBuf>,
     reported: String,
@@ -827,16 +826,19 @@ impl Window {
             .spacing([16.0, 8.0])
             .show(ui, |ui| {
                 for p in &self.permissions {
-                    ui.label(p.name);
+                    ui.label(p.which.name());
                     let (dot, said) = if p.granted {
                         (Color32::from_rgb(64, 190, 100), "Allowed")
                     } else {
                         (Color32::from_rgb(220, 80, 70), "Not allowed")
                     };
                     ui.label(RichText::new(format!("● {said}")).color(dot));
-                    if ui.button(format!("Open {} settings", p.name)).clicked() {
+                    if ui
+                        .button(format!("Open {} settings", p.which.name()))
+                        .clicked()
+                    {
                         #[cfg(target_os = "macos")]
-                        crate::mac::open_privacy(p.pane);
+                        crate::mac::open_privacy(p.which);
                     }
                     ui.end_row();
                 }
