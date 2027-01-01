@@ -37,8 +37,6 @@ use crate::x::{Error, X};
 /// How long the window manager is given to let a window go, and to manage one mapped again: far
 /// past the 50 ms each took in CI.
 pub const LET_GO: Duration = Duration::from_secs(2);
-/// How long a window mapped again is given for its frame to be where it was asked to go.
-pub const THERE: Duration = Duration::from_millis(500);
 
 /// `WM_SIZE_HINTS`' flags (ICCCM 4.1.2.3): the user set its place; its gravity is given.
 const US_POSITION: u32 = 1;
@@ -425,6 +423,112 @@ pub fn start_map_back(x: &X, c: Window, frame: Rect, time: Option<u32>) -> Resul
     Ok(Back::Mapped(mark))
 }
 
+/// How long a window mapped back is held at its frame at most ([`Holding`]), and how many times it's
+/// asked there again; how many polls alike, [`HOLD_POLL`] apart, make it still there.
+pub const HOLD: Duration = Duration::from_secs(3);
+/// How often a window held at its frame is looked at.
+pub const HOLD_POLL: Duration = Duration::from_millis(20);
+const HOLD_ASKS: u32 = 4;
+const HOLD_STILL: u32 = 6;
+
+/// What one look at a window being held at its frame found ([`Holding::poll`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hold {
+    /// Still there, six looks alike: held.
+    Held,
+    /// Not yet: moving, or just asked there again (where it was, if it was).
+    Going(Option<Rect>),
+    /// Asked there again as often as it may be, and elsewhere still: given up.
+    GaveUp,
+}
+
+/// What holding a window at its frame does on one look ([`hold_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// There, and still there long enough: held.
+    Held,
+    /// Not yet: there but not long, or elsewhere but still moving.
+    Wait,
+    /// Elsewhere, stopped there: asked to its frame again.
+    Ask,
+    /// Elsewhere, asked again as often as it may be.
+    GiveUp,
+}
+
+/// One look at a window held at `frame`, at `now`, the same `alike` looks in a row before this one,
+/// asked back `asks` times so far: held once there [`HOLD_STILL`] looks alike; asked back once
+/// elsewhere and stopped (three looks alike), [`HOLD_ASKS`] times at most.
+pub fn hold_step(frame: Rect, now: Rect, alike: u32, asks: usize) -> Step {
+    if near(now, frame) {
+        return if alike + 1 >= HOLD_STILL {
+            Step::Held
+        } else {
+            Step::Wait
+        };
+    }
+    if alike < 2 {
+        Step::Wait
+    } else if asks as u32 >= HOLD_ASKS {
+        Step::GiveUp
+    } else {
+        Step::Ask
+    }
+}
+
+/// A window mapped back, held at the frame it showed (A4.1): whatever the window manager does as it
+/// maps it (Muffin places one its own way, over its `USPosition`), it ends there. Looked at every
+/// [`HOLD_POLL`]; where it has stopped somewhere else, asked there again, by its frame's top left as
+/// a pager asks, and its size, at most [`HOLD_ASKS`] times; held once it has been there six looks
+/// alike. Only within mapping back, before its HUD counts as shown, so it never fights a user.
+#[derive(Debug)]
+pub struct Holding {
+    frame: Rect,
+    last: Option<Rect>,
+    alike: u32,
+    /// Where it was each time it was asked there again.
+    pub asked_from: Vec<Rect>,
+}
+
+impl Holding {
+    /// Holding a window at `frame` (pixels).
+    pub fn new(frame: Rect) -> Self {
+        Self {
+            frame,
+            last: None,
+            alike: 0,
+            asked_from: Vec::new(),
+        }
+    }
+
+    /// One look at client `c`.
+    pub fn poll(&mut self, x: &X, c: Window) -> Hold {
+        let now = x.frame(c);
+        self.alike = if now.is_some() && now == self.last {
+            self.alike + 1
+        } else {
+            0
+        };
+        self.last = now;
+        let Some(f) = now else {
+            return Hold::Going(None);
+        };
+        match hold_step(self.frame, f, self.alike, self.asked_from.len()) {
+            Step::Held => return Hold::Held,
+            Step::Wait => return Hold::Going(None),
+            Step::GiveUp => return Hold::GaveUp,
+            Step::Ask => {}
+        }
+        self.asked_from.push(f);
+        self.alike = 0;
+        let (px, py) = (self.frame.x.round() as i32, self.frame.y.round() as i32);
+        let _ = x.move_to(c, px, py);
+        if (f.w - self.frame.w).abs() > 1.0 || (f.h - self.frame.h).abs() > 1.0 {
+            let _ = x.resize(c, self.frame.w.round() as u32, self.frame.h.round() as u32);
+        }
+        Hold::Going(Some(f))
+    }
+}
+
 /// The X server's time now, read on a connection of its own, so no other's events are taken: a
 /// zero-length change of a property of a window of its own, whose `PropertyNotify` carries the
 /// server's time. Never older than any input the window manager has seen, as the latest event
@@ -524,26 +628,76 @@ pub fn near(f: Rect, want: Rect) -> bool {
 /// Maps withdrawn `c` back, its frame at `frame` (pixels), every step in turn, waiting on each:
 /// whether it's managed now. Not withdrawn, it is left as it is.
 pub fn map_back(x: &X, c: Window, frame: Rect) -> Result<bool, Error> {
-    map_back_stamped(x, c, frame).map(|(managed, _)| managed)
+    map_back_stamped(x, c, frame).map(|m| m.managed)
 }
 
-/// [`map_back`], its user time stamped the X server's now ([`Clock`]): whether it's managed now,
-/// and the time stamped, if one was.
-pub fn map_back_stamped(x: &X, c: Window, frame: Rect) -> Result<(bool, Option<u32>), Error> {
+/// What mapping a window back did ([`map_back_stamped`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MappedBack {
+    /// Whether it's managed now.
+    pub managed: bool,
+    /// The user time it was stamped, if it was mapped now.
+    pub time: Option<u32>,
+    /// Whether it was held at its frame ([`Holding`]); mapped already, true.
+    pub held: bool,
+    /// Where it was each time it was asked to its frame again.
+    pub asked_from: Vec<Rect>,
+    /// Its size hints' flags as it was managed: `USPosition` (1) among them, unless its app wrote
+    /// its own over HudKata's.
+    pub flags_managed: Option<u32>,
+}
+
+/// `c`'s size hints' flags now, as a window manager reads them.
+pub fn hint_flags(x: &X, c: Window) -> Option<u32> {
+    size_hints(x, c).and_then(|h| h.first().copied())
+}
+
+/// [`map_back`], its user time stamped the X server's now ([`Clock`]) and, mapped now, held at its
+/// frame ([`Holding`]): what it did.
+pub fn map_back_stamped(x: &X, c: Window, frame: Rect) -> Result<MappedBack, Error> {
     let time = Clock::new().ok().and_then(|k| k.now());
     let mark = match start_map_back(x, c, frame, time)? {
-        Back::NotWithdrawn => return Ok((managed(x, c), None)),
+        Back::NotWithdrawn => {
+            return Ok(MappedBack {
+                managed: managed(x, c),
+                held: true,
+                ..MappedBack::default()
+            });
+        }
         Back::Mapped(mark) => {
             let managed = until(LET_GO, || managed(x, c));
-            until(THERE, || x.frame(c).is_some_and(|f| near(f, frame)));
+            let flags_managed = hint_flags(x, c);
+            let mut holding = Holding::new(frame);
+            let end = Instant::now() + HOLD;
+            let mut held = false;
+            while Instant::now() < end {
+                match holding.poll(x, c) {
+                    Hold::Held => {
+                        held = true;
+                        break;
+                    }
+                    Hold::GaveUp => break,
+                    Hold::Going(_) => std::thread::sleep(HOLD_POLL),
+                }
+            }
             put_back(x, c, &mark)?;
-            return Ok((managed, time));
+            return Ok(MappedBack {
+                managed,
+                time,
+                held,
+                asked_from: holding.asked_from,
+                flags_managed,
+            });
         }
         Back::Already(mark) => mark,
     };
     let managed = until(LET_GO, || managed(x, c));
     put_back(x, c, &mark)?;
-    Ok((managed, None))
+    Ok(MappedBack {
+        managed,
+        held: true,
+        ..MappedBack::default()
+    })
 }
 
 /// Where `w`'s frame is kept once moved to `to` (pixels): there; or, the window manager keeping it
@@ -856,6 +1010,30 @@ mod tests {
         assert_eq!(gravity(Some(&none)), NORTH_WEST);
         // An old app's 15 values are made whole.
         assert_eq!(placed(Some(&[0; 15]), (1, 2)).len(), HINTS);
+    }
+
+    /// R5.3: a window mapped back is held at its frame: held once there six looks alike; elsewhere
+    /// and still moving, waited for; elsewhere and stopped there three looks, asked back, four times
+    /// at most, then given up; to the pixel, as frames are.
+    #[test]
+    fn a_window_mapped_back_is_held_at_its_frame() {
+        let shown = Rect::new(384.0, 0.0, 1152.0, 685.0);
+        let centered = Rect::new(384.0, 197.0, 1152.0, 685.0);
+        assert_eq!(hold_step(shown, shown, 0, 0), Step::Wait);
+        assert_eq!(hold_step(shown, shown, 4, 0), Step::Wait);
+        assert_eq!(hold_step(shown, shown, 5, 0), Step::Held);
+        assert_eq!(
+            hold_step(shown, Rect::new(384.5, 0.5, 1152.0, 685.0), 5, 3),
+            Step::Held,
+            "to the pixel"
+        );
+        assert_eq!(hold_step(shown, centered, 0, 0), Step::Wait, "moving");
+        assert_eq!(hold_step(shown, centered, 1, 0), Step::Wait);
+        assert_eq!(hold_step(shown, centered, 2, 0), Step::Ask);
+        assert_eq!(hold_step(shown, centered, 2, 3), Step::Ask);
+        assert_eq!(hold_step(shown, centered, 2, 4), Step::GiveUp);
+        let smaller = Rect::new(384.0, 0.0, 576.0, 342.0);
+        assert_eq!(hold_step(shown, smaller, 2, 0), Step::Ask, "its size too");
     }
 
     /// R2.7: the mark reads back as written, the app's hints or none; anything else isn't a

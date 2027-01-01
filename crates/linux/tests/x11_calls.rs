@@ -429,8 +429,12 @@ mod linux {
                     "managed": x.clients().contains(&w), "marked": withdraw::mark_of(x, w).is_some() }),
         );
         let stamped = withdraw::map_back_stamped(x, w, shown).map_err(|e| e.to_string());
-        let back = stamped.as_ref().map(|(m, _)| *m).map_err(Clone::clone);
-        let time = stamped.as_ref().ok().and_then(|(_, t)| *t);
+        let back = stamped.as_ref().map(|m| m.managed).map_err(Clone::clone);
+        let time = stamped
+            .as_ref()
+            .ok()
+            .map(|m| json!({ "user time": m.time, "held": m.held, "flags as managed": m.flags_managed,
+                             "asked again from": m.asked_from.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>() }));
         let landed = settled(x, w);
         run.check(
             "withdrawn, mapped back where it showed, its hints its app's again, its mark gone",
@@ -438,7 +442,7 @@ mod linux {
                 && landed.is_some_and(|f| withdraw::near(f, shown))
                 && withdraw::size_hints(x, w) == hints
                 && withdraw::mark_of(x, w).is_none(),
-            json!({ "managed": back, "user time": time, "shown": rect(Some(shown)), "frame": rect(landed),
+            json!({ "managed": back, "map back": time, "shown": rect(Some(shown)), "frame": rect(landed),
                     "hints": withdraw::size_hints(x, w), "before": hints,
                     "marked": withdraw::mark_of(x, w).is_some() }),
         );
@@ -463,8 +467,12 @@ mod linux {
                 withdraw::withdraw(x, w, f).map_err(|e| e.to_string())?;
                 withdraw::map_back_stamped(x, w, f).map_err(|e| e.to_string())
             });
-            let round = stamped.as_ref().map(|(m, _)| *m).map_err(Clone::clone);
-            let time = stamped.as_ref().ok().and_then(|(_, t)| *t);
+            let round = stamped.as_ref().map(|m| m.managed).map_err(Clone::clone);
+            let time = stamped
+                .as_ref()
+                .ok()
+                .map(|m| json!({ "user time": m.time, "held": m.held, "flags as managed": m.flags_managed,
+                                 "asked again from": m.asked_from.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>() }));
             let kept = until(|| has(x).then_some(())).is_some();
             let after = settled(x, w);
             run.check(
@@ -472,7 +480,7 @@ mod linux {
                 on && round == Ok(true)
                     && kept
                     && after.zip(before).is_some_and(|(a, b)| withdraw::near(a, b)),
-                json!({ "on before": on, "managed": round, "user time": time, "states": x.states(w),
+                json!({ "on before": on, "managed": round, "map back": time, "states": x.states(w),
                         "frame": rect(after), "before": rect(before) }),
             );
             // Back to normal, and to its size and place: a window manager that let it go forgets the
@@ -906,7 +914,9 @@ mod linux {
                     let mean = m.intervals.iter().sum::<f64>() / n;
                     let worst = m.intervals.iter().cloned().fold(0.0, f64::max);
                     json!({ "frames": m.positions.len(), "mean ms": mean, "longest ms": worst,
-                            "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()) })
+                            "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()),
+                            "map back": m.mapped_back.as_ref().map(|b| json!({ "user time": b.time, "held": b.held, "flags as managed": b.flags_managed,
+                                "asked again from": b.asked_from.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>() })) })
                 };
                 let out = slide::slide_out(
                     &x,

@@ -1774,17 +1774,37 @@ impl Driver for LinuxDriver {
             Ok(Back::Mapped(mark)) => {
                 let managed = self.wait_for(withdraw::LET_GO, |x| withdraw::managed(x, c));
                 self.raise_ours();
-                let there = self.wait_for(withdraw::THERE, |x| {
-                    x.frame(c).is_some_and(|f| withdraw::near(f, px))
-                });
                 if !managed {
                     println!("HudKata: {c} mapped back, not managed yet");
                 }
+                let flags = withdraw::hint_flags(&self.x, c);
+                // Held at its frame, whatever the window manager does as it maps it: asked there
+                // again where it stops elsewhere, until it has stayed there a while.
+                let mut holding = withdraw::Holding::new(px);
+                let end = Instant::now() + withdraw::HOLD;
+                let mut held = false;
+                while Instant::now() < end {
+                    match holding.poll(&self.x, c) {
+                        withdraw::Hold::Held => {
+                            held = true;
+                            break;
+                        }
+                        withdraw::Hold::GaveUp => break,
+                        withdraw::Hold::Going(Some(f)) => println!(
+                            "HudKata: {c} mapped back, at {:?}: asked to {:?} again",
+                            [f.x, f.y, f.w, f.h],
+                            [px.x, px.y, px.w, px.h]
+                        ),
+                        withdraw::Hold::Going(None) => {}
+                    }
+                    self.read_for(withdraw::HOLD_POLL.as_secs_f64());
+                }
                 println!(
-                    "HudKata: {c} mapped back at {:?}, asked at {:?} (its user time {time:?}): {}",
+                    "HudKata: {c} mapped back at {:?}, asked at {:?} (its user time {time:?}, its hints' flags as managed {flags:?}, asked again {} times): {}",
                     self.x.frame(c).map(|f| [f.x, f.y, f.w, f.h]),
                     [px.x, px.y, px.w, px.h],
-                    if there { "there" } else { "elsewhere" }
+                    holding.asked_from.len(),
+                    if held { "held there" } else { "not held there" }
                 );
                 Some(mark)
             }

@@ -30,6 +30,8 @@ pub struct Measured {
     pub intervals: Vec<f64>,
     /// Where the picture was at each frame.
     pub positions: Vec<Rect>,
+    /// A slide in of a window withdrawn: what mapping it back did.
+    pub mapped_back: Option<crate::withdraw::MappedBack>,
 }
 
 /// Where `w` goes out of sight (R5.2): its corner at the screen's bottom-right corner, so the whole
@@ -178,14 +180,14 @@ pub fn slide_in(
         }
         Away::Withdrawn { still, .. } => overlay.show_held(x, still, beyond)?,
     }
-    let m = animate(x, overlay, Direction::In, duration, beyond, shown)?;
+    let mut m = animate(x, overlay, Direction::In, duration, beyond, shown)?;
     match away {
         Away::Parked(_) => {
             x.move_to(w, shown.x as i32, shown.y as i32)?;
             x.set_listed(w, true)?;
         }
         Away::Withdrawn { .. } => {
-            crate::withdraw::map_back(x, w, shown)?;
+            m.mapped_back = Some(crate::withdraw::map_back_stamped(x, w, shown)?);
         }
     }
     let end = Instant::now() + Duration::from_secs(2);

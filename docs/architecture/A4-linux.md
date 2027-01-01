@@ -122,7 +122,13 @@ slide.
     denies the focus to a window mapped with a user time older than the last input it saw, and
     moves one so denied off the focused window, over its `USPosition` (to (148, 395), or centered,
     CI Dec 31). The latest event HudKata saw could be older than that input, so it isn't used but
-    should the clock not answer. As a safety net the core puts the
+    should the clock not answer. Muffin still placed one its own way with the fresh time, centered
+    (frame y 197 for y 0 asked, run 53068089413), so mapping back keeps its own promise, whatever
+    the window manager does: once managed, the window is held at its frame (`withdraw::Holding`),
+    looked at every 20 ms and, where it has stopped elsewhere, asked there again by its frame's
+    corner, as a pager asks, at most four times, until it has stayed there six looks alike, 3 s at
+    most, each ask logged; only within mapping back, before its HUD counts as shown, so it never
+    fights a user. As a further safety net the core puts the
     window at its frame should it be elsewhere, once mapped and again once it has the focus and is
     in view, before the picture goes, as Muffin moved one a moment after (the driver logs where a
     window mapped back landed when that isn't where it was asked to). Muffin also moved one after
