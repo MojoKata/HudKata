@@ -3589,6 +3589,31 @@ impl<D: Driver> Manager<D> {
                 self.decorate(i, None);
             }
         }
+        // A HUD out of sight, parked, is parked again at the corner the displays have now (R5.2,
+        // R6.5): a display gone or come moves the right-most display's corner, and a window left at
+        // the old one could show on a display, or, where the window manager keeps part of a parked
+        // window in view (xfwm4), show that part away from the HUD window.
+        let spot = self.driver.parking_spot(&self.driver.displays());
+        for i in 0..self.huds.len() {
+            let h = &self.huds[i];
+            let Some(w) = h.window else { continue };
+            if h.away != Away::Parked || h.state() != State::Hidden {
+                continue;
+            }
+            let Some(now) = self.driver.window(w).map(|w| w.frame) else {
+                continue;
+            };
+            if (now.x - spot.0).abs() <= 2.0 && (now.y - spot.1).abs() <= 2.0 {
+                continue;
+            }
+            let id = h.id;
+            self.driver.set_position(w, spot.0, spot.1);
+            self.huds[i].parked_at = self.settle_in_corner(w);
+            self.note(format!(
+                "HUD {id}: parked again, at the displays' corner, from {:?}",
+                store::kept(now)
+            ));
+        }
     }
 
     // MARK: Menus (R7.1, R10.3)

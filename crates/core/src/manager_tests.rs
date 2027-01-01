@@ -894,6 +894,54 @@ fn each_hud_keeps_its_own_display() {
     assert_eq!(frame(&m, note).x, 1780.0, "back");
 }
 
+/// R6.5, R5.2: a HUD out of sight as the displays change is parked again at the parking corner
+/// they have now: a display unplugged, or plugged back, moves the right-most display's corner, and
+/// a window left where the old one was would show on a display (or, where the window manager keeps
+/// part of a parked window in view, show that part away from the HUD window, as xfwm4 does).
+#[test]
+fn a_parked_window_follows_the_parking_corner_as_the_displays_change() {
+    let (mut m, note, _) = setup();
+    let right = Display {
+        key: "right".into(),
+        name: "Studio".into(),
+        frame: Rect::new(1440.0, 0.0, 1280.0, 800.0),
+        usable: Rect::new(1440.0, 25.0, 1280.0, 775.0),
+        scale: 2.0,
+    };
+    m.driver_mut().displays.push(right.clone());
+    m.driver_mut().win_mut(note).w.frame = Rect::new(1500.0, 100.0, 600.0, 400.0);
+    bind(&mut m);
+    assert_eq!(frame(&m, note), Rect::new(1780.0, 25.0, 600.0, 400.0));
+    // Not its app's only window, so it's parked, not its app hidden (A2.2).
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    let at = |m: &Manager<Fake>| (frame(m, note).x, frame(m, note).y);
+    assert!(!hud(&m, '1').shown && hud(&m, '1').away == Away::Parked);
+    assert_eq!(at(&m), (2720.0, 800.0), "in the right display's corner");
+    m.driver_mut().displays.pop();
+    m.handle(Event::DisplaysChanged);
+    wait(&mut m, 700);
+    assert_eq!(at(&m), (1440.0, 900.0), "in the main display's corner");
+    assert!(!hud(&m, '1').shown && hud(&m, '1').away == Away::Parked);
+    m.driver_mut().displays.push(right);
+    m.handle(Event::DisplaysChanged);
+    wait(&mut m, 700);
+    assert_eq!(
+        at(&m),
+        (2720.0, 800.0),
+        "back in the right display's corner"
+    );
+    // Still its display's HUD: in, it docks on the right display again.
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), Rect::new(1780.0, 25.0, 600.0, 400.0));
+}
+
 /// R6.1: a window too big for its display is made to fit as it slides in.
 #[test]
 fn a_window_too_big_is_fitted_as_it_slides_in() {
