@@ -229,6 +229,20 @@ its `ci` job is the one check the master branch requires.
   in the taskbar, and is left empty; started again, a launcher for KWrite saved as the Settings
   window saves one (R2.4), KWrite closed, its id starts KWrite from its desktop entry and slides its
   window in, docked at the top.
+  Then `linux_huds` runs again on two displays side by side (R6.1, R6.2, R6.5), in a session of
+  its own on TigerVNC's Xvnc in Xvfb's place (`HUDKATA_XSERVER=xvnc`, on display 98), whose screens
+  it lays out as a VNC viewer does (RFB's SetDesktopSize), each an output of RandR's as a desktop's
+  displays are (#128): two of 1920 x 1080, the left the main one; HudKata's HUD window in the right
+  one's corner; KWrite bound there docks at its top and goes out and in there; moved to its left
+  edge, the one it shares with the main display, its slide out and back in shows only on its own
+  display, every overlay it's drawn in within it (R4.2.1); that display unplugged (the screen shrunk
+  to the main one, as a desktop shrinks it), the HUD window goes to the main one's corner and the
+  shown HUD docks at the top of the main one, HudKata moving it itself, as xfwm4 and Openbox leave a
+  window from a display gone barely in view; plugged back, both go back; out of sight as the
+  display goes, its window stays out of sight, parked again at the corner the displays have now, and
+  its id slides it in on the main one; out of sight as it comes back, its id slides it in on it
+  again. What it saw is kept in `linux-results/two-displays` (`linux-two-displays.json`), with known
+  gaps of its own (`<name>-linux_huds_two_displays.txt`).
   Then it builds HudKata's AppImage (`packaging/appimage.sh`), so a change that breaks the
   packaging fails before it merges, and starts it once in the session (`packaging/appimage-check.sh`:
   it answers whether it starts at login, puts up its HUD window, and quits on SIGTERM), twice:
@@ -238,8 +252,8 @@ its `ci` job is the one check the master branch requires.
   master.
   `scripts/linux.sh` runs the same in a container on any machine with Docker
   (`tests/linux/Dockerfile`).
-- **`linux-mint`,** the same two tests on the second Linux set-up (#59): Linux Mint 27 with KDE
-  Plasma 6.6's KWin on X11 and Breeze's window decoration (`kwin-style-breeze`), so KWin draws title
+- **`linux-mint`,** the same tests, two displays too, on the second Linux set-up (#59): Linux Mint
+  27 with KDE Plasma 6.6's KWin on X11 and Breeze's window decoration (`kwin-style-breeze`), so KWin draws title
   bars round the windows as on a KDE desktop (the X11 calls keep `_NET_FRAME_EXTENTS` as
   `its decoration`), in a container of Mint's own image on GitHub's Ubuntu 24.04 runner
   (`tests/linux/mint27.Dockerfile`, with the packages of `scripts/linux-packages-mint27.txt`), run

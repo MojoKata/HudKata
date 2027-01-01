@@ -31,6 +31,7 @@ R5.3    the handover
 R5.4    a picture's freshness: a live picture as the window is, a still as it slid out
 R5.5    the user can choose: a HUD's way, in Settings (crates/core/src/slide.rs, manager.rs)
 R6.1    which display
+R6.2    shared edges: on Linux (X11), each display its own overlay; macOS not yet checked
 R6.3    Spaces
 R6.4    full-screen apps: over one on Linux (X11); macOS's own Space, and its notice over a window above HudKata's, not counted until the owner's Mac confirms them
 R6.4.1  the notice (crates/core/src/manager.rs)

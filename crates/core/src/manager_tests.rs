@@ -995,6 +995,165 @@ fn each_hud_keeps_its_own_display() {
     assert_eq!(frame(&m, note).x, 1780.0, "back");
 }
 
+/// R6.2, R4.2.1: a HUD on the edge its display shares with another slides in its own display's
+/// overlay, out and in: the driver draws each display's overlay on it alone (on Linux, X shows no
+/// part of a picture past its overlay's window, the display's frame), and the path past that edge
+/// runs onto the display beside it, so that overlay is what keeps the slide off it.
+#[test]
+fn a_slide_at_a_shared_edge_is_drawn_in_its_own_displays_overlay() {
+    let (mut m, note, _) = setup();
+    let right = Display {
+        key: "right".into(),
+        name: "Studio".into(),
+        frame: Rect::new(1440.0, 0.0, 1280.0, 800.0),
+        usable: Rect::new(1440.0, 25.0, 1280.0, 775.0),
+        scale: 2.0,
+    };
+    m.driver_mut().displays.push(right.clone());
+    m.driver_mut().win_mut(note).w.frame = Rect::new(1500.0, 100.0, 600.0, 400.0);
+    bind(&mut m);
+    wait(&mut m, 700);
+    press(&mut m, Key::Left);
+    wait(&mut m, 700);
+    let h = hud(&m, '1');
+    assert!(h.shown && h.edge == Edge::Left && h.display == "right");
+    let shown = frame(&m, note);
+    assert_eq!(
+        shown.x, 1440.0,
+        "on the left edge, the one the displays share"
+    );
+    m.driver_mut().overlay_displays.clear();
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown);
+    assert_eq!(
+        m.driver().overlay_displays,
+        ["right", "right"],
+        "out and in, each in the right display's overlay"
+    );
+    let calls = &m.driver().calls;
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("slide Out") && c.ends_with("beyond Some(Left)"))
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("overlay") && c.contains("Beyond(Left)"))
+    );
+    // Past its display's left edge, the picture is wholly on the main display: only the right
+    // display's overlay keeps it from showing there.
+    let beyond = Edge::Left.beyond(shown, right.usable);
+    assert!(beyond.x + beyond.w <= right.frame.x);
+    assert!(m.driver().displays[0].frame.intersects(beyond));
+}
+
+/// A second display, right of the main one, with HUD 1 bound on it and parked in its corner:
+/// the display, and the HUD's window.
+fn parked_on_a_second_display(m: &mut Manager<Fake>, note: WindowRef) -> Display {
+    let right = Display {
+        key: "right".into(),
+        name: "Studio".into(),
+        frame: Rect::new(1440.0, 0.0, 1280.0, 800.0),
+        usable: Rect::new(1440.0, 25.0, 1280.0, 775.0),
+        scale: 2.0,
+    };
+    m.driver_mut().displays.push(right.clone());
+    m.driver_mut().win_mut(note).w.frame = Rect::new(1500.0, 100.0, 600.0, 400.0);
+    bind(m);
+    assert_eq!(frame(m, note), Rect::new(1780.0, 25.0, 600.0, 400.0));
+    // Not its app's only window, so it's parked, not its app hidden (A2.2).
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    wait(m, 700);
+    press(m, Key::Char('1'));
+    wait(m, 700);
+    assert!(!hud(m, '1').shown && hud(m, '1').away == Away::Parked);
+    assert_eq!(
+        corner_of(m, note),
+        (2720.0, 800.0),
+        "in the right display's corner"
+    );
+    right
+}
+
+/// Where `w`'s frame is: its top left.
+fn corner_of(m: &Manager<Fake>, w: WindowRef) -> (f64, f64) {
+    (frame(m, w).x, frame(m, w).y)
+}
+
+/// R6.5, R5.2: a HUD out of sight as the displays change is parked again at the parking corner
+/// they have now: a display unplugged, or plugged back, moves the right-most display's corner, and
+/// a window left where the old one was would show on a display (or, where the window manager keeps
+/// part of a parked window in view, show that part away from the HUD window, as xfwm4 does).
+#[test]
+fn a_parked_window_follows_the_parking_corner_as_the_displays_change() {
+    let (mut m, note, _) = setup();
+    let right = parked_on_a_second_display(&mut m, note);
+    m.driver_mut().displays.pop();
+    m.handle(Event::DisplaysChanged);
+    wait(&mut m, 700);
+    assert_eq!(
+        corner_of(&m, note),
+        (1440.0, 900.0),
+        "in the main display's corner"
+    );
+    assert!(!hud(&m, '1').shown && hud(&m, '1').away == Away::Parked);
+    m.driver_mut().displays.push(right);
+    m.handle(Event::DisplaysChanged);
+    wait(&mut m, 700);
+    assert_eq!(
+        corner_of(&m, note),
+        (2720.0, 800.0),
+        "back in the right display's corner"
+    );
+    // Still its display's HUD: in, it docks on the right display again.
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), Rect::new(1780.0, 25.0, 600.0, 400.0));
+}
+
+/// R6.5, R5.2: a parked window the window manager moved to the new parking corner itself as the
+/// displays changed, before HudKata heard they had (KWin 6.6 keeps a window at the screen's corner
+/// as the screen grows, #136's run 53129095415), is parked there: its move, heard after, doesn't
+/// take it back to the corner it had. A HUD whose window the system no longer lists, not yet heard
+/// of as closed, is left as it is.
+#[test]
+fn a_parked_window_the_system_moved_to_the_new_corner_stays_there() {
+    let (mut m, note, _) = setup();
+    let right = parked_on_a_second_display(&mut m, note);
+    m.driver_mut().displays.pop();
+    m.handle(Event::DisplaysChanged);
+    wait(&mut m, 700);
+    assert_eq!(
+        corner_of(&m, note),
+        (1440.0, 900.0),
+        "in the main display's corner"
+    );
+    m.driver_mut().displays.push(right);
+    let f = &mut m.driver_mut().win_mut(note).w.frame;
+    (f.x, f.y) = (2720.0, 800.0);
+    m.handle(Event::DisplaysChanged);
+    m.handle(Event::Moved(note));
+    wait(&mut m, 1500);
+    assert_eq!(
+        corner_of(&m, note),
+        (2720.0, 800.0),
+        "left where the system moved it, the new corner"
+    );
+    assert!(!m.events.iter().any(|e| e.contains("re-parked")));
+    m.driver_mut().win_mut(note).closed = true;
+    m.driver_mut().displays.pop();
+    m.handle(Event::DisplaysChanged);
+    wait(&mut m, 700);
+    assert_eq!(corner_of(&m, note), (2720.0, 800.0), "gone, left as it was");
+}
+
 /// R6.1: a window too big for its display is made to fit as it slides in.
 #[test]
 fn a_window_too_big_is_fitted_as_it_slides_in() {

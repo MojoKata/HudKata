@@ -19,7 +19,9 @@
 # HUDKATA_WM, passed on, names the window manager to run in KWin's place (scripts/linux-session.sh;
 # Mint's image has each of them), and HUDKATA_SCALE, passed on too, the desktop's display scale, 1 by
 # default (R6.6: at another, 2 say, linux_huds checks HudKata's own windows at it, and only those).
-# With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
+# HUDKATA_XSERVER, passed on, is the X server, `xvfb` by default or `xvnc` (R6.1, R6.2, R6.5: there
+# linux_huds lays out two displays and checks HudKata on them, and only that); an Xvnc session's
+# logs go to linux-results/two-displays/logs, apart from the others'. With HUDKATA_FUSE=1 the container is given FUSE (the host's /dev/fuse, and the mount it needs), and
 # HUDKATA_FUSE=1 is passed on, so packaging/appimage-check.sh opens the AppImage as a desktop does.
 set -eu
 cd "$(dirname "$0")/.."
@@ -49,6 +51,8 @@ if [ $# -eq 0 ]; then
         cargo test --package hudkata-linux --test x11_calls -- /work/linux-results &&
         cargo test --package hudkata-app --test linux_huds -- /work/linux-results'
 fi
+LOGS=/work/linux-results/logs
+[ "${HUDKATA_XSERVER:-xvfb}" = xvnc ] && LOGS=/work/linux-results/two-displays/logs
 tty=""
 [ -t 0 ] && tty="-it"
 fuse=""
@@ -59,7 +63,8 @@ exec docker run --rm $tty $fuse --init \
     -v $VOLUMES-cargo:/home/tester/.cargo/registry \
     -v $VOLUMES-rustup:/home/tester/.rustup \
     -e CARGO_TARGET_DIR=/work/target/$TARGET \
-    -e HUDKATA_LINUX_LOGS=/work/linux-results/logs \
+    -e HUDKATA_LINUX_LOGS="$LOGS" \
+    -e HUDKATA_XSERVER="${HUDKATA_XSERVER:-xvfb}" \
     -e HUDKATA_WM="${HUDKATA_WM:-kwin}" \
     -e HUDKATA_SCALE="${HUDKATA_SCALE:-1}" \
     "$TAG" scripts/linux-session.sh "$@"

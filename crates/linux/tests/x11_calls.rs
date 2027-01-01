@@ -7,8 +7,9 @@
 //! and back in HudKata's overlay, whose colormaps go with its windows; staying docked when moved; and
 //! HudKata's own HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results),
 //! with KWrite's icon; and withdrawing a window where the window manager keeps a parked one in view
-//! (R5.2, A4.1): its state kept, and a HudKata killed while it's withdrawn (a child of this test).
-//! Each check prints `ok` or `FAIL`; what was measured goes to the results folder
+//! (R5.2, A4.1): its state kept, and a HudKata killed while it's withdrawn (a child of this test);
+//! and the screen made smaller through RandR and its size again, which the driver's size, the
+//! parking corner and the displays follow (R6.5). Each check prints `ok` or `FAIL`; what was measured goes to the results folder
 //! given (or `results`) as `x11-calls.json`. Give it a full path: `cargo test` runs it from
 //! `crates/linux`. Exits with 1 if a check failed.
 
@@ -587,6 +588,199 @@ mod linux {
         let _ = std::io::stdout().flush();
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
         0
+    }
+
+    /// The screen's one active CRTC: it, its first output, and how it's set (its place, mode and
+    /// rotation), with the configuration's timestamp a change of it must give.
+    struct Crtc {
+        crtc: u32,
+        output: u32,
+        x: i16,
+        y: i16,
+        mode: u32,
+        rotation: x11rb::protocol::randr::Rotation,
+        config: u32,
+    }
+
+    fn active_crtc(x: &X) -> Option<Crtc> {
+        use x11rb::protocol::randr::ConnectionExt as _;
+        let res = x
+            .conn
+            .randr_get_screen_resources_current(x.root)
+            .ok()?
+            .reply()
+            .ok()?;
+        res.crtcs.iter().find_map(|c| {
+            let i = x
+                .conn
+                .randr_get_crtc_info(*c, res.config_timestamp)
+                .ok()?
+                .reply()
+                .ok()?;
+            (i.mode != 0).then_some(())?;
+            Some(Crtc {
+                crtc: *c,
+                output: *i.outputs.first()?,
+                x: i.x,
+                y: i.y,
+                mode: i.mode,
+                rotation: i.rotation,
+                config: res.config_timestamp,
+            })
+        })
+    }
+
+    /// The screen's size as the X server has it now (the root's geometry), in pixels: this
+    /// connection's `X::size` follows only the events it's given.
+    fn root_now(x: &X) -> (u16, u16) {
+        x.conn
+            .get_geometry(x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or(x.size, |g| (g.width, g.height))
+    }
+
+    /// Sets `c`'s CRTC to `mode` at its place, then the screen to `size` (pixels, and millimeters
+    /// in proportion to the screen's first), in the order that keeps the CRTC within the screen:
+    /// the CRTC first when the screen gets smaller, last when it gets larger.
+    fn set_screen(x: &X, c: &Crtc, mode: u32, size: (u16, u16), first: (u16, u16)) -> bool {
+        use x11rb::protocol::randr::{ConnectionExt as _, SetConfig};
+        let s = &x.conn.setup().roots[x.screen];
+        let mm = |px: u16, of: u16, mm: u16| u32::from(mm) * u32::from(px) / u32::from(of.max(1));
+        let (mw, mh) = (
+            mm(size.0, first.0, s.width_in_millimeters),
+            mm(size.1, first.1, s.height_in_millimeters),
+        );
+        let crtc = || {
+            let config = active_crtc(x).map_or(c.config, |now| now.config);
+            x.conn
+                .randr_set_crtc_config(
+                    c.crtc,
+                    x11rb::CURRENT_TIME,
+                    config,
+                    c.x,
+                    c.y,
+                    mode,
+                    c.rotation,
+                    &[c.output],
+                )
+                .ok()
+                .and_then(|r| r.reply().ok())
+                .is_some_and(|r| r.status == SetConfig::SUCCESS)
+        };
+        let screen = || {
+            x.conn
+                .randr_set_screen_size(x.root, size.0, size.1, mw, mh)
+                .ok()
+                .is_some_and(|r| r.check().is_ok())
+        };
+        let now = root_now(x);
+        let steps: [&dyn Fn() -> bool; 2] = if size.0 < now.0 || size.1 < now.1 {
+            [&crtc, &screen]
+        } else {
+            [&screen, &crtc]
+        };
+        steps.iter().all(|step| step())
+    }
+
+    /// A client's idea of the screen's size (`X::follow`), once it has heard every event it has, at
+    /// `want`; or what it is when the ceiling passes.
+    fn follows(heard: &mut X, want: (u16, u16)) -> bool {
+        until(|| {
+            while let Ok(Some(e)) = heard.conn.poll_for_event() {
+                heard.follow(&e);
+            }
+            (heard.size == want).then_some(())
+        })
+        .is_some()
+    }
+
+    /// R6.5, A4.1: the screen made smaller through RandR, as a display unplugged leaves it, then its
+    /// size again, as one plugged back. A connection that hears RandR's screen change as the driver
+    /// does (`SCREEN_CHANGE`) follows each size (`X::follow`, which the driver's `translate` calls),
+    /// and what's measured against the whole screen with it: where a parked window goes
+    /// (`slide::parked`), and the displays (`driver::displays`). On Xvfb's one output, a 1280 by
+    /// 720 mode is made for it and its CRTC set to that before the screen (a CRTC must fit in the
+    /// screen), then each is put back, and the mode taken away.
+    fn screen_resized(run: &mut Run, x: &X) {
+        use hudkata_core::places::parking_corner;
+        use x11rb::protocol::randr::{ConnectionExt as _, ModeInfo, NotifyMask};
+        let name = "the screen made smaller, then its size again: a client that hears RandR follows it, and the parking corner and the displays with it";
+        let Ok(mut heard) = X::connect() else {
+            return run.check(name, false, json!("no second connection"));
+        };
+        let selected = heard
+            .conn
+            .randr_select_input(heard.root, NotifyMask::SCREEN_CHANGE)
+            .ok()
+            .is_some_and(|c| c.check().is_ok());
+        let first = x.size;
+        let Some(c) = active_crtc(x).filter(|_| selected) else {
+            return run.check(name, false, json!({ "selected": selected, "crtc": null }));
+        };
+        let small = (1280u16, 720u16);
+        let label = b"1280x720";
+        let info = ModeInfo {
+            width: small.0,
+            height: small.1,
+            dot_clock: 74_250_000,
+            hsync_start: 1390,
+            hsync_end: 1430,
+            htotal: 1650,
+            vsync_start: 725,
+            vsync_end: 730,
+            vtotal: 750,
+            name_len: label.len() as u16,
+            ..Default::default()
+        };
+        let mode = x
+            .conn
+            .randr_create_mode(x.root, info, label)
+            .ok()
+            .and_then(|r| r.reply().ok())
+            .map(|r| r.mode);
+        let added = mode.is_some_and(|m| {
+            x.conn
+                .randr_add_output_mode(c.output, m)
+                .ok()
+                .is_some_and(|r| r.check().is_ok())
+        });
+        let mut seen = serde_json::Map::new();
+        let mut ok = added;
+        if let (true, Some(m)) = (added, mode) {
+            for (step, mode, size) in [("smaller", m, small), ("back", c.mode, first)] {
+                let set = set_screen(x, &c, mode, size, first);
+                let followed = set && follows(&mut heard, size);
+                let parked = slide::parked(&heard, Rect::new(0.0, 0.0, 0.0, 0.0));
+                let displays = hudkata_linux::driver::displays(&heard, Scale::ONE);
+                let corner = parking_corner(&displays);
+                let right = parked == (i32::from(size.0), i32::from(size.1))
+                    && corner == (f64::from(size.0), f64::from(size.1));
+                ok &= followed && right;
+                seen.insert(
+                    step.into(),
+                    json!({ "asked": [size.0, size.1], "set": set, "followed": followed,
+                            "size": [heard.size.0, heard.size.1], "parked at": [parked.0, parked.1],
+                            "the displays' parking corner": [corner.0, corner.1],
+                            "displays": displays.iter().map(|d| rect(Some(d.frame))).collect::<Vec<_>>() }),
+                );
+                if !set {
+                    break;
+                }
+            }
+        }
+        // Back as it was whatever happened: the CRTC's own mode at the screen's first size, and
+        // the mode made for the check taken away.
+        if root_now(x) != first || active_crtc(x).is_none_or(|now| now.mode != c.mode) {
+            let _ = set_screen(x, &c, c.mode, first, first);
+        }
+        if let Some(m) = mode {
+            let _ = x.conn.randr_delete_output_mode(c.output, m);
+            let _ = x.conn.randr_destroy_mode(m);
+            let _ = x.conn.flush();
+        }
+        seen.insert("mode made".into(), json!(added));
+        run.check(name, ok, Value::Object(seen));
     }
 
     pub fn run() -> i32 {
@@ -1252,6 +1446,7 @@ mod linux {
 
         full_screen(&mut run, &x, &dir, o);
         withdrawing(&mut run, &x, w);
+        screen_resized(&mut run, &x);
 
         drop((kwrite, other));
         let code = run.finish();

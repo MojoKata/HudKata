@@ -17,3 +17,4 @@ libxi6
 libgl1
 libegl1
 libgl1-mesa-dri
+tigervnc-standalone-server

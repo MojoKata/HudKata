@@ -25,3 +25,4 @@ marco
 openbox
 mate-settings-daemon-common
 cinnamon-settings-daemon
+tigervnc-standalone-server

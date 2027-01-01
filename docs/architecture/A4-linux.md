@@ -245,6 +245,21 @@ slide.
   so at 2x each is as crisp as at 1x; the rolodex's cards' looks are made their size in pixels. At
   1 every conversion is the value itself. The Settings window, egui's on winit, reads `Xft.dpi`
   itself. (KDE's "Force fonts DPI" also sets `Xft.dpi`, and HudKata takes it as the scale too.)
+- **The displays** (R6.1, R6.5, `displays` in `crates/linux/src/driver.rs`): RandR's active
+  monitors, the main one first, each keyed by its name (its output's, `VNC-0` say), its usable part
+  its share of the work area (`_NET_WORKAREA`); none listed, the whole screen. A display plugged in
+  or unplugged changes them and, as the desktop grows or shrinks it, the screen's size: RandR's
+  screen change (`RRScreenChangeNotify`), which the driver selects and every window manager CI runs
+  lets through (#128), has the driver read the root's size again (`X::follow`, Jan 1) and tell the
+  core the displays changed, so what's measured against the whole screen (the displays when RandR
+  lists none, the area a label, a menu or a slide keeps to when no display is under it) follows it;
+  `_NET_WORKAREA` changing tells the core too. The core then docks each shown HUD again, on its
+  display or, that one gone, the same edge of the main one, moving the window itself: xfwm4 and
+  Openbox leave a window from a display gone barely in view (#128); and parks each parked HUD again
+  at the corner the displays have now, so none shows where the old corner was (Jan 1). On CI, two
+  displays are TigerVNC's Xvnc's screens, laid out as a VNC viewer lays them out (#128): Xvfb's
+  one output can't be two, and RandR 1.5's monitors set on it (`xrandr --setmonitor`) reach
+  neither KWin nor Muffin, nor the driver as a screen change.
 - **Full screen** (R6.4, `cover` in `crates/linux/src/driver.rs`, Dec 23): a display has an app
   in full screen when KWin has one of its windows so (`_NET_WM_STATE_FULLSCREEN`) on the desktop the
   user is on (its frame mapped), not minimized, its frame filling the display; the front-most of
