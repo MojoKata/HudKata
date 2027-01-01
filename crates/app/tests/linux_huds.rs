@@ -1144,7 +1144,7 @@ mod linux {
         );
         // R7.2: nothing changed, Discard is off: clicked, it does nothing; Save is Close, which closes
         // it with nothing written.
-        let unchanged = shows_until(&dir, |v| v["unsaved"] == false);
+        let unchanged = shows_until(&dir, |v| v["unsaved"] == false && v["discardOn"] == false);
         let discard = shown.and_then(|s| settings_button(&x, s, 1.0));
         if let Some(at) = discard {
             click(&x, at);
@@ -1177,7 +1177,9 @@ mod linux {
                 clicked = Some((at, client_rect(&x, s)));
                 click(&x, at);
             }
-            changed = shows_until(&dir, |v| v["unsaved"] == true);
+            // Changed, and Discard drawn on: egui judges a press by the pass before it, so one
+            // that drew Discard off would lose the click.
+            changed = shows_until(&dir, |v| v["unsaved"] == true && v["discardOn"] == true);
         }
         let discard = window.and_then(|s| settings_button(&x, s, 1.0));
         if let Some(at) = discard {
