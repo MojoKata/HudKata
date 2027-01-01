@@ -3,7 +3,7 @@
 #![cfg(target_os = "macos")]
 
 pub mod ax;
-mod cg;
+pub mod cg;
 mod convert;
 pub mod cursor;
 pub mod dispatch;

@@ -824,6 +824,9 @@ impl<D: Driver> Manager<D> {
                     if !on && let Some((dx, dy)) = self.huds[i].drag.take() {
                         self.resize(id, dx, dy);
                     }
+                    // A drag is one grab's, done: asked once more as it let go above, it is never
+                    // asked again by a later press, a click among them (run 53107590679).
+                    self.huds[i].drag = None;
                     let size = self.huds[i]
                         .window
                         .and_then(|w| self.driver.window(w))
@@ -833,6 +836,9 @@ impl<D: Driver> Manager<D> {
             }
             Event::TabDrag(id, dx, dy) => self.resize(id, dx, dy),
             Event::TabMenu(id) => self.hud_menu(id),
+            // Noted, as the tab's press is, so a press meant for the tab that a strip took says so
+            // (#125: a drag on the tab that reached no tab, and nothing to tell where it went).
+            Event::FramePressed(id) => self.note(format!("HUD {id}'s frame pressed, off its tab")),
             Event::Chose(c) => {
                 self.input_elsewhere("a menu's choice");
                 self.chose(c)

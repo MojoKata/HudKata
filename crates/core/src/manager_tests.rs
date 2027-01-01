@@ -597,6 +597,28 @@ fn the_tab_resizes_the_window_docked() {
     );
 }
 
+/// R1.4, R4.9: the log says where a press on a HUD's frame went: its tab, or a strip off it, which
+/// leaves the window as it is.
+#[test]
+fn the_log_says_whether_a_press_on_the_frame_was_on_its_tab() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let before = frame(&m, note);
+    m.driver_mut().logs.clear();
+    m.handle(Event::FramePressed(id('1')));
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabGrab(id('1'), false));
+    assert_eq!(
+        m.driver().logs,
+        [
+            "HUD 1's frame pressed, off its tab",
+            "HUD 1's tab pressed",
+            "HUD 1's tab let go"
+        ]
+    );
+    assert_eq!(frame(&m, note), before);
+}
+
 /// R2.6, R4.1: a bottom HUD grows taller by its tab, though its app holds a window's size to what
 /// fits below it; no more than 90% of its display either way.
 #[test]
@@ -633,6 +655,27 @@ fn let_go_the_tab_leaves_the_drags_size() {
     assert_eq!(frame(&m, note), asked);
     m.handle(Event::TabDrag(id('1'), 90.0, 90.0));
     assert_eq!(frame(&m, note), asked, "let go: no more");
+}
+
+/// R2.6, R4.9: a click on the tab after a drag leaves the window at its size: the drag is done once
+/// (run 53107590679: each click after it did it again, the window 80 × 30 larger each time).
+#[test]
+fn a_click_on_the_tab_after_a_drag_leaves_the_size() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabDrag(id('1'), 50.0, 30.0));
+    m.handle(Event::TabGrab(id('1'), false));
+    let dragged = frame(&m, note);
+    for _ in 0..2 {
+        m.handle(Event::TabGrab(id('1'), true));
+        m.handle(Event::TabGrab(id('1'), false));
+        m.handle(Event::TabClick(id('1')));
+        assert_eq!(
+            (frame(&m, note).w, frame(&m, note).h),
+            (dragged.w, dragged.h)
+        );
+    }
 }
 
 /// R3.3, R4.7: HUD 2 brought in over HUD 1 takes the focus; HUD 1 goes as the focus left it, and
