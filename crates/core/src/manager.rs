@@ -3626,7 +3626,11 @@ impl<D: Driver> Manager<D> {
             let Some(now) = self.driver.window(w).map(|w| w.frame) else {
                 continue;
             };
+            // There already, the window manager having moved it with its display (KWin 6.6 keeps
+            // a window at the screen's corner as the screen grows): parked where it is now, so a
+            // re-park after the window manager's move doesn't take it back to the old corner.
             if (now.x - spot.0).abs() <= 2.0 && (now.y - spot.1).abs() <= 2.0 {
+                self.huds[i].parked_at = Some(now);
                 continue;
             }
             let id = h.id;
