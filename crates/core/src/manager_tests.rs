@@ -335,6 +335,47 @@ fn a_failed_picture_is_tried_again_then_hides_at_once() {
     );
 }
 
+/// R8.1, R5.1: Screen Recording lost later (macOS's reminder declined), its pictures worked before:
+/// with none to be had, the HUD shows and hides at once, every time, in view docked with the focus,
+/// never sliding in by the picture of a trip before.
+#[test]
+fn with_screen_recording_lost_later_a_hud_shows_and_hides_at_once() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    // A trip with pictures, while Screen Recording is allowed.
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    let slides = |m: &Manager<Fake>| {
+        m.driver()
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("slide"))
+            .count()
+    };
+    let before = slides(&m);
+    // Lost: every picture asked for is refused from now on, as ScreenCaptureKit refuses them.
+    m.driver_mut().fail_pictures = usize::MAX;
+    for trip in 0..2 {
+        press(&mut m, Key::Char('1'));
+        assert!(
+            !hud(&m, '1').shown && m.driver().out_of_sight(note),
+            "trip {trip}: out, at once"
+        );
+        press(&mut m, Key::Char('1'));
+        assert!(
+            hud(&m, '1').shown && !m.driver().out_of_sight(note),
+            "trip {trip}: in, at once"
+        );
+        assert_eq!(frame(&m, note), docked, "trip {trip}: docked");
+        assert_eq!(m.driver().frontmost, Some(TEXT), "trip {trip}: focused");
+    }
+    assert_eq!(slides(&m), before, "no slide once it is lost");
+    assert!(m.driver().moving.is_empty(), "no picture under way");
+    assert!(m.driver().pictures.is_empty(), "no picture kept");
+}
+
 /// R3.3: sliding out gives the focus back to exactly the window that had it before the slide in.
 #[test]
 fn the_focus_goes_back_to_the_window_that_had_it() {
