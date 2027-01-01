@@ -657,6 +657,27 @@ fn let_go_the_tab_leaves_the_drags_size() {
     assert_eq!(frame(&m, note), asked, "let go: no more");
 }
 
+/// R2.6, R4.9: a click on the tab after a drag leaves the window at its size: the drag is done once
+/// (run 53107590679: each click after it did it again, the window 80 × 30 larger each time).
+#[test]
+fn a_click_on_the_tab_after_a_drag_leaves_the_size() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabDrag(id('1'), 50.0, 30.0));
+    m.handle(Event::TabGrab(id('1'), false));
+    let dragged = frame(&m, note);
+    for _ in 0..2 {
+        m.handle(Event::TabGrab(id('1'), true));
+        m.handle(Event::TabGrab(id('1'), false));
+        m.handle(Event::TabClick(id('1')));
+        assert_eq!(
+            (frame(&m, note).w, frame(&m, note).h),
+            (dragged.w, dragged.h)
+        );
+    }
+}
+
 /// R3.3, R4.7: HUD 2 brought in over HUD 1 takes the focus; HUD 1 goes as the focus left it, and
 /// gives no focus back, so HUD 2 stays; told to go, HUD 2 gives the focus back past HUD 1, out of
 /// sight, to the window that had it before HUD 1.

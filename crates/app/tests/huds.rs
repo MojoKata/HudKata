@@ -251,17 +251,35 @@ mod mac {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 
-    /// The window a press at `at` reaches, as the window server has it: the frontmost on the screen
-    /// that holds the point and isn't wholly clear, as HudKata's driver finds it for a press.
+    /// The window the window server lists frontmost at `at`: on the screen, holding the point, not
+    /// wholly clear. Not always the one a press there hits: the Dock's and Notification Center's
+    /// layers over the whole display, and the cursor, are in front of every window, and take no
+    /// clicks (run 53107590679).
     fn window_at(at: (f64, f64)) -> Option<cg::Listed> {
         cg::on_screen()
             .into_iter()
             .find(|l| l.alpha > 0.0 && l.frame.contains(Rect::new(at.0, at.1, 0.0, 0.0)))
     }
 
-    /// [`window_at`], for a check's details: its owner, number, level and frame.
-    fn seen_at(at: (f64, f64)) -> Value {
-        window_at(at).map_or(Value::Null, |l| {
+    /// The window a press at `at` hits, as AppKit answers it: the frontmost window "that would be
+    /// hit by a mouse-down" there (`NSWindow`'s `windowNumberAtPoint:belowWindowWithWindowNumber:`),
+    /// passing over windows that take no clicks; as the window server lists it. None if AppKit names
+    /// none.
+    fn window_hit(at: (f64, f64)) -> Option<cg::Listed> {
+        let mtm = objc2::MainThreadMarker::new()?;
+        // AppKit's screen coordinates grow up from the main display's bottom.
+        let main = hudkata_macos::virtualdisplay::frames().first()?.1;
+        let point = objc2_foundation::NSPoint::new(at.0, main.y + main.h - at.1);
+        let n =
+            objc2_app_kit::NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
+        cg::on_screen()
+            .into_iter()
+            .find(|l| n > 0 && l.number as isize == n)
+    }
+
+    /// A window, for a check's details: its owner, number, level and frame.
+    fn described(l: Option<cg::Listed>) -> Value {
+        l.map_or(Value::Null, |l| {
             json!({
                 "owner": l.owner_name,
                 "pid": l.owner,
@@ -270,6 +288,12 @@ mod mac {
                 "frame": format!("{:?}", l.frame),
             })
         })
+    }
+
+    /// What is at `at`, for a check's details: the window a press there hits ([`window_hit`]), and
+    /// the one the window server lists frontmost ([`window_at`]).
+    fn seen_at(at: (f64, f64)) -> Value {
+        json!({ "hit": described(window_hit(at)), "front": described(window_at(at)) })
     }
 
     fn id_key(n: usize) {
@@ -449,20 +473,20 @@ mod mac {
             );
         }
 
-        /// Waits for HUD `id`'s tab, at `tab`, to be the window a press on its middle reaches, as the
-        /// window server has it (HudKata's, at the tab's place and size), before a press on it;
-        /// whether it came. Its frame shown in HudKata's report is HudKata's word, not the window
-        /// server's. Not met, the `wait` line says which window was there.
+        /// Waits for HUD `id`'s tab, at `tab`, to be the window a press on its middle hits
+        /// ([`window_hit`]: HudKata's, at the tab's place and size), before a press on it; whether
+        /// it came. Its frame shown in HudKata's report is HudKata's word, not the system's. Not
+        /// met, the `wait` line says which window a press there hits, and which is listed in front.
         fn tab_ready(&self, id: &str, tab: Rect) -> bool {
             let ours = self.app.as_ref().map(|c| c.id() as i32);
             let on_top = || {
-                window_at(mid(tab))
+                window_hit(mid(tab))
                     .is_some_and(|l| Some(l.owner) == ours && cg::near(l.frame, tab, 2.0))
             };
             let came = poll(CEILING, on_top);
             if !came {
                 println!(
-                    "wait HUD {id}'s tab to be the window at its middle: not within {CEILING} s, going on; there is {}",
+                    "wait HUD {id}'s tab to be the window a press at its middle hits: not within {CEILING} s, going on; there is {}",
                     seen_at(mid(tab)),
                 );
             }
@@ -820,10 +844,14 @@ mod mac {
             // A "nothing happens" check: it watches 1.5 s, the focus gone, for HUD 1 sliding out.
             watch(1500);
             let stays = run.shown("1") == Some(true);
+            // A2.11: a click isn't a drag, the window's size untouched (run 53107590679: the drag
+            // before it, done again at its release, grew it 80 × 30, and the next click missed the
+            // tab).
+            let kept = frame(text).is_some_and(|f| near(f, w));
             run.check(
-                "a click on its tab pins it; it stays as the focus leaves",
-                pinned && stays,
-                run.hud("1"),
+                "a click on its tab pins it, at its size; it stays as the focus leaves",
+                pinned && stays && kept,
+                json!({ "hud": run.hud("1"), "before": format!("{w:?}"), "window": format!("{:?}", frame(text)) }),
             );
             run.tab_ready("1", tab);
             synth::click(mid(tab));

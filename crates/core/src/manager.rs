@@ -824,6 +824,9 @@ impl<D: Driver> Manager<D> {
                     if !on && let Some((dx, dy)) = self.huds[i].drag.take() {
                         self.resize(id, dx, dy);
                     }
+                    // A drag is one grab's, done: asked once more as it let go above, it is never
+                    // asked again by a later press, a click among them (run 53107590679).
+                    self.huds[i].drag = None;
                     let size = self.huds[i]
                         .window
                         .and_then(|w| self.driver.window(w))
