@@ -73,6 +73,20 @@ pub struct X {
 /// Why an X call failed.
 pub type Error = Box<dyn std::error::Error>;
 
+/// Whether `e` can carry a new size of the screen whose root is `root`: RandR's screen change
+/// (`RRScreenChangeNotify`, which RandR sends on every change of the screen's size, and which every
+/// window manager CI runs lets through, #128), or the root's own `ConfigureNotify`, for a client
+/// that hears the root's structure. The size itself is read from the root, not the event: RandR's
+/// event gives it unrotated.
+pub fn resizes_screen(root: Window, e: &x11rb::protocol::Event) -> bool {
+    use x11rb::protocol::Event as E;
+    match e {
+        E::RandrScreenChangeNotify(s) => s.root == root,
+        E::ConfigureNotify(c) => c.window == root,
+        _ => false,
+    }
+}
+
 impl X {
     /// The screen's 32-bit TrueColor visual, for windows that are clear where nothing is drawn.
     pub fn argb_visual(&self) -> Option<x11rb::protocol::xproto::Visualid> {
@@ -91,6 +105,27 @@ impl X {
             .map(|v| v.visual_id)
     }
 
+    /// The screen's size read again from the X server (the root's geometry), where `e` can carry a
+    /// new one ([`resizes_screen`]): a display plugged in or unplugged makes the screen larger or
+    /// smaller (R6.5), and what's measured against the whole screen (the displays when RandR lists
+    /// none, the area a label or a menu keeps to, where a parked window goes) follows it. Whether
+    /// it changed.
+    pub fn follow(&mut self, e: &x11rb::protocol::Event) -> bool {
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        if !resizes_screen(self.root, e) {
+            return false;
+        }
+        let Some(g) = self
+            .conn
+            .get_geometry(self.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return false;
+        };
+        std::mem::replace(&mut self.size, (g.width, g.height)) != (g.width, g.height)
+    }
+
     /// Connects to `$DISPLAY`.
     pub fn connect() -> Result<Self, Error> {
         let (conn, screen) = x11rb::connect(None)?;
@@ -106,5 +141,49 @@ impl X {
             screen,
             redirected: Default::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resizes_screen;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::randr::ScreenChangeNotifyEvent;
+    use x11rb::protocol::xproto::ConfigureNotifyEvent;
+
+    const ROOT: u32 = 0x1e3;
+
+    fn screen_change(root: u32) -> Event {
+        Event::RandrScreenChangeNotify(ScreenChangeNotifyEvent {
+            root,
+            width: 960,
+            height: 1080,
+            ..Default::default()
+        })
+    }
+
+    fn configure(event: u32, window: u32) -> Event {
+        Event::ConfigureNotify(ConfigureNotifyEvent {
+            event,
+            window,
+            width: 960,
+            height: 1080,
+            ..Default::default()
+        })
+    }
+
+    /// R6.5: the screen's size is read again on RandR's screen change of this screen, or the root's
+    /// own ConfigureNotify; a window's ConfigureNotify, which the root hears of its children, and
+    /// another screen's change are no change of this screen's size.
+    #[test]
+    fn the_screens_size_follows_randrs_screen_change_and_the_roots_configure() {
+        assert!(resizes_screen(ROOT, &screen_change(ROOT)));
+        assert!(resizes_screen(ROOT, &configure(ROOT, ROOT)));
+        assert!(!resizes_screen(ROOT, &screen_change(ROOT + 1)));
+        assert!(!resizes_screen(ROOT, &configure(ROOT, 0x2a00007)));
+        assert!(!resizes_screen(
+            ROOT,
+            &Event::PropertyNotify(Default::default())
+        ));
     }
 }

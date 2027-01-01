@@ -862,6 +862,14 @@ impl LinuxDriver {
         if let Some(t) = time_of(e) {
             self.latest_time = t;
         }
+        // The screen's size as a display plugged in or unplugged leaves it (R6.5), whatever else
+        // the event does: the whole screen, and what's measured against it, follow.
+        if self.x.follow(e) {
+            println!(
+                "HudKata: the screen is {} x {} pixels",
+                self.x.size.0, self.x.size.1
+            );
+        }
         // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
         // as its raw release doesn't while it is grabbed.
         if let Some((key, code)) = self.solo {
