@@ -107,6 +107,7 @@ pub fn main() -> i32 {
     driver::set_busy(true);
     m.start();
     driver::set_busy(false);
+    m.driver_mut().after_busy();
     configure();
     let write = |m: &Manager<LinuxDriver>| {
         if let Some(path) = &report {
@@ -144,6 +145,8 @@ pub fn main() -> i32 {
             driver::set_busy(true);
             m.handle(ev);
             driver::set_busy(false);
+            // What moved meanwhile that HudKata didn't move, reported now, never lost.
+            m.driver_mut().after_busy();
             write(&m);
         }
         if m.driver().quitting() {

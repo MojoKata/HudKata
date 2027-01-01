@@ -6,7 +6,9 @@
 //! smaller on the X server through XRender, as the rolodex's cards are; its slide out of the top edge
 //! and back in HudKata's overlay, whose colormaps go with its windows; staying docked when moved; and
 //! HudKata's own HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results),
-//! with KWrite's icon. Each check prints `ok` or `FAIL`; what was measured goes to the results folder
+//! with KWrite's icon; and withdrawing a window where the window manager keeps a parked one in view
+//! (R5.2, A4.1): its state kept, and a HudKata killed while it's withdrawn (a child of this test).
+//! Each check prints `ok` or `FAIL`; what was measured goes to the results folder
 //! given (or `results`) as `x11-calls.json`. Give it a full path: `cargo test` runs it from
 //! `crates/linux`. Exits with 1 if a check failed.
 
@@ -15,6 +17,10 @@ fn main() {}
 
 #[cfg(target_os = "linux")]
 fn main() {
+    // Run again as a child of its own, a HudKata killed while a window is withdrawn (`linux::child`).
+    if let Ok(what) = std::env::var("HUDKATA_X11_CHILD") {
+        std::process::exit(linux::child(&what));
+    }
     std::process::exit(linux::run());
 }
 
@@ -37,6 +43,7 @@ mod linux {
     use hudkata_linux::scale::Scale;
     use hudkata_linux::slide::{self, Measured};
     use hudkata_linux::views;
+    use hudkata_linux::withdraw;
     use hudkata_linux::x::X;
     use hudkata_linux::{docked, picture};
     use serde_json::{Value, json};
@@ -362,6 +369,226 @@ mod linux {
         );
     }
 
+    /// `w`'s map state, in words; none, it has gone.
+    fn map_state(x: &X, w: Window) -> Option<&'static str> {
+        withdraw::map_state(x, w).map(|s| match s {
+            MapState::UNMAPPED => "unmapped",
+            MapState::UNVIEWABLE => "unviewable",
+            _ => "viewable",
+        })
+    }
+
+    /// Whether `w` is withdrawn as HudKata withdraws it (A4.1): unmapped, let go by the window
+    /// manager, out of its client list, and marked.
+    fn withdrawn_now(x: &X, w: Window) -> bool {
+        map_state(x, w) == Some("unmapped")
+            && !x.clients().contains(&w)
+            && withdraw::mark_of(x, w).is_some()
+    }
+
+    /// Asks the window manager, as a pager, to add `states` to `w`'s, or take them off
+    /// (`_NET_WM_STATE`).
+    fn set_states(x: &X, w: Window, on: bool, states: [u32; 2]) {
+        use x11rb::protocol::xproto::{ClientMessageEvent, EventMask};
+        let e = ClientMessageEvent::new(
+            32,
+            w,
+            x.atoms._NET_WM_STATE,
+            [u32::from(on), states[0], states[1], 2, 0],
+        );
+        let _ = x.conn.send_event(
+            false,
+            x.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            e,
+        );
+        let _ = x.conn.flush();
+    }
+
+    fn atom(x: &X, name: &str) -> u32 {
+        x.conn
+            .intern_atom(false, name.as_bytes())
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or(0, |r| r.atom)
+    }
+
+    /// R5.2, A4.1: withdrawing itself, as the driver withdraws a window, under every window manager
+    /// whatever its rule says there (it works under all of them): KWrite's window withdrawn where it
+    /// shows, then mapped back there, its app's size hints its own again; maximized, then kept on
+    /// top, its state kept across it, as every window manager takes it off a window it lets go and
+    /// reads it back as it maps one; and withdrawn by a HudKata that is then killed ([`killed`]).
+    fn withdrawing(run: &mut Run, x: &X, w: Window) {
+        let hints = withdraw::size_hints(x, w);
+        let shown = moved(x, w, (300, 200)).unwrap_or(Rect::new(300.0, 200.0, 0.0, 0.0));
+        let went = withdraw::withdraw(x, w, shown).map_err(|e| e.to_string());
+        run.check(
+            "withdrawn, it's let go, unmapped, marked and in the save-set",
+            went.as_ref().is_ok_and(|(gone, saved)| *gone && *saved) && withdrawn_now(x, w),
+            json!({ "let go, saved": went, "map state": map_state(x, w),
+                    "managed": x.clients().contains(&w), "marked": withdraw::mark_of(x, w).is_some() }),
+        );
+        let stamped = withdraw::map_back_stamped(x, w, shown).map_err(|e| e.to_string());
+        let back = stamped.as_ref().map(|m| m.managed).map_err(Clone::clone);
+        let time = stamped
+            .as_ref()
+            .ok()
+            .map(|m| json!({ "user time": m.time, "held": m.held, "flags as managed": m.flags_managed,
+                             "asked again from": m.asked_from.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>() }));
+        let landed = settled(x, w);
+        run.check(
+            "withdrawn, mapped back where it showed, its hints its app's again, its mark gone",
+            back == Ok(true)
+                && landed.is_some_and(|f| withdraw::near(f, shown))
+                && withdraw::size_hints(x, w) == hints
+                && withdraw::mark_of(x, w).is_none(),
+            json!({ "managed": back, "map back": time, "shown": rect(Some(shown)), "frame": rect(landed),
+                    "hints": withdraw::size_hints(x, w), "before": hints,
+                    "marked": withdraw::mark_of(x, w).is_some() }),
+        );
+        for (name, states) in [
+            (
+                "maximized",
+                [
+                    atom(x, "_NET_WM_STATE_MAXIMIZED_VERT"),
+                    atom(x, "_NET_WM_STATE_MAXIMIZED_HORZ"),
+                ],
+            ),
+            ("kept on top", [atom(x, "_NET_WM_STATE_ABOVE"), 0]),
+        ] {
+            let has = |x: &X| {
+                let s = x.states(w);
+                states.iter().filter(|a| **a != 0).all(|a| s.contains(a))
+            };
+            set_states(x, w, true, states);
+            let on = until(|| has(x).then_some(())).is_some();
+            let before = settled(x, w);
+            let stamped = before.ok_or_else(|| "no frame".to_string()).and_then(|f| {
+                withdraw::withdraw(x, w, f).map_err(|e| e.to_string())?;
+                withdraw::map_back_stamped(x, w, f).map_err(|e| e.to_string())
+            });
+            let round = stamped.as_ref().map(|m| m.managed).map_err(Clone::clone);
+            let time = stamped
+                .as_ref()
+                .ok()
+                .map(|m| json!({ "user time": m.time, "held": m.held, "flags as managed": m.flags_managed,
+                                 "asked again from": m.asked_from.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>() }));
+            let kept = until(|| has(x).then_some(())).is_some();
+            let after = settled(x, w);
+            run.check(
+                &format!("its state kept: {name}, withdrawn and mapped back, it's {name} still"),
+                on && round == Ok(true)
+                    && kept
+                    && after.zip(before).is_some_and(|(a, b)| withdraw::near(a, b)),
+                json!({ "on before": on, "managed": round, "map back": time, "states": x.states(w),
+                        "frame": rect(after), "before": rect(before) }),
+            );
+            // Back to normal, and to its size and place: a window manager that let it go forgets the
+            // size it had before it was maximized.
+            set_states(x, w, false, states);
+            let _ = until(|| (!has(x)).then_some(()));
+            let _ = settled(x, w);
+            let _ = x.resize(w, shown.w as u32, shown.h as u32);
+            let _ = until(|| {
+                x.frame(w)
+                    .filter(|f| (f.w - shown.w).abs() <= 1.0 && (f.h - shown.h).abs() <= 1.0)
+            });
+            let _ = moved(x, w, (shown.x as i32, shown.y as i32));
+        }
+        killed(run, x, w);
+    }
+
+    /// R2.7, A4.1: KWrite's window withdrawn by a HudKata (this test run again as a child,
+    /// HUDKATA_X11_CHILD=withdraw, [`child`]) that is then killed with SIGKILL, so its connection
+    /// closes as a crash closes it: the X server maps the window back by itself (the save-set), its
+    /// window manager puts it where it showed, and its mark is still on it for the next start; which
+    /// finds it by its mark and puts back what withdrawing it changed.
+    fn killed(run: &mut Run, x: &X, w: Window) {
+        use std::io::BufRead as _;
+        let name = "withdrawn by a HudKata then killed (SIGKILL), the X server maps it back where it showed, marked";
+        let hints = withdraw::size_hints(x, w);
+        let shown = moved(x, w, (300, 200)).unwrap_or(Rect::new(300.0, 200.0, 0.0, 0.0));
+        let args = [w as f64, shown.x, shown.y, shown.w, shown.h].map(|v| v.to_string());
+        let started = std::env::current_exe().and_then(|exe| {
+            Command::new(exe)
+                .args(&args)
+                .env("HUDKATA_X11_CHILD", "withdraw")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+        let mut child = match started {
+            Ok(c) => c,
+            Err(e) => return run.check(name, false, json!({ "child": e.to_string() })),
+        };
+        // What it says once it has withdrawn the window, or nothing if it ends first.
+        let out = child.stdout.take();
+        let child = Started(child);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            if let Some(o) = out {
+                let _ = std::io::BufReader::new(o).read_line(&mut line);
+            }
+            let _ = tx.send(line);
+        });
+        let said = rx.recv_timeout(CEILING).unwrap_or_default();
+        let withdrawn = withdrawn_now(x, w);
+        // SIGKILL: its connection closes as a crash closes it, nothing undone.
+        drop(child);
+        let mapped = until(|| (map_state(x, w) != Some("unmapped")).then_some(())).is_some();
+        let managed = until(|| withdraw::managed(x, w).then_some(())).is_some();
+        let landed = settled(x, w);
+        let marked = withdraw::mark_of(x, w).is_some();
+        run.check(
+            name,
+            said.trim() == "withdrawn"
+                && withdrawn
+                && mapped
+                && managed
+                && landed.is_some_and(|f| withdraw::near(f, shown))
+                && marked,
+            json!({ "the child said": said.trim(), "withdrawn before": withdrawn, "mapped": mapped,
+                    "managed": managed, "frame": rect(landed), "shown": rect(Some(shown)),
+                    "marked": marked }),
+        );
+        let put = withdraw::map_back(x, w, shown).map_err(|e| e.to_string());
+        run.check(
+            "found by its mark after, its hints are its app's again, its mark gone",
+            put == Ok(true)
+                && withdraw::size_hints(x, w) == hints
+                && withdraw::mark_of(x, w).is_none(),
+            json!({ "managed": put, "hints": withdraw::size_hints(x, w), "before": hints,
+                    "marked": withdraw::mark_of(x, w).is_some() }),
+        );
+    }
+
+    /// The child of [`killed`] (HUDKATA_X11_CHILD=withdraw; the window's id, then the frame it shows
+    /// at, its arguments): on a connection of its own, it withdraws the window as the driver does,
+    /// says `withdrawn` once the window manager has let it go and it's in the save-set, then waits to
+    /// be killed, or for its parent to close its input.
+    pub fn child(what: &str) -> i32 {
+        use std::io::{Read as _, Write as _};
+        let args: Vec<f64> = std::env::args()
+            .skip(1)
+            .filter_map(|a| a.parse().ok())
+            .collect();
+        let (Ok(x), "withdraw", [w, fx, fy, fw, fh]) = (X::connect(), what, args.as_slice()) else {
+            println!("not started");
+            return 1;
+        };
+        let shown = Rect::new(*fx, *fy, *fw, *fh);
+        match withdraw::withdraw(&x, *w as Window, shown) {
+            Ok((true, true)) => println!("withdrawn"),
+            Ok((let_go, saved)) => println!("withdrawn, let go {let_go}, saved {saved}"),
+            Err(e) => println!("not withdrawn: {e}"),
+        }
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        0
+    }
+
     pub fn run() -> i32 {
         let dir =
             std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "results".into()));
@@ -387,6 +614,24 @@ mod linux {
         };
         let (sw, sh) = (x.size.0 as f64, x.size.1 as f64);
         run.measure("the display", json!([sw, sh]));
+        // R5.2, A4.1: the window manager's way with a parked window, found as the driver finds it,
+        // with a window of HudKata's own, before any app's: moved under KWin and xfwm4, withdrawn
+        // under Muffin, Marco and Openbox (scripts/linux-session.sh's HUDKATA_WM, KWin when unset).
+        let wm = std::env::var("HUDKATA_WM").unwrap_or_else(|_| "kwin".into());
+        let started = Instant::now();
+        let found = withdraw::parked_in_view(&x, Scale::ONE);
+        let parked_in_view = found.answer;
+        let want = match wm.as_str() {
+            "kwin" | "xfwm4" => Some(false),
+            "muffin" | "marco" | "openbox" => Some(true),
+            _ => None,
+        };
+        run.check(
+            "the window manager's way with a parked window, found with a window of HudKata's own: moved under KWin and xfwm4, withdrawn under Muffin, Marco and Openbox",
+            parked_in_view.is_some() && want.is_none_or(|w| parked_in_view == Some(w)),
+            json!({ "window manager": wm, "withdrawn": parked_in_view, "ms": started.elapsed().as_millis() as u64,
+                    "test window": [found.size.0, found.size.1], "kept at": rect(found.kept) }),
+        );
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         let kwrite = open("kwrite", &[note.to_str().unwrap()]).expect("KWrite starts");
@@ -669,20 +914,22 @@ mod linux {
                     let mean = m.intervals.iter().sum::<f64>() / n;
                     let worst = m.intervals.iter().cloned().fold(0.0, f64::max);
                     json!({ "frames": m.positions.len(), "mean ms": mean, "longest ms": worst,
-                            "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()) })
+                            "first": rect(m.positions.first().copied()), "last": rect(m.positions.last().copied()),
+                            "map back": m.mapped_back.as_ref().map(|b| json!({ "user time": b.time, "held": b.held, "flags as managed": b.flags_managed,
+                                "asked again from": b.asked_from.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>() })) })
                 };
-                let out = slide::slide_out(&x, &mut overlay, w, shown, Edge::Top, area, duration);
-                // Parked at the bottom-right corner: wholly past the display under KWin; what
-                // another window manager keeps on the display within the HUD window's corner
-                // (R5.6), which covers it.
-                let parked = slide::parked(&x, shown);
-                let (hw, hh) = hudkata_core::places::HUD_WINDOW;
-                let gone = until(|| {
-                    x.frame(w)
-                        .filter(|f| f.x >= parked.0 as f64 - hw && f.y >= parked.1 as f64 - hh)
-                });
+                let out = slide::slide_out(
+                    &x,
+                    &mut overlay,
+                    w,
+                    shown,
+                    Edge::Top,
+                    area,
+                    duration,
+                    parked_in_view,
+                );
                 match &out {
-                    Ok(m) => {
+                    Ok((m, _)) => {
                         run.check(
                             "slid out: the picture starts at the window and ends past the top",
                             near(m.positions.first(), shown)
@@ -693,10 +940,37 @@ mod linux {
                     }
                     Err(e) => run.check("slid out", false, json!(e.to_string())),
                 }
+                // R5.2, R5.6, A4.1: parked at the bottom-right corner, wholly past the display under
+                // KWin, or what the window manager keeps on the display under the HUD window, which
+                // covers it (xfwm4), still mapped; or, the window manager keeping more of it in view
+                // (Openbox, Muffin, Marco), withdrawn: unmapped, let go, marked, and in the save-set.
+                // Which, by the driver's own rule (`places::shows_past_hud_window`).
+                let displays = hudkata_linux::driver::displays(&x, Scale::ONE);
+                let away = out.as_ref().ok().map(|(_, a)| a);
+                let withdrawn = matches!(away, Some(slide::Away::Withdrawn { .. }));
+                let out_of_sight = match away {
+                    Some(slide::Away::Parked(_)) => {
+                        x.frame(w).is_some_and(|f| {
+                            !hudkata_core::places::shows_past_hud_window(&displays, f)
+                        }) && !x.hidden(w)
+                            && x.viewable(w)
+                    }
+                    Some(slide::Away::Withdrawn { let_go, saved, .. }) => {
+                        *let_go && *saved && withdrawn_now(&x, w)
+                    }
+                    None => false,
+                };
+                let kept = match away {
+                    Some(slide::Away::Parked(k) | slide::Away::Withdrawn { kept: k, .. }) => *k,
+                    None => None,
+                };
                 run.check(
-                    "out of sight, it's parked past the display, or under the HUD window, still mapped",
-                    gone.is_some() && !x.hidden(w),
-                    json!({ "frame": rect(x.frame(w)), "hidden": x.hidden(w) }),
+                    "out of sight, it's parked past the display, or under the HUD window, still mapped, or withdrawn",
+                    out_of_sight,
+                    json!({ "withdrawn": withdrawn, "kept at": rect(kept), "frame": rect(x.frame(w)),
+                            "hidden": x.hidden(w), "map state": map_state(&x, w),
+                            "managed": x.clients().contains(&w),
+                            "marked": withdraw::mark_of(&x, w).is_some() }),
                 );
                 let a = &x.atoms;
                 // KDE's own state for Alt+Tab, which only KWin keeps: other window managers drop
@@ -707,14 +981,20 @@ mod linux {
                 if kwin {
                     skips.push(a._KDE_NET_WM_STATE_SKIP_SWITCHER);
                 }
-                let unlisted = until(|| {
-                    let s = x.states(w);
-                    skips.iter().all(|k| s.contains(k)).then_some(())
-                });
+                // Withdrawn, no window manager holds it to list it anywhere.
+                let unlisted = if withdrawn {
+                    !x.clients().contains(&w) && !x.stacking().contains(&w)
+                } else {
+                    until(|| {
+                        let s = x.states(w);
+                        skips.iter().all(|k| s.contains(k)).then_some(())
+                    })
+                    .is_some()
+                };
                 run.check(
                     "out of sight, it's out of the taskbar, the pager and Alt+Tab",
-                    unlisted.is_some(),
-                    json!(x.states(w)),
+                    unlisted,
+                    json!({ "states": x.states(w), "withdrawn": withdrawn }),
                 );
                 let unmapped = x
                     .conn
@@ -724,7 +1004,18 @@ mod linux {
                     .is_some_and(|a| a.map_state == MapState::UNMAPPED);
                 run.check("the overlay goes once it's out", unmapped, json!(null));
                 std::thread::sleep(Duration::from_millis(300));
-                let back = slide::slide_in(&x, &mut overlay, w, shown, Edge::Top, area, duration);
+                // Its app's own size hints, as its mark keeps them while it's withdrawn.
+                let app_hints = if withdrawn {
+                    withdraw::mark_of(&x, w).map(|m| m.hints)
+                } else {
+                    None
+                };
+                let back = match &out {
+                    Ok((_, away)) => {
+                        slide::slide_in(&x, &mut overlay, w, shown, Edge::Top, area, duration, away)
+                    }
+                    Err(e) => Err(e.to_string().into()),
+                };
                 match &back {
                     Ok(m) => {
                         run.check(
@@ -733,6 +1024,24 @@ mod linux {
                             json!({ "slide": summary(m), "window": rect(x.frame(w)) }),
                         );
                         run.measure("the slide in", summary(m));
+                        // R5.3, A4.1: withdrawn, the slide in maps it back at its shown frame, under
+                        // its still, managed again; what withdrawing it changed put back.
+                        if withdrawn {
+                            let managed = withdraw::managed(&x, w);
+                            let restored = app_hints
+                                .as_ref()
+                                .is_some_and(|h| withdraw::size_hints(&x, w) == *h);
+                            run.check(
+                                "withdrawn, the slide in maps it back at its shown frame, its hints its app's again",
+                                managed
+                                    && x.frame(w) == Some(shown)
+                                    && withdraw::mark_of(&x, w).is_none()
+                                    && restored,
+                                json!({ "managed": managed, "frame": rect(x.frame(w)), "shown": rect(Some(shown)),
+                                        "marked": withdraw::mark_of(&x, w).is_some(), "hints back": restored,
+                                        "hints": withdraw::size_hints(&x, w) }),
+                            );
+                        }
                         let listed = until(|| {
                             let s = x.states(w);
                             skips.iter().all(|k| !s.contains(k)).then_some(())
@@ -942,6 +1251,7 @@ mod linux {
         }
 
         full_screen(&mut run, &x, &dir, o);
+        withdrawing(&mut run, &x, w);
 
         drop((kwrite, other));
         let code = run.finish();

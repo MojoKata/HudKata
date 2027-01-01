@@ -1,7 +1,9 @@
 //! The core's driver on Linux, X11 (A4.1): the [`Driver`] trait over the pieces of this crate, and
 //! the events X tells HudKata, translated for the core ([`LinuxDriver::translate`]). Events and timers
 //! wait in a queue of their own ([`post`], [`due`]): what's posted while the core handles one waits its
-//! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
+//! turn, but a watched window's moves and resizes, HudKata's own doing then, aren't posted as they
+//! come: once the core is done, one whose frame isn't as HudKata left it is reported moved
+//! ([`LinuxDriver::after_busy`]), so a move the window manager made meanwhile is never lost.
 //! Each HUD's picture moves in an overlay of its own, a frame at a time as the event loop runs
 //! ([`LinuxDriver::step_slides`]), so several move at once and nothing waits on one (R4.10).
 //!
@@ -263,6 +265,15 @@ enum Motion {
     Fade(f64),
 }
 
+/// A picture the driver holds for the core: what shows it, the top-level window it is of, and
+/// whether it's live, the window's own pixmap, which a still is a copy of (R5.1).
+#[derive(Clone, Copy, Debug)]
+struct Pic {
+    held: Held,
+    top: XWindow,
+    live: bool,
+}
+
 /// The driver.
 pub struct LinuxDriver {
     x: X,
@@ -275,7 +286,29 @@ pub struct LinuxDriver {
     out_of_sight: PathBuf,
     /// Watched windows, by their top-level (frame) window.
     watched: HashMap<XWindow, WindowRef>,
-    pictures: HashMap<u64, Held>,
+    /// The client windows HudKata has withdrawn (A4.1), until mapped back: whether the core watches
+    /// each, for its frame to be watched again once it has one. Its frame gone, its closing is heard
+    /// from the client itself.
+    withdrawn: HashMap<XWindow, bool>,
+    /// The withdrawn window HudKata is mapping back itself, while it does: its map isn't its app's.
+    mapping_back: Option<XWindow>,
+    /// The X time of the latest event that carries one, the user's input among them: a window
+    /// mapped back takes it as its user time (A4.1).
+    latest_time: u32,
+    /// The X server's clock, on a connection of its own, for a window mapped back's user time.
+    clock: Option<crate::withdraw::Clock>,
+    /// Each window's frame as HudKata last left it (pixels): after its own move or resize, and as
+    /// it's mapped back. A move of a watched window that differs from it isn't HudKata's.
+    known: HashMap<XWindow, Rect>,
+    /// The watched windows that moved while the core was busy, or were mapped back then (whose new
+    /// frame's first moves may come before it's watched): looked at once it isn't.
+    moved_while_busy: std::collections::HashSet<WindowRef>,
+    /// Whether the window manager keeps a parked window in view (R5.2), found with a window of
+    /// HudKata's own as it started ([`crate::withdraw::parked_in_view`]), and the window manager's
+    /// check window it was found under, to find it again when that changes.
+    parked_in_view: Option<bool>,
+    wm_check: Option<XWindow>,
+    pictures: HashMap<u64, Pic>,
     next_picture: u64,
     /// Each HUD's overlay, by its layer, kept while it lasts: so several move at once (R4.10).
     overlays: HashMap<LayerRef, Overlay>,
@@ -362,7 +395,7 @@ impl LinuxDriver {
         let active = x.active();
         let scale = Scale::read(&x);
         println!("HudKata: the desktop's scale is {}", scale.factor());
-        Ok(Self {
+        let mut driver = Self {
             x,
             scale,
             keys,
@@ -370,6 +403,14 @@ impl LinuxDriver {
             store,
             out_of_sight,
             watched: HashMap::new(),
+            withdrawn: HashMap::new(),
+            mapping_back: None,
+            latest_time: 0,
+            clock: None,
+            known: HashMap::new(),
+            moved_while_busy: Default::default(),
+            parked_in_view: None,
+            wm_check: None,
             pictures: HashMap::new(),
             next_picture: 0,
             overlays: HashMap::new(),
@@ -406,7 +447,42 @@ impl LinuxDriver {
             entries: Default::default(),
             launched: Vec::new(),
             quit: false,
-        })
+        };
+        driver.find_parking();
+        Ok(driver)
+    }
+
+    /// Whether the window manager keeps a parked window in view, found with a window of HudKata's own
+    /// (R5.2, [`crate::withdraw::parked_in_view`]): as HudKata starts, and again whenever the window
+    /// manager is replaced (its `_NET_SUPPORTING_WM_CHECK` another window), so no app's window ever
+    /// shows at the corner. Not found, the core looks at the first window it parks instead.
+    fn find_parking(&mut self) {
+        let check = self.x.wm_check();
+        if check.is_none() || (check == self.wm_check && self.parked_in_view.is_some()) {
+            return;
+        }
+        self.wm_check = check;
+        let t0 = Instant::now();
+        let found = crate::withdraw::parked_in_view(&self.x, self.scale);
+        self.parked_in_view = found.answer;
+        let ms = t0.elapsed().as_millis();
+        let how = format!(
+            "its test window {}x{}, kept at {:?}, {ms} ms to find",
+            found.size.0,
+            found.size.1,
+            found.kept.map(|f| [f.x, f.y, f.w, f.h])
+        );
+        match self.parked_in_view {
+            Some(true) => println!(
+                "HudKata: the window manager keeps a parked window in view: HUDs' windows are withdrawn ({how})"
+            ),
+            Some(false) => println!(
+                "HudKata: the window manager lets a parked window go: HUDs' windows are moved, each looked at ({how})"
+            ),
+            None => println!(
+                "HudKata: the window manager's way with a parked window not found ({how}): each window parked is looked at"
+            ),
+        }
     }
 
     /// The X session.
@@ -691,8 +767,10 @@ impl LinuxDriver {
     }
 
     /// `w` mapped or stacked anew: if it is a desktop's panel and now lies over the HUD window, as one
-    /// started after HudKata does (R10.1), HudKata's windows are raised over it again, in their order.
-    /// Only a panel: a notification or another app's window over the corner stays over it.
+    /// started after HudKata does (R10.1), or an app's window filling a display, in full screen, as
+    /// Marco leaves the only window it manages where X made it, over every other (R6.4), HudKata's
+    /// windows are raised over it again, in their order. Only those: a notification or another
+    /// app's window over the corner stays over it.
     fn keep_on_top(&self, w: XWindow) {
         use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
         let ours = self.ours_on_top();
@@ -710,7 +788,9 @@ impl LinuxDriver {
             return;
         };
         let at = |x: XWindow| tree.children.iter().position(|c| *c == x);
-        if !at(w).zip(at(hud)).is_some_and(|(w, hud)| w > hud) || !self.x.is_dock(w) {
+        if !at(w).zip(at(hud)).is_some_and(|(w, hud)| w > hud)
+            || !(self.x.is_dock(w) || self.fills_a_display(w))
+        {
             return;
         }
         for o in ours {
@@ -720,6 +800,29 @@ impl LinuxDriver {
                 .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         }
         let _ = self.x.conn.flush();
+    }
+
+    /// Whether the top-level window `top` fills a display, as an app's window in full screen does
+    /// (R6.4): by its own geometry, as it's stacked, whatever its state says yet.
+    fn fills_a_display(&self, top: XWindow) -> bool {
+        let Some(g) = self
+            .x
+            .conn
+            .get_geometry(top)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return false;
+        };
+        let f = Rect::new(
+            f64::from(g.x),
+            f64::from(g.y),
+            f64::from(g.width),
+            f64::from(g.height),
+        );
+        displays_in_pixels(&self.x)
+            .iter()
+            .any(|d| hudkata_core::places::fills(d, f))
     }
 
     /// The desktop's scale read again, as its X resources change (R6.6). Changed, the menu and a
@@ -756,6 +859,9 @@ impl LinuxDriver {
 
     /// What `e` means to the core, if anything: the events to post.
     pub fn translate(&mut self, e: &XEvent) -> Vec<Event> {
+        if let Some(t) = time_of(e) {
+            self.latest_time = t;
+        }
         // The single-tap prefix's key, taken: its presses and release come as the grab's own events,
         // as its raw release doesn't while it is grabbed.
         if let Some((key, code)) = self.solo {
@@ -811,6 +917,31 @@ impl LinuxDriver {
                 if self.root_event(e) =>
             {
                 return vec![];
+            }
+            // A window withdrawn, closed by its app: its own, as its frame has gone (A4.1).
+            XEvent::DestroyNotify(d) if self.withdrawn.contains_key(&d.window) => {
+                self.withdrawn.remove(&d.window);
+                return vec![Event::Closed(Self::reference(d.window))];
+            }
+            // The window manager replaced: its way with a parked window found again (R5.2).
+            XEvent::PropertyNotify(p)
+                if p.window == self.x.root && p.atom == self.x.atoms._NET_SUPPORTING_WM_CHECK =>
+            {
+                self.find_parking();
+                return vec![];
+            }
+            // A window withdrawn, mapped again by its app, not by HudKata: moved, as the core takes a
+            // parked window the system moves, to withdraw it again once still (R5.2). One mapped
+            // and withdrawn again since is unmapped now: its map is an old one.
+            XEvent::MapNotify(m)
+                if m.event == m.window
+                    && self.withdrawn.contains_key(&m.window)
+                    && self.mapping_back != Some(m.window)
+                    && crate::withdraw::map_state(&self.x, m.window)
+                        != Some(x11rb::protocol::xproto::MapState::UNMAPPED) =>
+            {
+                println!("HudKata: {} mapped again by its app", m.window);
+                return vec![Event::Moved(Self::reference(m.window))];
             }
             _ => {}
         }
@@ -942,7 +1073,10 @@ impl LinuxDriver {
                 let Some(w) = self.watched.get(&c.window).copied() else {
                     return vec![];
                 };
+                // While the core is busy, likely HudKata's own doing: looked at once it isn't
+                // ([`Self::after_busy`]), never lost.
                 if BUSY.with(|b| b.get()) {
+                    self.moved_while_busy.insert(w);
                     return vec![];
                 }
                 vec![Event::Moved(w), Event::Resized(w)]
@@ -1210,6 +1344,99 @@ impl LinuxDriver {
             .map(|(id, _)| *id)
     }
 
+    /// The core no longer busy ([`set_busy`]): each watched window that moved meanwhile, or was
+    /// mapped back, and whose frame isn't now as HudKata last left it, reported moved, as the system
+    /// moved it (R2.6, R5.2): the core puts it back. So no move is lost, though the core was busy
+    /// when it came (Muffin moves a window it has mapped back a moment after), and HudKata's own
+    /// aren't taken for another's.
+    pub fn after_busy(&mut self) {
+        for w in std::mem::take(&mut self.moved_while_busy) {
+            let Some(c) = self.client(w) else { continue };
+            let Some(now) = self.x.frame(c) else { continue };
+            let known = self.known.get(&c).copied();
+            if known.is_some_and(|k| crate::withdraw::near(k, now)) {
+                continue;
+            }
+            println!(
+                "HudKata: {c} moved while HudKata was busy, to {:?}, from {:?}: reported",
+                [now.x, now.y, now.w, now.h],
+                known.map(|k| [k.x, k.y, k.w, k.h])
+            );
+            self.known.insert(c, now);
+            post(Event::Moved(w));
+            post(Event::Resized(w));
+        }
+    }
+
+    /// The frame `c` has now, as HudKata leaves it ([`Self::known`]).
+    fn left_at(&mut self, c: XWindow) {
+        if let Some(f) = self.x.frame(c) {
+            self.known.insert(c, f);
+        }
+    }
+
+    /// Whether client `c`, not in the window manager's list, is withdrawn (A4.1): by this HudKata,
+    /// or, unmapped and marked, by one before it.
+    fn is_withdrawn(&self, c: XWindow) -> bool {
+        self.withdrawn.contains_key(&c) || crate::withdraw::is_withdrawn(&self.x, c)
+    }
+
+    /// Client `c`, withdrawn, as the core knows it (A4.1): out of sight where a parked window would
+    /// be, at the parking corner, past every display, its size as it showed; none, it isn't one.
+    fn withdrawn_window(&self, c: XWindow) -> Option<Window> {
+        if !self.is_withdrawn(c) {
+            return None;
+        }
+        let g = self.x.conn.get_geometry(c).ok()?.reply().ok()?;
+        let [l, r, t, b] = crate::withdraw::mark_of(&self.x, c)
+            .map(|m| m.extents.map(f64::from))
+            .unwrap_or_default();
+        let size = Rect::new(
+            0.0,
+            0.0,
+            f64::from(g.width) + l + r,
+            f64::from(g.height) + t + b,
+        );
+        let size = self.scale.rect_points(size);
+        let corner = hudkata_core::places::parking_corner(&self.displays());
+        Some(Window {
+            app: self.x.pid(c)? as Pid,
+            frame: Rect::new(corner.0, corner.1, size.w, size.h),
+            title: self.x.title(c),
+            document: None,
+            minimized: false,
+            secondary: self.x.secondary(c),
+        })
+    }
+
+    /// HudKata's own windows raised over every other again, in their order: over a window just
+    /// mapped, which its window manager stacks on top (A4.1).
+    fn raise_ours(&self) {
+        use x11rb::protocol::xproto::{ConfigureWindowAux, StackMode};
+        for o in self.ours_on_top() {
+            let _ = self
+                .x
+                .conn
+                .configure_window(o, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+        }
+        let _ = self.x.conn.flush();
+    }
+
+    /// Waits, reading X's events meanwhile so the pictures move on (R4.10), until `done`, for no
+    /// longer than `within`: whether it was.
+    fn wait_for(&mut self, within: Duration, done: impl Fn(&X) -> bool) -> bool {
+        let end = Instant::now() + within;
+        loop {
+            if done(&self.x) {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            self.read_for(0.004);
+        }
+    }
+
     /// Reads X's events for `seconds`, posting what they mean (a wait for a window to move), the
     /// pictures moving on meanwhile.
     fn read_for(&mut self, seconds: f64) {
@@ -1309,6 +1536,21 @@ impl LinuxDriver {
             };
         }
     }
+}
+
+/// The X time `e` carries, if it carries one: the user's keys and buttons, the pointer, a property
+/// changed. None, none (0 is X's "now", never a time).
+fn time_of(e: &XEvent) -> Option<u32> {
+    let t = match e {
+        XEvent::XinputRawKeyPress(k) | XEvent::XinputRawKeyRelease(k) => k.time,
+        XEvent::XinputRawButtonPress(b) | XEvent::XinputRawButtonRelease(b) => b.time,
+        XEvent::KeyPress(k) | XEvent::KeyRelease(k) => k.time,
+        XEvent::ButtonPress(b) | XEvent::ButtonRelease(b) => b.time,
+        XEvent::MotionNotify(m) => m.time,
+        XEvent::PropertyNotify(p) => p.time,
+        _ => return None,
+    };
+    (t != 0).then_some(t)
 }
 
 /// A fade's alpha (R9.1) from `from`, at `progress` of a slide `direction` (0 to 1 in, 1 to 0 out):
@@ -1426,16 +1668,176 @@ impl Driver for LinuxDriver {
         false
     }
     /// The bottom-right corner of the right-most display, as on the Mac (R5.2): a window there is
-    /// wholly past every display under KWin; a window manager that keeps part of a window on the
-    /// display (xfwm4, Openbox) keeps that corner's, which the HUD window covers (R5.6), and the
-    /// core sends it again while more shows than the HUD window covers.
+    /// wholly past every display under KWin; xfwm4 keeps 29 pixels of it on the display, that
+    /// corner's, which the HUD window covers (R5.6); where more of it stays in view (Openbox,
+    /// Muffin, Marco), the core withdraws it instead ([`Driver::withdraw`], A4.1).
     fn parking_spot(&self, displays: &[Display]) -> (f64, f64) {
         hudkata_core::places::parking_corner(displays)
     }
     fn set_listed(&mut self, w: WindowRef, listed: bool) {
-        if let Some(c) = self.client(w) {
+        // A window withdrawn is listed nowhere: no window manager holds it (A4.1).
+        if let Some(c) = self.client(w).filter(|c| !self.withdrawn.contains_key(c)) {
             let _ = self.x.set_listed(c, listed);
         }
+    }
+    fn can_withdraw(&self) -> bool {
+        true
+    }
+    fn parked_in_view(&self) -> Option<bool> {
+        self.parked_in_view
+    }
+    /// ICCCM 4.1.4 (`crate::withdraw`): its live pictures made stills first, as it will draw no
+    /// more; its frame, which the window manager destroys as it lets it go, no longer watched, nor
+    /// redirected; the client itself watched for its closing; then unmapped, let go, what the
+    /// window manager forgets written back, and its place set for its frame to land at `shown`.
+    fn withdraw(&mut self, w: WindowRef, shown: Rect) -> bool {
+        let Some(c) = self.client(w) else {
+            return false;
+        };
+        // Withdrawn before, mapped again by its app (R5.2): managed first, as it soon is.
+        let again = self.withdrawn.get(&c).copied();
+        if again.is_some()
+            && crate::withdraw::map_state(&self.x, c)
+                != Some(x11rb::protocol::xproto::MapState::UNMAPPED)
+        {
+            self.wait_for(crate::withdraw::LET_GO, |x| crate::withdraw::managed(x, c));
+        }
+        if !self.x.clients().contains(&c) {
+            return false;
+        }
+        let top = self.x.top_level(c).unwrap_or(c);
+        for pic in self.pictures.values_mut() {
+            if pic.top == top
+                && pic.live
+                && let Ok(still) = overlay::copy_of(&self.x, &pic.held)
+            {
+                let _ = overlay::release(&self.x, pic.held);
+                pic.held.pixmap = still;
+                pic.live = false;
+            }
+        }
+        let started = match crate::withdraw::start(&self.x, c) {
+            Ok(s) => s,
+            Err(e) => {
+                println!("HudKata: {c} couldn't be withdrawn: {e}");
+                return false;
+            }
+        };
+        let watched = self.watched.remove(&top).is_some() || again == Some(true);
+        crate::picture::forget(&self.x, top);
+        self.withdrawn.insert(c, watched);
+        let _ = self.x.conn.change_window_attributes(
+            c,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+        );
+        let let_go = self.wait_for(crate::withdraw::LET_GO, |x| started.let_go(x));
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if !started.saved {
+            println!(
+                "HudKata: {c} isn't in the save-set: should HudKata die, the next start brings it back"
+            );
+        }
+        match started.finish(&self.x, self.scale.rect_pixels(shown)) {
+            Ok(_) if let_go => println!("HudKata: {c} withdrawn, let go after {ms:.0} ms"),
+            Ok(_) => println!("HudKata: {c} withdrawn, not let go after {ms:.0} ms"),
+            Err(e) => println!("HudKata: {c} withdrawn, its place not set: {e}"),
+        }
+        // HudKata's own windows over every other again, as letting a window go restacks the root's
+        // windows: as after a window is mapped back.
+        self.raise_ours();
+        true
+    }
+    /// Mapped back at `frame` if it's still unmapped (`crate::withdraw`), HudKata's own windows over
+    /// it again, as its window manager stacks it on top, and waited for until it's managed there;
+    /// what withdrawing it changed put back; its new frame watched, if the core watched it.
+    fn map_back(&mut self, w: WindowRef, frame: Rect) -> bool {
+        use crate::withdraw::{self, Back};
+        let Some(c) = self.client(w) else {
+            return false;
+        };
+        let px = self.scale.rect_pixels(frame);
+        // Its map HudKata's own, not its app's, while it waits on it (R5.2).
+        self.mapping_back = Some(c);
+        // Its user time the X server's now, never older than the input the window manager last
+        // saw, so it maps it where it's asked, with the focus, rather than out of the focused
+        // window's way; the latest event HudKata saw, should the clock not answer.
+        if self.clock.is_none() {
+            self.clock = withdraw::Clock::new().ok();
+        }
+        let time = self
+            .clock
+            .as_ref()
+            .and_then(withdraw::Clock::now)
+            .or((self.latest_time != 0).then_some(self.latest_time));
+        let back = withdraw::start_map_back(&self.x, c, px, time);
+        let mark = match back {
+            Ok(Back::Mapped(mark)) => {
+                let managed = self.wait_for(withdraw::LET_GO, |x| withdraw::managed(x, c));
+                self.raise_ours();
+                if !managed {
+                    println!("HudKata: {c} mapped back, not managed yet");
+                }
+                let flags = withdraw::hint_flags(&self.x, c);
+                // Held at its frame, whatever the window manager does as it maps it: asked there
+                // again where it stops elsewhere, until it has stayed there a while.
+                let mut holding = withdraw::Holding::new(px);
+                let end = Instant::now() + withdraw::HOLD;
+                let mut held = false;
+                while Instant::now() < end {
+                    match holding.poll(&self.x, c) {
+                        withdraw::Hold::Held => {
+                            held = true;
+                            break;
+                        }
+                        withdraw::Hold::GaveUp => break,
+                        withdraw::Hold::Going(Some(f)) => println!(
+                            "HudKata: {c} mapped back, at {:?}: asked to {:?} again",
+                            [f.x, f.y, f.w, f.h],
+                            [px.x, px.y, px.w, px.h]
+                        ),
+                        withdraw::Hold::Going(None) => {}
+                    }
+                    self.read_for(withdraw::HOLD_POLL.as_secs_f64());
+                }
+                println!(
+                    "HudKata: {c} mapped back at {:?}, asked at {:?} (its user time {time:?}, its hints' flags as managed {flags:?}, asked again {} times): {}",
+                    self.x.frame(c).map(|f| [f.x, f.y, f.w, f.h]),
+                    [px.x, px.y, px.w, px.h],
+                    holding.asked_from.len(),
+                    if held { "held there" } else { "not held there" }
+                );
+                Some(mark)
+            }
+            Ok(Back::Already(mark)) => {
+                self.wait_for(withdraw::LET_GO, |x| withdraw::managed(x, c));
+                Some(mark)
+            }
+            Ok(Back::NotWithdrawn) => None,
+            Err(e) => {
+                println!("HudKata: {c} couldn't be mapped back: {e}");
+                None
+            }
+        };
+        if let Some(mark) = mark
+            && let Err(e) = withdraw::put_back(&self.x, c, &mark)
+        {
+            println!("HudKata: {c} mapped back, its hints not put back: {e}");
+        }
+        self.mapping_back = None;
+        if let Some(watched) = self.withdrawn.remove(&c) {
+            let _ = self.x.conn.change_window_attributes(
+                c,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT),
+            );
+            if watched {
+                self.watch(w);
+            }
+        }
+        // As HudKata leaves it, and looked at again once the core isn't busy: a window manager may
+        // place it its own way a moment after (Muffin), before its new frame is watched, or after.
+        self.left_at(c);
+        self.moved_while_busy.insert(w);
+        withdraw::managed(&self.x, c)
     }
     fn app_name(&self, app: Pid) -> Option<String> {
         if let Some(w) = self.clients_of(app).first()
@@ -1533,7 +1935,7 @@ impl Driver for LinuxDriver {
     fn window(&self, w: WindowRef) -> Option<Window> {
         let c = self.client(w)?;
         if !self.x.clients().contains(&c) {
-            return None;
+            return self.withdrawn_window(c);
         }
         Some(Window {
             app: self.x.pid(c)? as Pid,
@@ -1577,9 +1979,14 @@ impl Driver for LinuxDriver {
         true
     }
     fn window_numbered(&self, app: Pid, number: u32) -> Option<WindowRef> {
+        // Or withdrawn, by this HudKata or one before it (A4.1, R2.7).
         self.clients_of(app)
             .into_iter()
             .find(|w| *w == number)
+            .or_else(|| {
+                (self.x.pid(number) == Some(app as u32) && self.is_withdrawn(number))
+                    .then_some(number)
+            })
             .map(Self::reference)
     }
     fn front_to_back(&self, app: Pid) -> Vec<Rect> {
@@ -1592,14 +1999,16 @@ impl Driver for LinuxDriver {
             .collect()
     }
     fn set_position(&mut self, w: WindowRef, x: f64, y: f64) {
-        if let Some(c) = self.client(w) {
+        // A window withdrawn moves as it's mapped back (A4.1): no window manager holds it to ask.
+        if let Some(c) = self.client(w).filter(|c| !self.withdrawn.contains_key(c)) {
             let (x, y) = (self.scale.pixels(x).round(), self.scale.pixels(y).round());
             let _ = self.x.move_to(c, x as i32, y as i32);
             self.applied(c, |f| (f.x - x).abs() <= 1.0 && (f.y - y).abs() <= 1.0);
+            self.left_at(c);
         }
     }
     fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
-        if let Some(c) = self.client(w) {
+        if let Some(c) = self.client(w).filter(|c| !self.withdrawn.contains_key(c)) {
             let (width, height) = (
                 self.scale.pixels(width).round(),
                 self.scale.pixels(height).round(),
@@ -1608,6 +2017,7 @@ impl Driver for LinuxDriver {
             self.applied(c, |f| {
                 (f.w - width).abs() <= 1.0 && (f.h - height).abs() <= 1.0
             });
+            self.left_at(c);
         }
     }
     fn set_minimized(&mut self, w: WindowRef, minimized: bool) {
@@ -1625,6 +2035,11 @@ impl Driver for LinuxDriver {
         }
     }
     fn watch(&mut self, w: WindowRef) {
+        // Withdrawn, it has no frame: watched once it's mapped back (A4.1).
+        if let Some(watched) = self.client(w).and_then(|c| self.withdrawn.get_mut(&c)) {
+            *watched = true;
+            return;
+        }
         if let Some(c) = self.client(w)
             && let Some(top) = self.x.top_level(c)
         {
@@ -1638,6 +2053,9 @@ impl Driver for LinuxDriver {
     }
     fn unwatch(&mut self, w: WindowRef) {
         self.watched.retain(|_, r| *r != w);
+        if let Some(watched) = self.client(w).and_then(|c| self.withdrawn.get_mut(&c)) {
+            *watched = false;
+        }
     }
     fn mouse_at(&self) -> (f64, f64) {
         self.x
@@ -1727,6 +2145,10 @@ impl Driver for LinuxDriver {
         way: Way,
     ) -> Option<(PictureRef, Rect)> {
         let c = self.client(w)?;
+        // A window withdrawn draws nothing to take (A4.1).
+        if self.is_withdrawn(c) && !self.x.clients().contains(&c) {
+            return None;
+        }
         let top = self.x.top_level(c)?;
         let held = match way {
             Way::Live => overlay::hold(&self.x, top),
@@ -1734,7 +2156,14 @@ impl Driver for LinuxDriver {
         }
         .ok()?;
         self.next_picture += 1;
-        self.pictures.insert(self.next_picture, held);
+        self.pictures.insert(
+            self.next_picture,
+            Pic {
+                held,
+                top,
+                live: way == Way::Live,
+            },
+        );
         Some((
             PictureRef(self.next_picture),
             Rect::new(0.0, 0.0, frame.w, frame.h),
@@ -1745,7 +2174,7 @@ impl Driver for LinuxDriver {
         self.picture(w, frame, scale, Way::Live).map(|(p, _)| p)
     }
     fn drop_picture(&mut self, p: PictureRef) {
-        if let Some(h) = self.pictures.remove(&p.0) {
+        if let Some(Pic { held: h, .. }) = self.pictures.remove(&p.0) {
             let _ = overlay::release(&self.x, h);
         }
     }
@@ -1760,7 +2189,7 @@ impl Driver for LinuxDriver {
         _shadow: bool,
         _above: Option<WindowRef>,
     ) {
-        let Some(held) = self.pictures.get(&p.0).copied() else {
+        let Some(held) = self.pictures.get(&p.0).map(|p| p.held) else {
             return;
         };
         self.sliding.remove(&layer);
@@ -1945,7 +2374,7 @@ impl Driver for LinuxDriver {
         for c in &view.cards {
             let held = c
                 .picture
-                .and_then(|(p, _)| self.pictures.get(&p.0).copied());
+                .and_then(|(p, _)| self.pictures.get(&p.0).map(|p| p.held));
             let look = held.and_then(|h| {
                 let rect = stage.fitted(Some((h.size.0 as f64, h.size.1 as f64)));
                 // In front, a pixel a point at the desktop's scale (R6.6).

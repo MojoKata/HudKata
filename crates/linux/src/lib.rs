@@ -7,8 +7,9 @@
 //! and a sector's label ([`views`]); the rolodex ([`rolodex`]); the user's apps, by their desktop
 //! entries, for launchers ([`apps`]); an app's icon when its window carries none ([`icons`]),
 //! both found in the XDG data folders ([`xdg`]); the system's reduce-motion setting
-//! ([`motion`]); and the desktop's display scale, which the driver measures everything it hands the
-//! core in points by ([`scale`], R6.6).
+//! ([`motion`]); the desktop's display scale, which the driver measures everything it hands the
+//! core in points by ([`scale`], R6.6); and withdrawing a window where the window manager keeps a
+//! parked one in view ([`withdraw`], R5.2).
 #![cfg(target_os = "linux")]
 
 pub mod apps;
@@ -29,5 +30,6 @@ pub mod slide;
 pub mod tray;
 pub mod views;
 pub mod windows;
+pub mod withdraw;
 pub mod x;
 pub mod xdg;
