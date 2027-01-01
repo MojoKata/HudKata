@@ -372,11 +372,11 @@ pub fn put_back(x: &X, c: Window, mark: &Mark) -> Result<(), Error> {
     Ok(())
 }
 
-/// `c`'s user time (`_NET_WM_USER_TIME`) stamped `time`, the X time of the user's input that asked
-/// for it back, on its user-time window if it names one (`_NET_WM_USER_TIME_WINDOW`, as Qt's do),
-/// per EWMH: so a window manager that denies the focus to a window mapped with an older user time
-/// than the focused one's, and places it out of that one's way (Mutter's family, Muffin), maps it
-/// where it's asked, with the focus.
+/// `c`'s user time (`_NET_WM_USER_TIME`) stamped `time`, the X server's now ([`Clock`]), on its
+/// user-time window if it names one (`_NET_WM_USER_TIME_WINDOW`, as Qt's do), per EWMH: a window
+/// manager of Mutter's family (Muffin) denies the focus to a window mapped with a user time older
+/// than the last input it saw, and places one so denied out of the focused window's way, over its
+/// `USPosition`; now, it's never older.
 pub fn stamp_user_time(x: &X, c: Window, time: u32) -> Result<(), Error> {
     let a = &x.atoms;
     let on = values32(x, c, a._NET_WM_USER_TIME_WINDOW)
@@ -406,17 +406,88 @@ pub enum Back {
 }
 
 /// Starts mapping `c` back, its frame to land at `frame` (pixels), if it's withdrawn and unmapped.
-pub fn start_map_back(x: &X, c: Window, frame: Rect) -> Result<Back, Error> {
+/// Its user time stamped `time` first ([`stamp_user_time`]), the X server's now ([`Clock`]), so a
+/// window manager of Mutter's family doesn't deny it the focus and place it out of the focused
+/// window's way, over its `USPosition`.
+pub fn start_map_back(x: &X, c: Window, frame: Rect, time: Option<u32>) -> Result<Back, Error> {
     let Some(mark) = mark_of(x, c) else {
         return Ok(Back::NotWithdrawn);
     };
     if x.clients().contains(&c) || map_state(x, c) != Some(MapState::UNMAPPED) {
         return Ok(Back::Already(mark));
     }
+    if let Some(t) = time {
+        stamp_user_time(x, c, t)?;
+    }
     place(x, c, frame, &mark)?;
     x.conn.map_window(c)?;
     x.conn.flush()?;
     Ok(Back::Mapped(mark))
+}
+
+/// The X server's time now, read on a connection of its own, so no other's events are taken: a
+/// zero-length change of a property of a window of its own, whose `PropertyNotify` carries the
+/// server's time. Never older than any input the window manager has seen, as the latest event
+/// HudKata saw may be.
+pub struct Clock {
+    conn: x11rb::rust_connection::RustConnection,
+    window: Window,
+    atom: u32,
+}
+
+impl Clock {
+    /// A clock: its connection, and an unmapped input-only window of its own.
+    pub fn new() -> Result<Self, Error> {
+        use x11rb::protocol::xproto::{CreateWindowAux, WindowClass};
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots[screen].root;
+        let window = conn.generate_id()?;
+        conn.create_window(
+            0,
+            window,
+            root,
+            -1,
+            -1,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )?;
+        let atom = conn.intern_atom(false, b"_HUDKATA_CLOCK")?.reply()?.atom;
+        conn.flush()?;
+        Ok(Self { conn, window, atom })
+    }
+
+    /// The X server's time now; none, not heard within a second.
+    pub fn now(&self) -> Option<u32> {
+        use x11rb::protocol::Event;
+        self.conn
+            .change_property(
+                PropMode::APPEND,
+                self.window,
+                self.atom,
+                AtomEnum::STRING,
+                8,
+                0,
+                &[],
+            )
+            .ok()?;
+        self.conn.flush().ok()?;
+        let end = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < end {
+            match self.conn.poll_for_event() {
+                Ok(Some(Event::PropertyNotify(p))) if p.window == self.window => {
+                    return Some(p.time);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                Err(_) => return None,
+            }
+        }
+        None
+    }
 }
 
 fn until(within: Duration, mut done: impl FnMut() -> bool) -> bool {
@@ -453,19 +524,26 @@ pub fn near(f: Rect, want: Rect) -> bool {
 /// Maps withdrawn `c` back, its frame at `frame` (pixels), every step in turn, waiting on each:
 /// whether it's managed now. Not withdrawn, it is left as it is.
 pub fn map_back(x: &X, c: Window, frame: Rect) -> Result<bool, Error> {
-    let mark = match start_map_back(x, c, frame)? {
-        Back::NotWithdrawn => return Ok(managed(x, c)),
+    map_back_stamped(x, c, frame).map(|(managed, _)| managed)
+}
+
+/// [`map_back`], its user time stamped the X server's now ([`Clock`]): whether it's managed now,
+/// and the time stamped, if one was.
+pub fn map_back_stamped(x: &X, c: Window, frame: Rect) -> Result<(bool, Option<u32>), Error> {
+    let time = Clock::new().ok().and_then(|k| k.now());
+    let mark = match start_map_back(x, c, frame, time)? {
+        Back::NotWithdrawn => return Ok((managed(x, c), None)),
         Back::Mapped(mark) => {
             let managed = until(LET_GO, || managed(x, c));
             until(THERE, || x.frame(c).is_some_and(|f| near(f, frame)));
             put_back(x, c, &mark)?;
-            return Ok(managed);
+            return Ok((managed, time));
         }
         Back::Already(mark) => mark,
     };
     let managed = until(LET_GO, || managed(x, c));
     put_back(x, c, &mark)?;
-    Ok(managed)
+    Ok((managed, None))
 }
 
 /// Where `w`'s frame is kept once moved to `to` (pixels): there; or, the window manager keeping it

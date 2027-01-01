@@ -295,6 +295,8 @@ pub struct LinuxDriver {
     /// The X time of the latest event that carries one, the user's input among them: a window
     /// mapped back takes it as its user time (A4.1).
     latest_time: u32,
+    /// The X server's clock, on a connection of its own, for a window mapped back's user time.
+    clock: Option<crate::withdraw::Clock>,
     /// Each window's frame as HudKata last left it (pixels): after its own move or resize, and as
     /// it's mapped back. A move of a watched window that differs from it isn't HudKata's.
     known: HashMap<XWindow, Rect>,
@@ -404,6 +406,7 @@ impl LinuxDriver {
             withdrawn: HashMap::new(),
             mapping_back: None,
             latest_time: 0,
+            clock: None,
             known: HashMap::new(),
             moved_while_busy: Default::default(),
             parked_in_view: None,
@@ -1755,16 +1758,18 @@ impl Driver for LinuxDriver {
         let px = self.scale.rect_pixels(frame);
         // Its map HudKata's own, not its app's, while it waits on it (R5.2).
         self.mapping_back = Some(c);
-        // Its user time the user's latest input's, which asked for it, so the window manager maps
-        // it where it's asked, with the focus, rather than out of the focused window's way.
-        if self.latest_time != 0
-            && crate::withdraw::map_state(&self.x, c)
-                == Some(x11rb::protocol::xproto::MapState::UNMAPPED)
-            && let Err(e) = withdraw::stamp_user_time(&self.x, c, self.latest_time)
-        {
-            println!("HudKata: {c}'s user time not stamped: {e}");
+        // Its user time the X server's now, never older than the input the window manager last
+        // saw, so it maps it where it's asked, with the focus, rather than out of the focused
+        // window's way; the latest event HudKata saw, should the clock not answer.
+        if self.clock.is_none() {
+            self.clock = withdraw::Clock::new().ok();
         }
-        let back = withdraw::start_map_back(&self.x, c, px);
+        let time = self
+            .clock
+            .as_ref()
+            .and_then(withdraw::Clock::now)
+            .or((self.latest_time != 0).then_some(self.latest_time));
+        let back = withdraw::start_map_back(&self.x, c, px, time);
         let mark = match back {
             Ok(Back::Mapped(mark)) => {
                 let managed = self.wait_for(withdraw::LET_GO, |x| withdraw::managed(x, c));
@@ -1775,14 +1780,12 @@ impl Driver for LinuxDriver {
                 if !managed {
                     println!("HudKata: {c} mapped back, not managed yet");
                 }
-                if !there {
-                    println!(
-                        "HudKata: {c} mapped back at {:?}, asked at {:?} (its user time {})",
-                        self.x.frame(c).map(|f| [f.x, f.y, f.w, f.h]),
-                        [px.x, px.y, px.w, px.h],
-                        self.latest_time
-                    );
-                }
+                println!(
+                    "HudKata: {c} mapped back at {:?}, asked at {:?} (its user time {time:?}): {}",
+                    self.x.frame(c).map(|f| [f.x, f.y, f.w, f.h]),
+                    [px.x, px.y, px.w, px.h],
+                    if there { "there" } else { "elsewhere" }
+                );
                 Some(mark)
             }
             Ok(Back::Already(mark)) => {

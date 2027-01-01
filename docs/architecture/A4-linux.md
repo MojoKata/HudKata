@@ -116,10 +116,13 @@ slide.
     over it again (its window manager stacks a window it maps on top), and waited for until it's
     managed and its frame is there; then the picture goes and the window gets the focus, as from
     parked. Before it's mapped, its user time (`_NET_WM_USER_TIME`, on its user-time window if it
-    names one, as Qt's do) is stamped with the X time of the user's latest input, the hotkey that
-    asked for it: Muffin, as Mutter's family does, denies the focus to a window mapped with an
-    older user time than the focused one's and places it out of that one's way, centered, which it
-    did once the Settings window had come and gone (CI, Dec 31). As a safety net the core puts the
+    names one, as Qt's do) is stamped with the X server's time then, read fresh from a connection of
+    HudKata's own (a zero-length change of a property of its own window, whose `PropertyNotify`
+    carries the server's time): Muffin, as Mutter's family does in its focus-stealing prevention,
+    denies the focus to a window mapped with a user time older than the last input it saw, and
+    moves one so denied off the focused window, over its `USPosition` (to (148, 395), or centered,
+    CI Dec 31). The latest event HudKata saw could be older than that input, so it isn't used but
+    should the clock not answer. As a safety net the core puts the
     window at its frame should it be elsewhere, once mapped and again once it has the focus and is
     in view, before the picture goes, as Muffin moved one a moment after (the driver logs where a
     window mapped back landed when that isn't where it was asked to). Muffin also moved one after

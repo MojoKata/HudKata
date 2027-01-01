@@ -428,7 +428,9 @@ mod linux {
             json!({ "let go, saved": went, "map state": map_state(x, w),
                     "managed": x.clients().contains(&w), "marked": withdraw::mark_of(x, w).is_some() }),
         );
-        let back = withdraw::map_back(x, w, shown).map_err(|e| e.to_string());
+        let stamped = withdraw::map_back_stamped(x, w, shown).map_err(|e| e.to_string());
+        let back = stamped.as_ref().map(|(m, _)| *m).map_err(Clone::clone);
+        let time = stamped.as_ref().ok().and_then(|(_, t)| *t);
         let landed = settled(x, w);
         run.check(
             "withdrawn, mapped back where it showed, its hints its app's again, its mark gone",
@@ -436,7 +438,7 @@ mod linux {
                 && landed.is_some_and(|f| withdraw::near(f, shown))
                 && withdraw::size_hints(x, w) == hints
                 && withdraw::mark_of(x, w).is_none(),
-            json!({ "managed": back, "shown": rect(Some(shown)), "frame": rect(landed),
+            json!({ "managed": back, "user time": time, "shown": rect(Some(shown)), "frame": rect(landed),
                     "hints": withdraw::size_hints(x, w), "before": hints,
                     "marked": withdraw::mark_of(x, w).is_some() }),
         );
@@ -457,10 +459,12 @@ mod linux {
             set_states(x, w, true, states);
             let on = until(|| has(x).then_some(())).is_some();
             let before = settled(x, w);
-            let round = before.ok_or_else(|| "no frame".to_string()).and_then(|f| {
+            let stamped = before.ok_or_else(|| "no frame".to_string()).and_then(|f| {
                 withdraw::withdraw(x, w, f).map_err(|e| e.to_string())?;
-                withdraw::map_back(x, w, f).map_err(|e| e.to_string())
+                withdraw::map_back_stamped(x, w, f).map_err(|e| e.to_string())
             });
+            let round = stamped.as_ref().map(|(m, _)| *m).map_err(Clone::clone);
+            let time = stamped.as_ref().ok().and_then(|(_, t)| *t);
             let kept = until(|| has(x).then_some(())).is_some();
             let after = settled(x, w);
             run.check(
@@ -468,7 +472,7 @@ mod linux {
                 on && round == Ok(true)
                     && kept
                     && after.zip(before).is_some_and(|(a, b)| withdraw::near(a, b)),
-                json!({ "on before": on, "managed": round, "states": x.states(w),
+                json!({ "on before": on, "managed": round, "user time": time, "states": x.states(w),
                         "frame": rect(after), "before": rect(before) }),
             );
             // Back to normal, and to its size and place: a window manager that let it go forgets the
