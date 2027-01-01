@@ -1780,12 +1780,12 @@ impl<D: Driver> Manager<D> {
         }
         // A slide set to take no time: out of sight at once, with no picture (R4.3).
         let at_once = self.huds[i].duration.get().is_zero();
-        let picture = if at_once {
+        let picture = if at_once { None } else { self.take_picture(i) };
+        // None to be had (Screen Recording lost, R8.1), the last trip's isn't kept: it would slide
+        // the window back in as it was then.
+        if picture.is_none() {
             self.set_picture(i, None);
-            None
-        } else {
-            self.take_picture(i)
-        };
+        }
         self.hide_frame(i);
         self.huds[i].focus_asked_from = None;
         self.huds[i].hide_when_free = None;
