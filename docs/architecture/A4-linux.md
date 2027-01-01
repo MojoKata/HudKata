@@ -52,15 +52,19 @@ slide.
   they do, with a window of HudKata's own (`withdraw::parked_in_view`), as the driver starts and
   again whenever the window manager is replaced (the root's `_NET_SUPPORTING_WM_CHECK` names
   another window), so no app's window ever shows at the corner: a normal window (it's managed, as
-  an app's is), as large as the usable area of the display the parking corner is on, undecorated
+  an app's is), three quarters of the usable area of the display the parking corner is on, each
+  way (1440 by 810 on a 1920 by 1080 work area), undecorated
   (`_MOTIF_WM_HINTS`), out of the taskbar and the pager before it's mapped, taking neither clicks
   (an empty input shape) nor the focus (`WM_HINTS` input false, `_NET_WM_USER_TIME` 0), and clear
   where a compositor runs (a 32-bit visual cleared to nothing, `_NET_WM_WINDOW_OPACITY` 0); under
   Openbox, with none, what it keeps shows a moment at the display's corner, once, as HudKata
-  starts. Its size is the largest an app's window is, as a window manager may keep a share of a
-  window on the display rather than a fixed strip: Openbox keeps a tenth of each side (KWrite's
-  1154 by 673 frame kept 115 by 67), so a 400 by 300 window kept about 40 by 30, under the HUD
-  window, and answered "move" (CI, Dec 31). It's mapped straight at the parking spot, past the
+  starts. Its size is large, as a window manager may keep a share of a window on the display rather
+  than a fixed strip: Openbox keeps a tenth of each side (KWrite's 1154 by 673 frame kept 115 by
+  67), so a 400 by 300 window kept about 40 by 30, under the HUD window, and answered "move"; of
+  1440 by 810 it keeps 144 by 81, wider than the HUD window. But it doesn't fill the display: KWin
+  kept an undecorated window the display's size at (0, 0), as a window in full screen, and
+  answered "withdraw" (both KWin jobs, run 53058270963); and it's under the four fifths at which
+  Mutter's family maximizes a window as it's mapped (CI, Dec 31). It's mapped straight at the parking spot, past the
   corner, its size hints saying the user put it there (`USPosition`, in its gravity's terms, as a
   withdrawn window is placed), never in view first; waited for until it's managed (5 s at most);
   moved there again as a HUD's window is parked; waited for until its frame settles (2 s at most);

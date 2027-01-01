@@ -494,6 +494,11 @@ pub fn kept_at(x: &X, w: Window, to: (i32, i32)) -> Option<Rect> {
 /// How long the window manager is given to manage HudKata's test window ([`parked_in_view`]).
 pub const MANAGE: Duration = Duration::from_secs(5);
 
+/// The test window's share of the usable area, each way: large, but not filling the display (KWin
+/// kept an undecorated window the display's size at (0, 0), as a window in full screen, CI Dec 31),
+/// and under the four fifths at which Mutter's family maximizes a window as it's mapped.
+pub const TEST_SHARE: f64 = 0.75;
+
 /// What HudKata's test window found ([`parked_in_view`]): the answer, and, for the log, the window's
 /// size and the frame the window manager kept it at once parked (pixels).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -509,9 +514,10 @@ pub struct Found {
 
 /// Whether the window manager keeps a parked window in view, more of it than the HUD window covers
 /// (R5.2, the core's `places::shows_past_hud_window`), found with a window of HudKata's own, so no
-/// app's window ever shows at the corner. It's as large as the usable area of the display the
-/// parking corner is on, the largest an app's window is: a window manager that keeps a share of a
-/// window on the display (Openbox, a tenth of each side) keeps the most of the largest. A normal
+/// app's window ever shows at the corner. It's three quarters of the usable area of the display the
+/// parking corner is on, each way ([`TEST_SHARE`]): large, as a window manager that keeps a share of
+/// a window on the display (Openbox, a tenth of each side) keeps the most of the largest; but not
+/// filling the display, which KWin takes for a window in full screen and won't park. A normal
 /// window, undecorated (`_MOTIF_WM_HINTS`), out of the taskbar and the pager, taking no input or
 /// focus, and clear where a compositor runs (a 32-bit visual cleared to nothing, and
 /// `_NET_WM_WINDOW_OPACITY` 0; under Openbox, which has none, what it keeps shows a moment, at the
@@ -537,7 +543,10 @@ pub fn parked_in_view(x: &X, scale: crate::scale::Scale) -> Found {
         })
         .map(|d| scale.rect_pixels(d.usable));
     let size = usable.map_or((800, 600), |u| {
-        (u.w.round().max(1.0) as u16, u.h.round().max(1.0) as u16)
+        (
+            (u.w * TEST_SHARE).round().max(1.0) as u16,
+            (u.h * TEST_SHARE).round().max(1.0) as u16,
+        )
     });
     let mut found = Found {
         size,

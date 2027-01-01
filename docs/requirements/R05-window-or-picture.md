@@ -32,9 +32,10 @@ can't be seen (the owner, Dec 21). Where the window manager keeps more of a park
 than the HUD window covers there (Openbox keeps more, Muffin and Marco all of it), the window is
 withdrawn instead, as its own app would withdraw it, so that no window manager holds it or lists
 it. Which window managers do so is found by what they do, never by their names, as HudKata starts
-and again whenever the window manager is replaced: with a window of HudKata's own, as large as the
-usable area of the display the parking corner is on (the largest an app's window is, of which a
-window manager keeping a share keeps the most), mapped straight at the parking spot and parked as a
+and again whenever the window manager is replaced: with a window of HudKata's own, three quarters
+of the usable area of the display the parking corner is on, each way (large, since a window
+manager keeping a share keeps the most of the largest window, but not filling the display, which
+KWin would take for a window in full screen), mapped straight at the parking spot and parked as a
 HUD's window would be, never shown in view first, so no app's window ever shows at the corner
 (the owner, Dec 31). Where it shows past the HUD
 window, every HUD's window is withdrawn from its very first park, never moved first (the owner,
