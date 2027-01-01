@@ -2486,7 +2486,9 @@ mod linux {
         // Its tab, dark, where the app in full screen shows light.
         let tab = spot.map(|(hx, hy, _, _)| (hx + 32.0, hy + 90.0));
         let dark = |x: &X| tab.and_then(|t| on_screen(x, t)).is_some_and(|c| c[0] < 60);
-        let shows = over(x) && run.until(|_| dark(x));
+        // Waited for: HudKata raises its windows as it hears the window manager restack the app in
+        // full screen over them, a moment after (Marco, #136's run 53129095415).
+        let shows = run.until(|_| over(x) && dark(x));
         run.check(
             "the HUD window shows over it",
             shows,
@@ -2496,7 +2498,7 @@ mod linux {
         let opened = run.mode(true);
         run.check(
             "the prefix opens HUD mode over it",
-            opened && over(x),
+            opened && run.until(|_| over(x)),
             json!({ "modeOpen": run.state()["modeOpen"], "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs) }),
         );
 
