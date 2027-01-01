@@ -5149,3 +5149,670 @@ fn a_move_seen_as_another_settles_is_waited_for_in_turn() {
     wait(&mut m, 300);
     assert_eq!(m.focus_globals(), (Some(mail), Some(mail)));
 }
+
+// MARK: Withdrawn where the window manager keeps a parked window in view (R5.2, A4.1)
+
+/// Playing Linux under a window manager that keeps a window moved wholly on the display, as Muffin
+/// and Marco do: a window parked stays in view (R5.2, A4.1).
+fn keeping() -> (Manager<Fake>, WindowRef, WindowRef) {
+    let (mut m, note, other) = setup();
+    m.driver_mut().plays_linux = true;
+    m.driver_mut().keeps_on_display = true;
+    (m, note, other)
+}
+
+/// The way HUD `c` slides now, as the report says (R5.5).
+fn way_now(m: &Manager<Fake>, c: char) -> serde_json::Value {
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    r["huds"]
+        .as_array()
+        .and_then(|a| a.iter().find(|h| h["id"] == c.to_string()))
+        .map(|h| h["way"].clone())
+        .unwrap_or_default()
+}
+
+/// R5.2, R2.7: the driver not knowing as HudKata started (the fallback), the first window parked
+/// that the window manager keeps in view, more of it than
+/// the HUD window covers, is moved, then withdrawn, written down so first; its picture, live as it
+/// slid out, is a still from then, and its slide in, which maps it back where it showed, uses it;
+/// back, it is crossed off. Every window after is withdrawn at once, never moved first, its picture
+/// taken as a still.
+#[test]
+fn a_window_kept_in_view_when_parked_is_withdrawn_then_every_one_at_once() {
+    use crate::slide::Way;
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    assert_eq!(way_now(&m, '1'), "live");
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.away == Away::Withdrawn, "{:?}", h.away);
+    let calls = m.driver().calls.clone();
+    let at = |what: &str| calls.iter().position(|c| c.starts_with(what));
+    let moved = at(&format!("move {} to 1540", note.0));
+    let withdrawn = at(&format!("withdraw {} shown at {docked:?}", note.0));
+    assert!(
+        moved.is_some() && withdrawn.is_some() && moved < withdrawn,
+        "moved first: {calls:?}"
+    );
+    let before = written_before(&m, &format!("withdraw {}", note.0)).expect("written before");
+    assert!(before.len() == 1 && before[0].withdrawn && !before[0].parked);
+    assert_eq!(crate::store::frame_of(&before[0].frame), Some(docked));
+    assert!(m.driver().out_of_sight(note));
+    assert!(
+        !m.driver().unlisted.contains(&note),
+        "nothing lists a window withdrawn, nor is it asked to"
+    );
+    assert_eq!(way_now(&m, '1'), "still");
+    assert_eq!(picture_way(&m, '1'), Some(Way::Still));
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e.contains("withdrawn, as every window parked from now on")),
+        "{:?}",
+        m.events
+    );
+
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert!(
+        m.driver()
+            .calls
+            .contains(&format!("map back {} at {docked:?}", note.0)),
+        "{:?}",
+        m.driver().calls
+    );
+    assert_eq!(frame(&m, note), docked);
+    assert!(!m.driver().withdrawn.contains(&note));
+    assert!(away(&m).is_empty(), "crossed off");
+
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = &m.driver().calls;
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with(&format!("move {} to", note.0))),
+        "withdrawn at once: {calls:?}"
+    );
+    let before = written_before(&m, &format!("withdraw {}", note.0)).expect("written before");
+    assert!(before[0].withdrawn);
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Still), "taken as a still");
+}
+
+/// R5.2: where the window manager lets a parked window go wholly past the displays (KWin), it
+/// is never withdrawn, and slides by its live picture. (What the HUD window covers, as xfwm4 keeps
+/// it, is `places`' to say.)
+#[test]
+fn a_window_parked_past_the_displays_is_never_withdrawn() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    bind(&mut m);
+    for _ in 0..2 {
+        press(&mut m, Key::Char('1'));
+        assert_eq!(hud(&m, '1').away, Away::Parked);
+        assert!(m.driver().unlisted.contains(&note));
+        press(&mut m, Key::Char('1'));
+    }
+    assert!(
+        !m.driver().calls.iter().any(|c| c.starts_with("withdraw")),
+        "{:?}",
+        m.driver().calls
+    );
+    assert_eq!(way_now(&m, '1'), "live");
+}
+
+/// R5.2: on macOS, which can't withdraw a window, a parked one is never withdrawn, whatever
+/// the system keeps of it in view.
+#[test]
+fn on_macos_a_parked_window_is_never_withdrawn() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().keeps_on_display = true;
+    m.driver_mut()
+        .add_window(TEXT, "second", Rect::new(50.0, 300.0, 400.0, 300.0));
+    m.driver_mut().focus(TEXT, Some(note));
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked);
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("withdraw")));
+    assert_eq!(way_now(&m, '1'), "live");
+}
+
+/// R7.3: quitting maps a withdrawn window back where it showed, crossed off.
+#[test]
+fn quitting_maps_a_withdrawn_window_back() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    assert!(m.driver().withdrawn.contains(&note));
+    m.handle(Event::Quit);
+    assert!(
+        m.driver()
+            .calls
+            .contains(&format!("map back {} at {docked:?}", note.0))
+    );
+    assert_eq!(frame(&m, note), docked);
+    assert!(away(&m).is_empty() && m.driver().quit);
+}
+
+/// R2.5: given back while withdrawn, a window is mapped back, then at the frame it had before
+/// it was bound.
+#[test]
+fn a_withdrawn_window_given_back_is_mapped_back() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    m.handle(Event::Chose(Choice::Remove(id('1'))));
+    assert!(!m.driver().withdrawn.contains(&note));
+    assert_eq!(frame(&m, note), AT);
+    assert!(m.huds().is_empty() && away(&m).is_empty());
+}
+
+/// R2.7: a window that closes while withdrawn is crossed off.
+#[test]
+fn a_withdrawn_window_that_closes_is_crossed_off() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(away(&m).len(), 1);
+    m.driver_mut().win_mut(note).closed = true;
+    m.handle(Event::Closed(note));
+    assert!(away(&m).is_empty() && hud(&m, '1').window.is_none());
+}
+
+/// R4.6, R5.2: turned back as it slides out, withdrawn already, a window is mapped back as it
+/// arrives in.
+#[test]
+fn a_withdrawn_window_turned_back_is_mapped_back() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    assert!(m.driver().withdrawn.contains(&note), "withdrawn as it goes");
+    m.driver_mut().now += ms(50);
+    prefix(&mut m);
+    key(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    assert!(!m.driver().withdrawn.contains(&note) && away(&m).is_empty());
+}
+
+/// R2.7: HudKata crashed with a window withdrawn (the X server maps it back as it dies, or
+/// not); started again with no HUDs kept, the list alone maps it back where it showed, what
+/// withdrawing it changed put back, and the list is empty.
+#[test]
+fn after_a_crash_the_list_alone_maps_a_withdrawn_window_back() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().saved = None;
+    let m = crash(&mut m);
+    assert!(
+        m.driver()
+            .calls
+            .contains(&format!("map back {} at {docked:?}", note.0)),
+        "{:?}",
+        m.driver().calls
+    );
+    assert_eq!(frame(&m, note), docked);
+    assert!(!m.driver().unlisted.contains(&note));
+    assert!(m.huds().is_empty() && away(&m).is_empty());
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "note, left out of sight: back into view as HudKata starts"),
+        "{:?}",
+        m.events
+    );
+}
+
+/// R2.7, R2.8, R5.2: with its HUD kept, started again, a withdrawn window is mapped back first; its
+/// HUD then takes it out of sight again, a new session finding again, by what the window manager
+/// does, that a parked window is withdrawn.
+#[test]
+fn after_a_crash_a_withdrawn_window_is_mapped_back_then_withdrawn_again() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    let m = crash(&mut m);
+    let calls = &m.driver().calls;
+    let back = calls
+        .iter()
+        .position(|c| c.starts_with(&format!("map back {}", note.0)));
+    let moved = calls
+        .iter()
+        .position(|c| c.starts_with(&format!("move {} to 1540", note.0)));
+    let again = calls
+        .iter()
+        .rposition(|c| c.starts_with(&format!("withdraw {}", note.0)));
+    assert!(
+        back.is_some() && back < moved && moved < again,
+        "back, moved, withdrawn: {calls:?}"
+    );
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    assert!(
+        away(&m).len() == 1 && away(&m)[0].withdrawn,
+        "written down again"
+    );
+}
+
+/// R2.7: what a start does with each withdrawn window left: its app gone, skipped; its window
+/// gone, skipped; still there, mapped back where it showed, or, its frame unknown, made to be seen
+/// on the main display; mapped back already (the X server's doing), put back where it showed all
+/// the same.
+#[test]
+fn after_a_crash_each_withdrawn_window_left_is_brought_back_or_skipped() {
+    use crate::store::{OutOfSight, kept, write_out_of_sight};
+    let mut f = Fake::new();
+    f.plays_linux = true;
+    f.app(TEXT, "TextEdit");
+    let shown = Rect::new(100.0, 25.0, 600.0, 400.0);
+    let a = f.add_window(TEXT, "a", Rect::new(1540.0, 0.0, 600.0, 400.0));
+    let b = f.add_window(TEXT, "b", Rect::new(1540.0, 0.0, 300.0, 200.0));
+    let c = f.add_window(TEXT, "c", Rect::new(300.0, 300.0, 600.0, 400.0));
+    f.withdrawn = vec![a, b];
+    let entry = |w: WindowRef, title: &str, frame: Vec<f64>| OutOfSight {
+        pid: TEXT,
+        started: 110.0,
+        window_number: w.0 as u32 + 1000,
+        title: title.into(),
+        withdrawn: true,
+        frame,
+        ..OutOfSight::default()
+    };
+    f.away_file = Some(write_out_of_sight(&[
+        entry(a, "a", kept(shown)),
+        entry(b, "b", vec![]),
+        // Mapped back already, by the X server, where it showed: put back there all the same.
+        entry(c, "c", kept(shown)),
+        OutOfSight {
+            pid: 77,
+            started: 5.0,
+            title: "its app gone".into(),
+            ..entry(a, "", kept(shown))
+        },
+        OutOfSight {
+            window_number: 9999,
+            title: "its window gone".into(),
+            ..entry(a, "", kept(shown))
+        },
+    ]));
+    let mut m = Manager::new(f);
+    m.start();
+    let d = m.driver();
+    assert!(d.withdrawn.is_empty(), "{:?}", d.calls);
+    assert_eq!(d.win(a).w.frame, shown);
+    assert_eq!(
+        d.win(b).w.frame,
+        Rect::new(570.0, 363.0, 300.0, 200.0),
+        "centered on the main display"
+    );
+    assert_eq!(d.win(c).w.frame, shown);
+    for (title, how) in [
+        ("its app gone", "its app has gone"),
+        ("its window gone", "its window has gone"),
+    ] {
+        let note = format!("{title}, left out of sight: {how}, as HudKata starts");
+        assert!(m.events.contains(&note), "{note}: {:?}", m.events);
+    }
+    assert!(away(&m).is_empty());
+}
+
+/// R5.2: the driver having found as HudKata started that the window manager keeps a parked window
+/// in view, a HUD's window is withdrawn from its very first park, never moved to the corner first,
+/// written down so first; its way is a still from the start.
+#[test]
+fn the_answer_found_at_start_withdraws_from_the_first_park_never_moving_it() {
+    use crate::slide::Way;
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    assert_eq!(way_now(&m, '1'), "still", "before it ever parks");
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = &m.driver().calls;
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with(&format!("move {} to", note.0))),
+        "never moved: {calls:?}"
+    );
+    let before = written_before(&m, &format!("withdraw {} shown at {docked:?}", note.0))
+        .expect("written before");
+    assert!(before[0].withdrawn);
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    assert_eq!(picture_way(&m, '1'), Some(Way::Still), "taken as a still");
+    assert!(
+        !m.events
+            .iter()
+            .any(|e| e.contains("it shows past the HUD window")),
+        "no first park looked at: {:?}",
+        m.events
+    );
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(r["parkedInView"], true);
+}
+
+/// R5.2: the driver having found that the window manager lets a parked window go past the
+/// displays, a HUD's window that goes past them is moved, each time looked at, and never withdrawn.
+#[test]
+fn the_answer_move_moves_a_window_that_goes_past_the_displays() {
+    let (mut m, note, _) = setup();
+    m.driver_mut().plays_linux = true;
+    m.driver_mut().parked_in_view = Some(false);
+    bind(&mut m);
+    for _ in 0..2 {
+        press(&mut m, Key::Char('1'));
+        assert_eq!(hud(&m, '1').away, Away::Parked);
+        assert!(m.driver().unlisted.contains(&note));
+        press(&mut m, Key::Char('1'));
+    }
+    assert!(!m.driver().calls.iter().any(|c| c.starts_with("withdraw")));
+    assert_eq!(way_now(&m, '1'), "live");
+}
+
+/// R5.2: the driver answering "move", but a window moved to park still showing past the HUD window
+/// (a window of a size the driver's own wasn't, say): it's withdrawn, written down so first, and
+/// every park after it withdraws at once, never moving, while the driver answers so.
+#[test]
+fn the_answer_move_not_trusted_a_window_still_in_view_is_withdrawn_and_every_one_after() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(false);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = m.driver().calls.clone();
+    let at = |what: &str| calls.iter().position(|c| c.starts_with(what));
+    let moved = at(&format!("move {} to 1540", note.0));
+    let withdrawn = at(&format!("withdraw {} shown at {docked:?}", note.0));
+    assert!(
+        moved.is_some() && moved < withdrawn,
+        "moved, looked at, withdrawn: {calls:?}"
+    );
+    let before = written_before(&m, &format!("withdraw {}", note.0)).expect("written before");
+    assert!(before[0].withdrawn);
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    assert_eq!(way_now(&m, '1'), "still");
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().calls.clear();
+    press(&mut m, Key::Char('1'));
+    let calls = &m.driver().calls;
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with(&format!("move {} to", note.0))),
+        "withdrawn at once: {calls:?}"
+    );
+    assert!(calls.iter().any(|c| c.starts_with("withdraw")));
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+}
+
+/// R5.2: the window manager replaced, the driver's answer found again is taken from the next park
+/// on: withdrawn under one that keeps a parked window in view; then, under one that lets it go
+/// past, moved; and a switch to withdrawing made under the one before doesn't outlast it.
+#[test]
+fn the_answer_found_again_for_a_new_window_manager_is_taken_at_the_next_park() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().keeps_on_display = false;
+    m.driver_mut().parked_in_view = Some(false);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked);
+    assert!(m.driver().unlisted.contains(&note));
+    press(&mut m, Key::Char('1'));
+    // Under none known, a switch is made, then a window manager found to answer "move" ends it.
+    m.driver_mut().keeps_on_display = true;
+    m.driver_mut().parked_in_view = None;
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Withdrawn);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().keeps_on_display = false;
+    m.driver_mut().parked_in_view = Some(false);
+    press(&mut m, Key::Char('1'));
+    assert_eq!(hud(&m, '1').away, Away::Parked, "moved again");
+}
+
+/// R5.2, R2.7: withdrawing failing, a window is parked by moving instead, as it was: settled and
+/// left out of the taskbar, its entry (withdrawn, which brings one moved back too) kept; the next
+/// park, the session withdrawing, tries again, then moves it again.
+#[test]
+fn a_window_that_cant_be_withdrawn_is_parked_by_moving() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().fail_withdraw = true;
+    bind(&mut m);
+    for _ in 0..2 {
+        m.driver_mut().calls.clear();
+        press(&mut m, Key::Char('1'));
+        let calls = &m.driver().calls;
+        assert!(
+            calls.contains(&format!("withdraw {} failed", note.0)),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with(&format!("move {} to 1540", note.0)))
+        );
+        assert_eq!(hud(&m, '1').away, Away::Parked);
+        assert!(m.driver().unlisted.contains(&note));
+        assert!(away(&m)[0].withdrawn);
+        press(&mut m, Key::Char('1'));
+        assert!(hud(&m, '1').shown);
+    }
+}
+
+/// R5.2, R5.6: mapped back, a window not yet managed is noted, and given the size it had, its app
+/// having taken another.
+#[test]
+fn a_window_mapped_back_at_another_size_is_given_its_own() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().fail_map_back = true;
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: not managed again at once, mapped back"),
+        "{:?}",
+        m.events
+    );
+}
+
+/// R5.2, R5.3: a window the window manager places its own way as it's mapped back (Muffin moves one
+/// from the focused window's way) is put at its frame all the same: as it slides in, as HudKata
+/// quits, as it's given back.
+#[test]
+fn a_window_mapped_back_elsewhere_is_put_at_its_frame() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().maps_back_at = Some((384.0, 197.0));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    assert!(
+        m.events.iter().any(|e| e.contains("put at its frame")),
+        "{:?}",
+        m.events
+    );
+    press(&mut m, Key::Char('1'));
+    m.handle(Event::Quit);
+    assert_eq!(frame(&m, note), docked, "as HudKata quits");
+}
+
+/// R5.2, R5.3: a window the window manager moves a moment after mapping it back (Muffin), once it's
+/// given the focus, is put at its frame again before the picture goes: as it fades in, and as a
+/// fade out turned back brings it in.
+#[test]
+fn a_window_moved_once_mapped_back_is_put_at_its_frame_again() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    m.set_fade(Duration::from_millis(1000));
+    m.handle(Event::ReduceMotion(true));
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().moves_once_raised = Some((384.0, 197.0));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked);
+    // Turned back as it fades out, withdrawn already.
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    assert!(m.driver().withdrawn.contains(&note));
+    m.driver_mut().now += ms(200);
+    m.driver_mut().moves_once_raised = Some((384.0, 197.0));
+    prefix(&mut m);
+    key(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    assert_eq!(frame(&m, note), docked, "turned back");
+    let moved = m
+        .events
+        .iter()
+        .filter(|e| e.contains("moved once mapped back at [384.0, 197.0"))
+        .count();
+    assert_eq!(moved, 2, "{:?}", m.events);
+}
+
+/// R2.6, R5.3: a window the window manager moves after it's mapped back and the slide in is done
+/// (Muffin, as the Linux driver reports it once HudKata isn't busy) is put back on its edge: after
+/// a fade in, and after a fade out turned back.
+#[test]
+fn a_window_moved_after_its_slide_in_is_redocked() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    m.set_fade(Duration::from_millis(1000));
+    m.handle(Event::ReduceMotion(true));
+    bind(&mut m);
+    let docked = frame(&m, note);
+    let moved_after = |m: &mut Manager<Fake>| {
+        m.driver_mut().win_mut(note).w.frame.y = 197.0;
+        m.handle(Event::Moved(note));
+        m.handle(Event::Resized(note));
+        wait(m, 700);
+        assert_eq!(frame(m, note), docked, "{:?}", m.events);
+    };
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    moved_after(&mut m);
+    // Turned back as it fades out, withdrawn already.
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    m.driver_mut().now += ms(200);
+    prefix(&mut m);
+    key(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    moved_after(&mut m);
+    let redocked = m
+        .events
+        .iter()
+        .filter(|e| e.starts_with("HUD 1: redocked at"))
+        .count();
+    assert_eq!(redocked, 2, "{:?}", m.events);
+}
+
+/// R5.2: a withdrawn window its app maps again, that can't be withdrawn again, is noted so.
+#[test]
+fn a_window_mapped_again_that_cant_be_withdrawn_again_is_noted() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().fail_withdraw = true;
+    mapped_again_by_its_app(&mut m, note, docked);
+    wait(&mut m, 700);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: mapped again by its app, not withdrawn again"),
+        "{:?}",
+        m.events
+    );
+}
+
+/// The fake's app mapping its withdrawn window `w` again by itself, as the Linux driver reports it:
+/// the window manager manages it where HudKata set it, and it moved (A4.1).
+fn mapped_again_by_its_app(m: &mut Manager<Fake>, w: WindowRef, at: Rect) {
+    m.driver_mut().withdrawn.retain(|x| *x != w);
+    m.driver_mut().win_mut(w).w.frame = at;
+    m.handle(Event::Moved(w));
+}
+
+/// R5.2: a withdrawn window its app maps again by itself is withdrawn again once it's still, as a
+/// parked window the system moves is parked again: not at once, and still written down withdrawn.
+#[test]
+fn a_withdrawn_window_its_app_maps_again_is_withdrawn_again_once_still() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    m.driver_mut().calls.clear();
+    mapped_again_by_its_app(&mut m, note, docked);
+    wait(&mut m, 100);
+    assert!(!m.driver().withdrawn.contains(&note), "not at once");
+    wait(&mut m, 600);
+    let calls = &m.driver().calls;
+    assert!(
+        calls
+            .iter()
+            .any(|c| *c == format!("withdraw {} shown at {docked:?}", note.0)),
+        "{calls:?}"
+    );
+    assert!(m.driver().withdrawn.contains(&note));
+    let h = hud(&m, '1');
+    assert!(!h.shown && h.away == Away::Withdrawn);
+    assert!(away(&m).len() == 1 && away(&m)[0].withdrawn);
+    assert!(
+        m.events
+            .iter()
+            .any(|e| e == "HUD 1: mapped again by its app, withdrawn again"),
+        "{:?}",
+        m.events
+    );
+    // Its slide in maps it back as ever.
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown && frame(&m, note) == docked);
+}
+
+/// R5.2: a withdrawn window mapped again as it slides in, or once shown, isn't withdrawn again: its
+/// slide in maps it back anyway.
+#[test]
+fn a_withdrawn_window_mapped_again_on_its_way_in_isnt_withdrawn_again() {
+    let (mut m, note, _) = keeping();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    press(&mut m, Key::Char('1'));
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    m.driver_mut().calls.clear();
+    mapped_again_by_its_app(&mut m, note, docked);
+    finish(&mut m);
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown);
+    assert!(
+        !m.driver().calls.iter().any(|c| c.starts_with("withdraw")),
+        "{:?}",
+        m.driver().calls
+    );
+}

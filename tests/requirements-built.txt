@@ -8,7 +8,7 @@ R2.3    knowing the window again (crates/core/src/fingerprint.rs, manager.rs), i
 R2.4    a window that has gone, starting its app, and launchers (crates/core/src/manager.rs)
 R2.5    giving it back
 R2.6    staying docked, resized by its tab
-R2.7    out of sight is remembered (crates/core/src/store.rs, manager.rs)
+R2.7    out of sight is remembered, a window withdrawn too (crates/core/src/store.rs, manager.rs)
 R2.8    after a restart
 R3.1    one prefix
 R3.2    the toggle
@@ -26,7 +26,7 @@ R4.8    a picture looks like the window
 R4.9    the frame and its tab
 R4.10   several at once: a HUD's states and impulses, one HUD active, the last asked has the focus (crates/core/src/toggle.rs, manager.rs)
 R5.1    the way to slide: on macOS, a still picture; on Linux (X11), a live picture or a still (crates/core/src/slide.rs)
-R5.2    out of sight
+R5.2    out of sight; on Linux, withdrawn where the window manager keeps a parked window in view (crates/core/src/manager.rs, places.rs; crates/linux/src/withdraw.rs)
 R5.3    the handover
 R5.4    a picture's freshness: a live picture as the window is, a still as it slid out
 R5.5    the user can choose: a HUD's way, in Settings (crates/core/src/slide.rs, manager.rs)

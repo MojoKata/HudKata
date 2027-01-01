@@ -478,6 +478,69 @@ mod linux {
         })
     }
 
+    /// The whole root stacking, bottom to top, for a check's figures: each root child's id, whether
+    /// it's override-redirect, its map state, and the WM_CLASS and title of it or, a frame, of the
+    /// client in it; which are HudKata's (by the X resource base of the HUD window `hud`, which every
+    /// window of one connection shares), and which is the HUD window.
+    fn root_stacking(x: &X, hud: Option<Window>) -> Value {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+        let Some(tree) = x.conn.query_tree(x.root).ok().and_then(|c| c.reply().ok()) else {
+            return Value::Null;
+        };
+        let mask = x.conn.setup().resource_id_mask;
+        let ours = |w: Window| hud.is_some_and(|h| w & !mask == h & !mask);
+        // It, or the first window under it, two levels down, that names its class.
+        let named = |w: Window| -> Option<Window> {
+            let has = |c: Window| x.wm_class(c).is_some();
+            if has(w) {
+                return Some(w);
+            }
+            let kids = x.conn.query_tree(w).ok()?.reply().ok()?.children;
+            kids.iter().copied().find(|c| has(*c)).or_else(|| {
+                kids.iter().find_map(|k| {
+                    x.conn
+                        .query_tree(*k)
+                        .ok()?
+                        .reply()
+                        .ok()?
+                        .children
+                        .into_iter()
+                        .find(|c| has(*c))
+                })
+            })
+        };
+        let rows: Vec<Value> = tree
+            .children
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let a = x
+                    .conn
+                    .get_window_attributes(*w)
+                    .ok()
+                    .and_then(|c| c.reply().ok());
+                let client = named(*w);
+                json!({
+                    "at": i,
+                    "id": w,
+                    "override": a.as_ref().map(|a| a.override_redirect),
+                    "map": a.as_ref().map(|a| match a.map_state {
+                        MapState::UNMAPPED => "unmapped",
+                        MapState::UNVIEWABLE => "unviewable",
+                        _ => "viewable",
+                    }),
+                    "client": client.filter(|c| c != w),
+                    "class": client.and_then(|c| x.wm_class(c)).map(|(i, c)| format!("{i}/{c}")),
+                    "title": client.map(|c| x.title(c)),
+                    "hudkata": ours(*w),
+                    "hud window": Some(*w) == hud,
+                })
+            })
+            .collect();
+        Value::Array(rows)
+    }
+
     /// Waits until HudKata's HUD window `hw` is in HUD mode (`open`), or idle: whether it was. Seen
     /// in X, as the user sees it, while a slide runs: open, the quarter-disc, larger than
     /// its idle `spot`, taking clicks only on its circle, an input shape HudKata sets in the same
@@ -674,6 +737,22 @@ mod linux {
         let (hw, hh) = hudkata_core::places::HUD_WINDOW;
         let sh = x.size.1 as f64;
         let past = move |f: hudkata_core::geometry::Rect| f.x >= sw - hw && f.y >= sh - hh;
+        // R5.2, A4.1: out of sight as HudKata says it put HUD 1's window there, the report's `away`:
+        // parked, past the display but for what the HUD window covers; or withdrawn, where the window
+        // manager keeps a parked window in view (Openbox, Muffin, Marco): unmapped, let go, marked.
+        let out_of_sight = |r: &Run, x: &X, w: Window| match r.hud("1")["away"].as_str() {
+            Some("Withdrawn") => hudkata_linux::withdraw::is_withdrawn(x, w),
+            _ => frame(x, w).is_some_and(past),
+        };
+        // In view: managed and showing, on the display.
+        let in_view = |x: &X, w: Window| {
+            frame(x, w).is_some_and(|f| !past(f)) && hudkata_linux::withdraw::managed(x, w)
+        };
+        // Out of the taskbar, the pager and Alt+Tab: parked, by its states; withdrawn, no window
+        // manager holds it to list it.
+        let unlisted = |x: &X, w: Window| {
+            !x.clients().contains(&w) || x.states(w).contains(&x.atoms._NET_WM_STATE_SKIP_TASKBAR)
+        };
         let note = dir.join("note.txt");
         std::fs::write(&note, "A HudKata test window.\n").expect("the note");
         let mut kwrite = KWrite::start(
@@ -751,21 +830,85 @@ mod linux {
             run.state()["picking"].clone(),
         );
 
-        // R3.2: Ctrl, Ctrl and 1 slide it out, parked past the display and unlisted; again, back in.
+        // R3.2, R5.2: Ctrl, Ctrl and 1 slide it out, parked past the display and unlisted, or
+        // withdrawn; again, back in.
         sleep(600);
         activate(&x, w);
+        // Its frame watched from a connection of the test's own as it goes: HudKata's first park.
+        let watcher = X::connect().ok();
+        let top = x.top_level(w);
+        let docked_at = top
+            .and_then(|t| x.frame(t))
+            .map(|f| (f.x as i16, f.y as i16));
+        if let (Some(v), Some(t)) = (&watcher, top) {
+            use x11rb::protocol::xproto::{
+                ChangeWindowAttributesAux, ConnectionExt as _, EventMask,
+            };
+            let _ = v.conn.change_window_attributes(
+                t,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+            );
+            let _ = v.conn.get_input_focus().map(|c| c.reply());
+        }
         prefix(&x);
         let opened = run.mode(true);
         tap(&x, ONE);
-        let out = run.until(|r| r.hud("1")["shown"] == false)
-            && run.until(|_| frame(&x, w).is_some_and(past));
+        let out =
+            run.until(|r| r.hud("1")["shown"] == false) && run.until(|r| out_of_sight(r, &x, w));
+        // R5.2: where HudKata found as it started, with a window of its own, that the window
+        // manager keeps a parked window in view, this first park withdraws it at once: its frame
+        // never moved toward the corner first, and no first window looked at.
+        if run.state()["parkedInView"] == true {
+            use x11rb::connection::Connection as _;
+            use x11rb::protocol::Event as XEvent;
+            let mut moves = Vec::new();
+            if let (Some(v), Some(t)) = (&watcher, top) {
+                while let Ok(Some(e)) = v.conn.poll_for_event() {
+                    if let XEvent::ConfigureNotify(c) = e
+                        && c.window == t
+                        && docked_at.is_some_and(|d| (c.x, c.y) != d)
+                    {
+                        moves.push((c.x, c.y));
+                    }
+                }
+            }
+            let looked = run.state()["events"].as_array().is_some_and(|e| {
+                e.iter()
+                    .filter_map(Value::as_str)
+                    .any(|n| n.contains("it shows past the HUD window"))
+            });
+            run.check(
+                "its first park, where a parked window is withdrawn, withdraws it at once, never moved to the corner",
+                out && run.hud("1")["away"] == "Withdrawn"
+                    && watcher.is_some()
+                    && docked_at.is_some()
+                    && moves.is_empty()
+                    && !looked,
+                json!({ "moved to": moves, "docked at": docked_at, "looked at first": looked, "hud": run.hud("1") }),
+            );
+        }
+        drop(watcher);
         let a = &x.atoms;
-        let unlisted = x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR);
         run.check(
             "its id slides it out, parked past the display, out of the taskbar",
-            opened && out && unlisted,
-            json!({ "opened": opened, "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w) }),
+            opened && out && unlisted(&x, w),
+            json!({ "opened": opened, "hud": run.hud("1"), "frame": format!("{:?}", frame(&x, w)), "states": x.states(w), "managed": x.clients().contains(&w) }),
         );
+        // R5.2: withdrawn, its window mapped again by its app (the test maps it, as an app would):
+        // HudKata withdraws it again once it's still: unmapped, let go, still marked; not shown.
+        if run.hud("1")["away"] == "Withdrawn" {
+            use x11rb::connection::Connection as _;
+            use x11rb::protocol::xproto::ConnectionExt as _;
+            let _ = x.conn.map_window(w);
+            let _ = x.conn.flush();
+            let mapped = run.until(|_| hudkata_linux::withdraw::managed(&x, w));
+            let again = run.until(|_| hudkata_linux::withdraw::is_withdrawn(&x, w));
+            run.check(
+                "withdrawn, mapped again by its app, HudKata withdraws it again once it's still",
+                mapped && again && run.hud("1")["shown"] == false,
+                json!({ "mapped": mapped, "again": again, "hud": run.hud("1"), "managed": x.clients().contains(&w), "marked": hudkata_linux::withdraw::mark_of(&x, w).is_some() }),
+            );
+        }
         sleep(600);
         prefix(&x);
         let opened = run.mode(true);
@@ -972,7 +1115,9 @@ mod linux {
             unchanged && stayed && gone && !dir.join("settings.json").exists() && entry.exists(),
             json!({ "unchanged": unchanged, "stayed": stayed, "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists(), "shows": shows(&dir) }),
         );
-        // R7.2: a change, then Discard, closes it with nothing written.
+        // R7.2: a change, then Discard, closes it with nothing written. The report the closed window
+        // left goes first, so what's waited for is the new window's own, drawn.
+        let _ = std::fs::remove_file(dir.join("settings-report.json"));
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
         let window = settings_windows(&x).first().copied();
         let mut changed = false;
@@ -993,6 +1138,7 @@ mod linux {
             opened && changed && gone && !dir.join("settings.json").exists(),
             json!({ "opened": opened, "changed": changed, "closed": gone, "settings": dir.join("settings.json").exists(), "shows": shows(&dir) }),
         );
+        let _ = std::fs::remove_file(dir.join("settings-report.json"));
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
         let window = settings_windows(&x).first().copied();
         // R7.2: the HUDs tab: the id picker, HUD 1's piece in its color and chosen, the ids no HUD
@@ -1312,7 +1458,7 @@ mod linux {
 
         // R5.5: HUD 1 set to slide by a still picture, as the Settings window asks: taken, its id
         // slides it out and back in, its picture in the overlay, never at once; then the best
-        // again, a live picture.
+        // again, a live picture, or a still where its window is withdrawn (R5.2).
         let way = |r: &Run, set: Value, slides: &str| {
             save_settings(
                 &dir,
@@ -1357,11 +1503,15 @@ mod linux {
             .collect();
         let slid = notes.iter().any(|n| n.contains("sliding out of the"))
             && !notes.iter().any(|n| n.contains("at once"));
-        let live_set = way(&run, Value::Null, "live");
+        // The best: a live picture; or a still, where the session withdraws a parked window, which
+        // has no live picture (R5.2, A4.1), as HUD 1's was as it went just now.
+        let withdraws = run.hud("1")["away"] == "Withdrawn";
+        let best = if withdraws { "still" } else { "live" };
+        let live_set = way(&run, Value::Null, best);
         run.check(
             "set to slide by a still picture, its id slides it out and in by one, never at once",
             still_set && went && came && slid && live_set,
-            json!({ "set": still_set, "went": went, "came": came, "notes": notes, "live": live_set }),
+            json!({ "set": still_set, "went": went, "came": came, "notes": notes, "best": best, "set back": live_set }),
         );
 
         // R10.1: a menu needs the keyboard: while another client holds it, none opens.
@@ -1394,7 +1544,7 @@ mod linux {
         prefix(&x);
         let _ = run.mode(true);
         tap(&x, ONE);
-        let out = run.until(|_| frame(&x, w).is_some_and(past));
+        let out = run.until(|r| out_of_sight(r, &x, w));
         // A desktop's panel along the bottom, mapped after HudKata: the work area ends above it, and
         // the HUD window stays over it.
         let panel = bottom_panel(&x, 60);
@@ -1447,11 +1597,12 @@ mod linux {
             }
         }
         let ended = ends(&mut app);
-        let visible = run.until(|_| frame(&x, w).is_some_and(|f| !past(f)));
+        // R7.3, A4.1: parked, moved back; withdrawn, mapped back.
+        let visible = run.until(|_| in_view(&x, w));
         run.check(
             "Quit HudKata in its menu brings its window back into view",
             out && ended && visible,
-            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)) }),
+            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)), "managed": hudkata_linux::withdraw::managed(&x, w) }),
         );
         if !ended {
             let _ = app.kill();
@@ -1469,21 +1620,23 @@ mod linux {
             let _ = run.mode(true);
             tap(&x, ONE);
         }
-        let out = run.until(|_| frame(&x, w).is_some_and(past));
+        let out = run.until(|r| out_of_sight(r, &x, w));
         terminate(again.id());
         let ended = ends(&mut again);
-        let visible = run.until(|_| frame(&x, w).is_some_and(|f| !past(f)));
+        let visible = run.until(|_| in_view(&x, w));
         run.check(
             "SIGTERM, as at logout, brings its window back into view",
             up && out && ended && visible,
-            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)) }),
+            json!({ "ended": ended, "frame": format!("{:?}", frame(&x, w)), "managed": hudkata_linux::withdraw::managed(&x, w) }),
         );
         if !ended {
             let _ = again.kill();
         }
 
-        // R2.7, R2.8: started again, HUD 1 takes KWrite's window out of sight, written down first;
-        // killed with SIGKILL, it stays out of sight, and so does the list.
+        // R2.7, R2.8, A4.1: started again, HUD 1 takes KWrite's window out of sight, written down
+        // first; killed with SIGKILL, a parked window stays out of sight, and a withdrawn one the X
+        // server maps back at once (HudKata's save-set), where it showed; the list holds it either
+        // way, for the next start to cross off.
         let listed = |number: Window| {
             std::fs::read_to_string(&list)
                 .ok()
@@ -1494,16 +1647,23 @@ mod linux {
         let _ = std::fs::remove_file(&report);
         let mut third = start(&dir, &report, 2);
         let out = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["shown"] == false)
-            && run.until(|_| frame(&x, w).is_some_and(past));
+            && run.until(|r| out_of_sight(r, &x, w));
+        let withdrawn = run.hud("1")["away"] == "Withdrawn";
         let written = listed(w);
         kill_hard(third.id());
         let ended = ends(&mut third);
-        sleep(600);
-        let still = frame(&x, w).is_some_and(past) && listed(w);
+        let after = if withdrawn {
+            run.until(|_| in_view(&x, w))
+        } else {
+            // A fixed wait, as nothing is to happen: it stays out of sight.
+            sleep(600);
+            frame(&x, w).is_some_and(past)
+        };
+        let still = after && listed(w);
         run.check(
-            "HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, written down",
+            "HUD 1 out of sight, written down; HudKata killed (SIGKILL), it stays out of sight, or, withdrawn, the X server maps it back; written down still",
             out && written && ended && still,
-            json!({ "out": out, "written": written, "ended": ended, "frame": format!("{:?}", frame(&x, w)), "list": std::fs::read_to_string(&list).ok() }),
+            json!({ "out": out, "withdrawn": withdrawn, "written": written, "ended": ended, "frame": format!("{:?}", frame(&x, w)), "managed": hudkata_linux::withdraw::managed(&x, w), "list": std::fs::read_to_string(&list).ok() }),
         );
         if !ended {
             let _ = third.kill();
@@ -1543,10 +1703,8 @@ mod linux {
         let _ = std::fs::remove_file(&report);
         let mut fifth = start(&dir, &report, 4);
         let up = run.until(|r| r.state()["hudWindow"].is_array());
-        let visible = run.until(|_| {
-            frame(&x, w).is_some_and(|f| !past(f))
-                && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR)
-        });
+        let visible =
+            run.until(|_| in_view(&x, w) && !x.states(w).contains(&a._NET_WM_STATE_SKIP_TASKBAR));
         let emptied = run.until(|_| {
             std::fs::read_to_string(&list)
                 .ok()
@@ -2260,10 +2418,11 @@ mod linux {
         // Its tab, dark, where the app in full screen shows light.
         let tab = spot.map(|(hx, hy, _, _)| (hx + 32.0, hy + 90.0));
         let dark = |x: &X| tab.and_then(|t| on_screen(x, t)).is_some_and(|c| c[0] < 60);
+        let shows = over(x) && run.until(|_| dark(x));
         run.check(
             "the HUD window shows over it",
-            over(x) && run.until(|_| dark(x)),
-            json!({ "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs), "screen": tab.and_then(|t| on_screen(x, t)) }),
+            shows,
+            json!({ "hudWindow": hud_window.and_then(|h| stacked(x, h)), "it": stacked(x, fs), "screen": tab.and_then(|t| on_screen(x, t)), "stacking": root_stacking(x, hud_window) }),
         );
         prefix(x);
         let opened = run.mode(true);

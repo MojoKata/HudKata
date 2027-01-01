@@ -171,13 +171,24 @@ its `ci` job is the one check the master branch requires.
   They open KWrite and check what HudKata relies on (its frame, moving it, minimizing and showing
   it, the focus there and back, Ctrl, Ctrl from the raw key events, its picture, and made smaller on
   the X server as the rolodex's cards are, a still of it, its pixmap copied into one of HudKata's,
-  showing what it shows (R5.4), its slide out of the top and back in HudKata's overlay,
-  staying docked when moved, and in full screen: filling the display, HudKata's own window showing
-  over it, another window given the focus going over it as it stays in full screen, and the focus
-  back putting it on top again), and keep what KWin did and how
+  showing what it shows (R5.4), first the window manager's way with a parked window, found as the
+  driver finds it with a window of HudKata's own, three quarters of the display's usable area and mapped
+  straight at the parking spot, its size and where it settled kept (moved under KWin and xfwm4, withdrawn under
+  Muffin, Marco and Openbox), then its slide out of the top and back in HudKata's overlay, parked, or,
+  where the window manager keeps a parked window in view, withdrawn and mapped back at its frame
+  under a still of it (R5.2), staying docked when moved, and in full screen: filling the display,
+  HudKata's own window showing over it, another window given the focus going over it as it stays in
+  full screen, and the focus back putting it on top again; then withdrawing under every window
+  manager: let go, marked and in the save-set, mapped back where it showed with its app's size
+  hints its own again, maximized and kept on top kept across it, and withdrawn by a HudKata (the
+  test run again as a child) killed with SIGKILL, the X server mapping it back where it showed,
+  its mark on it for the next start, which puts back what withdrawing changed), and keep what KWin did and how
   the slide's frames were timed as the run's `linux-results`. Then `crates/app/tests/linux_huds.rs`
   runs HudKata itself as the app with KWrite, typing through XTEST as a keyboard would: Ctrl, Ctrl
-  and ↑ bind it, its title its title pattern, its id slides it out (parked past the display, out of the taskbar) and back, a click
+  and ↑ bind it, its title its title pattern, its id slides it out (parked past the display, out of
+  the taskbar, or withdrawn where the window manager keeps a parked window in view, at once, its
+  frame, watched from a connection of the test's, never moved toward the corner first, and then,
+  mapped again by the test as its app would, withdrawn again once still) and back, a click
   on the HUD window opens HUD mode and the mouse on a sector gives its label, the prefix closes it;
   with a second KWrite as HUD 2, slid out, the prefix and TAB show the rolodex, every HUD a card,
   drawn (its panel kept as `rolodex.png`), ↓, Shift+TAB and TAB roll it, Enter slides in the HUD
@@ -209,8 +220,9 @@ its `ci` job is the one check the master branch requires.
   keyboard held by another client no menu opens, a panel mapped along the bottom after HudKata
   leaves the HUD window over it, and the HUD window's menu stays above the panel; Quit HudKata in the
   HUD window's menu brings the window back, and so does SIGTERM, as at logout. Killed with SIGKILL,
-  as a crash would end it, with HUD 1 out of sight, the window stays out of sight and written down
-  (R2.7); started again, HudKata brings it back first, then HUD 1 takes it out of sight again (R2.8);
+  as a crash would end it, with HUD 1 out of sight, the window stays out of sight and written down,
+  or, withdrawn, the X server maps it back at once, still written down (R2.7); started again,
+  HudKata brings it back first, then HUD 1 takes it out of sight again (R2.8);
   killed again, with its HUDs' file gone too, the list alone brings KWrite's window back into view,
   in the taskbar, and is left empty; started again, a launcher for KWrite saved as the Settings
   window saves one (R2.4), KWrite closed, its id starts KWrite from its desktop entry and slides its
@@ -249,13 +261,14 @@ its `ci` job is the one check the master branch requires.
   `tests/linux/known-gaps/<name>-<test>.txt` with why (`crates/linux/src/known_gaps.rs`), and
   the job holds to exactly them: a listed check failing is printed `KNOWN`; one not listed failing
   fails the job, and so does a listed one that passes, or that the run never reaches, so a list only
-  shrinks as its gaps are fixed. Under KWin no list is read. The gaps:
-  - **Muffin and Marco** keep a window wholly on the display, so a parked window stays in view, and
-    a window's picture there holds the frame's invisible border, 10 pixels round it, which the
-    picture's checks don't expect.
-  - **Openbox** keeps 67 to 115 pixels of a window on the display, more than the HUD window covers
-    at the parking corner, and a window moved back from past the display ends a few pixels from
-    where it was asked to go.
+  shrinks as its gaps are fixed. Under KWin no list is read. Muffin and Marco keep a window wholly on
+  the display, and Openbox keeps 67 to 115 pixels of it there, more than the HUD window covers at the
+  parking corner, so under all three a parked window is withdrawn (R5.2, Dec 31), which their
+  parking checks hold to. The gaps, in the X11 calls alone:
+  - **Muffin and Marco**: a window's picture there holds the frame's invisible border, 10 pixels
+    round it, which the picture's checks don't expect.
+  - **Openbox**: a window moved back from past the display ends a few pixels from where it was asked
+    to go.
 - **`linux-scale`,** HudKata's own windows at a desktop's display scale of 2 (R6.6), in the same
   Mint 27 container with KWin: `scripts/linux-session.sh` sets `Xft.dpi` to 192 among the root
   window's X resources (`HUDKATA_SCALE=2`, which `scripts/linux.sh` passes on), as KDE, GNOME and
