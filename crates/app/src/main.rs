@@ -32,6 +32,14 @@ mod login;
 mod mac;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod paths;
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "used by the macOS app; elsewhere only its tests and the Settings window's names"
+    )
+)]
+mod permissions;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod settings_ui;
 

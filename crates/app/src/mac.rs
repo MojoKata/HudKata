@@ -13,14 +13,14 @@ use hudkata_macos::{MacDriver, ax, dispatch, monitors, timers};
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSApplication,
-    NSApplicationActivationPolicy, NSImage, NSRunningApplication, NSWorkspace,
-    NSWorkspaceIconCreationOptions,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSImage,
+    NSRunningApplication, NSWorkspace, NSWorkspaceIconCreationOptions,
 };
 use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{NSBundle, NSString, NSURL};
 
 use crate::guard::{self, NAME, Notice, PROOF_OF_CONCEPT};
+use crate::permissions::{self, AtStart, Granted, Permission};
 
 /// How often HudKata looks for HudKata-POC, in seconds.
 const WATCH: f64 = 0.5;
@@ -187,52 +187,46 @@ fn another_runs() -> bool {
 
 /// Whether it has Accessibility and Screen Recording (R8.1); if not, it asks for both together, says
 /// what to do, and HudKata quits, to be opened again.
+/// What to do is [`permissions::at_start`]'s; this reads the grants and does it.
 fn permitted(mtm: MainThreadMarker) -> bool {
-    let accessibility = ax::trusted();
-    let screen = CGPreflightScreenCaptureAccess();
-    if accessibility && screen {
-        return true;
-    }
+    let granted = Granted {
+        accessibility: ax::trusted(),
+        screen_recording: CGPreflightScreenCaptureAccess(),
+    };
+    let ask = match permissions::at_start(granted) {
+        AtStart::Run => return true,
+        AtStart::AskThenQuit(ask) => ask,
+    };
     if headless() {
-        eprintln!(
-            "{NAME} needs Accessibility and Screen Recording (accessibility {accessibility}, screen {screen})"
-        );
+        eprintln!("{}", ask.headless());
         return false;
     }
-    if !accessibility {
-        ask_accessibility();
-    }
-    if !screen {
-        CGRequestScreenCaptureAccess();
+    for p in &ask.missing {
+        match p {
+            Permission::Accessibility => ask_accessibility(),
+            Permission::ScreenRecording => {
+                CGRequestScreenCaptureAccess();
+            }
+        }
     }
     NSApplication::sharedApplication(mtm).activate();
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str("HudKata needs two permissions"));
-    alert.setInformativeText(&NSString::from_str(
-        "In System Settings › Privacy & Security, turn on HudKata under Accessibility and under \
-         Screen & System Audio Recording, then open HudKata again.\n\n\
-         macOS asks again from time to time whether to keep allowing Screen Recording: allow it, or \
-         HUDs show and hide at once, with no slide.\n\n\
-         If HudKata is listed and turned on but still asks, an older build's permissions are in \
-         the way: remove it from both lists (the − button), then open it again.",
-    ));
-    alert.addButtonWithTitle(&NSString::from_str("Open Accessibility"));
-    alert.addButtonWithTitle(&NSString::from_str("Open Screen Recording"));
-    alert.addButtonWithTitle(&NSString::from_str("Quit"));
-    let pane = match alert.runModal() {
-        r if r == NSAlertFirstButtonReturn => Some("Privacy_Accessibility"),
-        r if r == NSAlertSecondButtonReturn => Some("Privacy_ScreenCapture"),
-        _ => None,
-    };
-    if let Some(pane) = pane {
-        open_privacy(pane);
+    alert.setMessageText(&NSString::from_str(ask.title()));
+    alert.setInformativeText(&NSString::from_str(ask.text()));
+    for (title, _) in ask.buttons() {
+        alert.addButtonWithTitle(&NSString::from_str(title));
+    }
+    // The buttons answer in order, from the first's.
+    let pressed = usize::try_from(alert.runModal() - NSAlertFirstButtonReturn).ok();
+    if let Some(p) = pressed.and_then(|i| ask.opens(i)) {
+        open_privacy(p);
     }
     false
 }
 
-/// Opens `pane` of Privacy & Security in System Settings (R8.1): `Privacy_Accessibility`, say.
-pub fn open_privacy(pane: &str) {
-    let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+/// Opens `p`'s place in Privacy & Security in System Settings (R8.1).
+pub fn open_privacy(p: Permission) {
+    let url = p.url();
     if let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) {
         NSWorkspace::sharedWorkspace().openURL(&url);
     }
