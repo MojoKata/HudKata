@@ -3,13 +3,14 @@
 
 use hudkata_core::driver::DockSeen;
 use hudkata_core::geometry::Rect;
-use hudkata_core::places::Display;
+use hudkata_core::places::{self, Display};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSRunningApplication, NSScreen};
 #[allow(deprecated)]
 use objc2_core_graphics::CGDisplayIsCaptured;
 use objc2_core_graphics::{
-    CGDisplayIsOnline, CGDisplayModelNumber, CGDisplaySerialNumber, CGDisplayVendorNumber,
+    CGDisplayBounds, CGDisplayIsOnline, CGDisplayModelNumber, CGDisplaySerialNumber,
+    CGDisplayVendorNumber,
 };
 use objc2_foundation::{NSNumber, NSRect, NSString};
 
@@ -51,6 +52,23 @@ fn display_id(s: &NSScreen) -> u32 {
         .unwrap_or(0)
 }
 
+/// Screen `s`'s frame and usable area (Accessibility's coordinates), where the window server has
+/// its display (`CGDisplayBounds`), in whose coordinates Accessibility places and reads other apps'
+/// windows: AppKit's screen list can lag it (`places::at_server_frame`). A display the window
+/// server doesn't know keeps AppKit's.
+fn frames(s: &NSScreen, main_height: f64) -> (Rect, Rect) {
+    let listed = (
+        to_ax(s.frame(), main_height),
+        to_ax(s.visibleFrame(), main_height),
+    );
+    let b = CGDisplayBounds(display_id(s));
+    if b.size.width <= 0.0 || b.size.height <= 0.0 {
+        return listed;
+    }
+    let server = Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height);
+    places::at_server_frame(listed.0, listed.1, server)
+}
+
 /// The maker, model and serial the system answers for a display id that names no display.
 const NO_DISPLAY: (u32, u32, u32) = (u32::MAX, u32::MAX, u32::MAX);
 
@@ -81,11 +99,12 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
             } else {
                 format!("{v:x}-{m:x}-{n:x}")
             };
+            let (frame, usable) = frames(&s, h);
             let d = Display {
                 key,
                 name: s.localizedName().to_string(),
-                frame: to_ax(s.frame(), h),
-                usable: to_ax(s.visibleFrame(), h),
+                frame,
+                usable,
                 scale: s.backingScaleFactor(),
             };
             (d, still_there(id, (v, m, n)))
@@ -109,7 +128,7 @@ pub fn captured(mtm: MainThreadMarker, d: &Display) -> bool {
     let h = main_height(mtm);
     NSScreen::screens(mtm)
         .iter()
-        .any(|s| to_ax(s.frame(), h) == d.frame && CGDisplayIsCaptured(display_id(&s)))
+        .any(|s| frames(&s, h).0 == d.frame && CGDisplayIsCaptured(display_id(&s)))
 }
 
 /// The Dock's bar, as Accessibility has it (an AXList among the Dock's children): shown, if it is on
