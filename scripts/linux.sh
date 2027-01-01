@@ -49,6 +49,10 @@ if [ $# -eq 0 ]; then
         cargo test --package hudkata-linux --test x11_calls -- /work/linux-results &&
         cargo test --package hudkata-app --test linux_huds -- /work/linux-results'
 fi
+# #120's proof of concept: HUDKATA_XINERAMA and HUDKATA_X11_PROBE passed on, and a Xinerama
+# session's logs kept apart from the others'
+LOGS=/work/linux-results/logs
+[ "${HUDKATA_XINERAMA:-0}" = 1 ] && LOGS=/work/linux-results/xinerama/logs
 tty=""
 [ -t 0 ] && tty="-it"
 fuse=""
@@ -59,7 +63,9 @@ exec docker run --rm $tty $fuse --init \
     -v $VOLUMES-cargo:/home/tester/.cargo/registry \
     -v $VOLUMES-rustup:/home/tester/.rustup \
     -e CARGO_TARGET_DIR=/work/target/$TARGET \
-    -e HUDKATA_LINUX_LOGS=/work/linux-results/logs \
+    -e HUDKATA_LINUX_LOGS="$LOGS" \
     -e HUDKATA_WM="${HUDKATA_WM:-kwin}" \
     -e HUDKATA_SCALE="${HUDKATA_SCALE:-1}" \
+    -e HUDKATA_XINERAMA="${HUDKATA_XINERAMA:-0}" \
+    -e HUDKATA_X11_PROBE="${HUDKATA_X11_PROBE:-}" \
     "$TAG" scripts/linux-session.sh "$@"

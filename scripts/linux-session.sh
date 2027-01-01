@@ -9,7 +9,8 @@
 # `Xft.dpi` (96 times it) among the root window's X resources (RESOURCE_MANAGER), and again once
 # it's up if it cleared them, as KWin 6.6 does as it starts, and is passed on to
 # COMMAND. The window manager's log goes to $HUDKATA_LINUX_LOGS (default: ./linux-logs), for when a
-# test fails.
+# test fails. HUDKATA_XINERAMA=1 (#120's proof of concept) makes the virtual display two Xinerama
+# screens of 960 x 1080 side by side in its one's place.
 #
 # The packages it needs are scripts/linux-packages.txt: CI's Ubuntu 22.04 runner installs them, and
 # tests/linux/Dockerfile's image has them (scripts/linux.sh runs this in it).
@@ -19,7 +20,12 @@ LOGS=${HUDKATA_LINUX_LOGS:-linux-logs}
 mkdir -p "$LOGS"
 DISPLAY_NUMBER=${HUDKATA_DISPLAY:-99}
 export DISPLAY=":$DISPLAY_NUMBER"
-Xvfb "$DISPLAY" -screen 0 1920x1080x24 +extension Composite +extension RANDR -nolisten tcp \
+SCREENS="-screen 0 1920x1080x24"
+if [ "${HUDKATA_XINERAMA:-0}" = 1 ]; then
+    SCREENS="+xinerama -screen 0 960x1080x24 -screen 1 960x1080x24"
+fi
+# shellcheck disable=SC2086 # SCREENS is words
+Xvfb "$DISPLAY" $SCREENS +extension Composite +extension RANDR -nolisten tcp \
     >"$LOGS/xvfb.log" 2>&1 &
 xvfb=$!
 cleanup() { kill "$xvfb" 2>/dev/null || true; }

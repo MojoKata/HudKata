@@ -7,8 +7,9 @@
 //! and back in HudKata's overlay, whose colormaps go with its windows; staying docked when moved; and
 //! HudKata's own HUD window, idle and in HUD mode, drawn in Rust (kept as pictures in the results),
 //! with KWrite's icon; and withdrawing a window where the window manager keeps a parked one in view
-//! (R5.2, A4.1): its state kept, and a HudKata killed while it's withdrawn (a child of this test).
-//! Each check prints `ok` or `FAIL`; what was measured goes to the results folder
+//! (R5.2, A4.1): its state kept, and a HudKata killed while it's withdrawn (a child of this test);
+//! and, for #120's proof of concept, two displays faked on the virtual X server, measured, not
+//! checked (`two_displays`; alone with HUDKATA_X11_PROBE=displays). Each check prints `ok` or `FAIL`; what was measured goes to the results folder
 //! given (or `results`) as `x11-calls.json`. Give it a full path: `cargo test` runs it from
 //! `crates/linux`. Exits with 1 if a check failed.
 
@@ -589,10 +590,591 @@ mod linux {
         0
     }
 
+    /// The names of the two RandR monitors #120's proof of concept sets: the left half, the right.
+    const MONITORS: [&str; 2] = ["HUDKATA-LEFT", "HUDKATA-RIGHT"];
+
+    type Conn = x11rb::rust_connection::RustConnection;
+
+    /// A request's reply, or what went wrong, in words.
+    fn answer<R: x11rb::x11_utils::TryParse>(
+        c: Result<x11rb::cookie::Cookie<'_, Conn, R>, x11rb::errors::ConnectionError>,
+    ) -> Result<R, String> {
+        c.map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Whether a request with no reply was done, or the error it got, in words.
+    fn done(
+        c: Result<x11rb::cookie::VoidCookie<'_, Conn>, x11rb::errors::ConnectionError>,
+    ) -> Result<(), String> {
+        c.map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())
+    }
+
+    fn atom_name(x: &X, a: u32) -> String {
+        x.conn
+            .get_atom_name(a)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or_else(
+                || a.to_string(),
+                |r| String::from_utf8_lossy(&r.name).into_owned(),
+            )
+    }
+
+    /// The root's 32-bit property `name`, of any type; none if it isn't set.
+    fn root_cardinals(x: &X, name: &str) -> Option<Vec<u32>> {
+        use x11rb::protocol::xproto::AtomEnum;
+        x.conn
+            .get_property(false, x.root, atom(x, name), AtomEnum::ANY, 0, 1024)
+            .ok()?
+            .reply()
+            .ok()
+            .filter(|r| r.format == 32)
+            .and_then(|r| r.value32().map(|v| v.collect()))
+    }
+
+    /// The root window's size as the X server has it now, in pixels: a RandR change can make it
+    /// another than it was as the test connected.
+    fn root_size(x: &X) -> (f64, f64) {
+        x.conn
+            .get_geometry(x.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or((x.size.0 as f64, x.size.1 as f64), |g| {
+                (g.width as f64, g.height as f64)
+            })
+    }
+
+    /// RandR's monitors, as `xrandr --listmonitors` lists them: the active ones only (as HudKata's
+    /// driver asks), or all.
+    fn monitors(x: &X, active: bool) -> Value {
+        use x11rb::protocol::randr::ConnectionExt as _;
+        match answer(x.conn.randr_get_monitors(x.root, active)) {
+            Err(e) => json!({ "error": e }),
+            Ok(r) => Value::Array(
+                r.monitors
+                    .iter()
+                    .map(|m| {
+                        json!({ "name": atom_name(x, m.name), "primary": m.primary,
+                                "automatic": m.automatic, "frame": [m.x, m.y, m.width, m.height],
+                                "mm": [m.width_in_millimeters, m.height_in_millimeters],
+                                "outputs": m.outputs.len() })
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The first active monitor's outputs and size in millimeters, as RandR lists it.
+    fn first_monitor(x: &X) -> Option<(Vec<u32>, (u32, u32))> {
+        use x11rb::protocol::randr::ConnectionExt as _;
+        let r = answer(x.conn.randr_get_monitors(x.root, true)).ok()?;
+        let m = r.monitors.first()?;
+        Some((
+            m.outputs.clone(),
+            (m.width_in_millimeters, m.height_in_millimeters),
+        ))
+    }
+
+    /// RandR's outputs and CRTCs (RandR 1.2), as the X server offers them: what a window manager
+    /// that reads outputs, not monitors, sees.
+    fn outputs(x: &X) -> Value {
+        use x11rb::protocol::randr::{self, ConnectionExt as _};
+        let res = match answer(x.conn.randr_get_screen_resources_current(x.root)) {
+            Ok(r) => r,
+            Err(e) => return json!({ "error": e }),
+        };
+        let ts = res.config_timestamp;
+        let outputs: Vec<Value> = res
+            .outputs
+            .iter()
+            .map(|o| match answer(x.conn.randr_get_output_info(*o, ts)) {
+                Ok(i) => json!({ "name": String::from_utf8_lossy(&i.name),
+                                 "connected": i.connection == randr::Connection::CONNECTED,
+                                 "crtc": i.crtc, "modes": i.modes.len() }),
+                Err(e) => json!({ "error": e }),
+            })
+            .collect();
+        let crtcs: Vec<Value> = res
+            .crtcs
+            .iter()
+            .map(|c| match answer(x.conn.randr_get_crtc_info(*c, ts)) {
+                Ok(i) => json!({ "crtc": c, "frame": [i.x, i.y, i.width, i.height],
+                                 "mode": i.mode, "outputs": i.outputs.len() }),
+                Err(e) => json!({ "error": e }),
+            })
+            .collect();
+        json!({ "outputs": outputs, "crtcs": crtcs, "modes": res.modes.len() })
+    }
+
+    /// Which of the extensions two displays could come through the X server has: RandR's version,
+    /// Composite (which HudKata's pictures need) and Xinerama.
+    fn extensions(x: &X) -> Value {
+        use x11rb::connection::RequestConnection as _;
+        use x11rb::protocol::randr::ConnectionExt as _;
+        let has = |n: &'static str| x.conn.extension_information(n).ok().flatten().is_some();
+        let randr = answer(x.conn.randr_query_version(1, 6))
+            .map(|v| format!("{}.{}", v.major_version, v.minor_version));
+        json!({ "RANDR": randr, "Composite": has("Composite"), "XINERAMA": has("XINERAMA") })
+    }
+
+    /// Xinerama's screens, as a window manager that reads Xinerama (Openbox) sees them: the real
+    /// extension, or RandR's stand-in for it.
+    fn xinerama(x: &X) -> Value {
+        use x11rb::protocol::xinerama::ConnectionExt as _;
+        let active = answer(x.conn.xinerama_is_active()).map(|r| r.state != 0);
+        let screens = answer(x.conn.xinerama_query_screens()).map(|r| {
+            r.screen_info
+                .iter()
+                .map(|s| {
+                    [
+                        s.x_org as i32,
+                        s.y_org as i32,
+                        s.width as i32,
+                        s.height as i32,
+                    ]
+                })
+                .collect::<Vec<_>>()
+        });
+        json!({ "active": active, "screens": screens })
+    }
+
+    /// HudKata's display list, as its Linux driver reads it (`driver::displays`).
+    fn hudkata_displays(x: &X) -> Value {
+        Value::Array(
+            hudkata_linux::driver::displays(x, Scale::ONE)
+                .iter()
+                .map(|d| json!({ "name": d.name, "frame": rect(Some(d.frame)), "usable": rect(Some(d.usable)) }))
+                .collect(),
+        )
+    }
+
+    /// What the X server, the window manager and HudKata's driver say of the displays now.
+    fn snapshot(x: &X) -> Value {
+        let (w, h) = root_size(x);
+        json!({
+            "root": [w, h],
+            "extensions": extensions(x),
+            "monitors, active": monitors(x, true),
+            "monitors, all": monitors(x, false),
+            "outputs and CRTCs": outputs(x),
+            "Xinerama": xinerama(x),
+            "_NET_WORKAREA": root_cardinals(x, "_NET_WORKAREA"),
+            "_NET_DESKTOP_GEOMETRY": root_cardinals(x, "_NET_DESKTOP_GEOMETRY"),
+            "_GTK_WORKAREAS_D0": root_cardinals(x, "_GTK_WORKAREAS_D0"),
+            "HudKata's displays": hudkata_displays(x),
+        })
+    }
+
+    /// A client of its own that hears every change to the displays RandR tells of (its screen
+    /// change, and its CRTCs', outputs' and resources' changes), the root's own changes (a
+    /// ConfigureNotify, which RandR 1.5 sends as a monitor is set or deleted) and its properties.
+    fn listener() -> Result<X, String> {
+        use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
+        use x11rb::protocol::xproto::{ChangeWindowAttributesAux, EventMask};
+        let l = X::connect().map_err(|e| e.to_string())?;
+        let all = NotifyMask::SCREEN_CHANGE
+            | NotifyMask::CRTC_CHANGE
+            | NotifyMask::OUTPUT_CHANGE
+            | NotifyMask::OUTPUT_PROPERTY
+            | NotifyMask::PROVIDER_CHANGE
+            | NotifyMask::PROVIDER_PROPERTY
+            | NotifyMask::RESOURCE_CHANGE;
+        done(l.conn.randr_select_input(l.root, all))?;
+        done(
+            l.conn.change_window_attributes(
+                l.root,
+                &ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE),
+            ),
+        )?;
+        Ok(l)
+    }
+
+    /// Every event the listener has, read and dropped, so what it hears next is what follows.
+    fn drain(l: &X) {
+        let _ = answer(l.conn.get_input_focus());
+        while let Ok(Some(_)) = l.conn.poll_for_event() {}
+    }
+
+    fn described(x: &X, e: &x11rb::protocol::Event, at: f64) -> Value {
+        use x11rb::protocol::Event as E;
+        use x11rb::protocol::randr::{self, Notify};
+        match e {
+            E::RandrScreenChangeNotify(s) => {
+                json!({ "event": "RRScreenChangeNotify", "ms": at, "size": [s.width, s.height] })
+            }
+            E::RandrNotify(n) => {
+                let what = match n.sub_code {
+                    Notify::CRTC_CHANGE => {
+                        let c = n.u.as_cc();
+                        json!({ "CrtcChange": { "crtc": c.crtc, "mode": c.mode,
+                                                "frame": [c.x, c.y, c.width, c.height] } })
+                    }
+                    Notify::OUTPUT_CHANGE => {
+                        let o = n.u.as_oc();
+                        json!({ "OutputChange": { "output": o.output, "crtc": o.crtc,
+                                "connected": o.connection == randr::Connection::CONNECTED } })
+                    }
+                    Notify::OUTPUT_PROPERTY => {
+                        json!({ "OutputProperty": atom_name(x, n.u.as_op().atom) })
+                    }
+                    Notify::RESOURCE_CHANGE => json!("ResourceChange"),
+                    other => json!(u8::from(other)),
+                };
+                json!({ "event": "RRNotify", "ms": at, "what": what })
+            }
+            E::ConfigureNotify(c) if c.window == x.root => {
+                json!({ "event": "ConfigureNotify (the root)", "ms": at, "size": [c.width, c.height] })
+            }
+            E::PropertyNotify(p) => {
+                json!({ "event": "PropertyNotify", "ms": at, "atom": atom_name(x, p.atom) })
+            }
+            other => {
+                let name = format!("{other:?}");
+                json!({ "event": name.split(['(', ' ']).next().unwrap_or("other"), "ms": at })
+            }
+        }
+    }
+
+    /// What the listener hears from now: the first event waited for, up to 5 s, then each one for
+    /// 2 s more, a fixed time, as it measures what else comes; each with when, in milliseconds.
+    /// And whether HudKata's driver, which hears RandR's screen change and the work area's change
+    /// only, would hear of it.
+    fn heard(l: &X) -> Value {
+        let start = Instant::now();
+        let first_by = start + Duration::from_secs(5);
+        let mut end: Option<Instant> = None;
+        let mut events = Vec::new();
+        loop {
+            let now = Instant::now();
+            if end.map_or(now >= first_by, |e| now >= e) {
+                break;
+            }
+            match l.conn.poll_for_event() {
+                Ok(Some(e)) => {
+                    events.push(described(l, &e, ms(start)));
+                    end.get_or_insert(Instant::now() + Duration::from_secs(2));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => {
+                    events.push(json!({ "error": e.to_string() }));
+                    break;
+                }
+            }
+        }
+        let driver = events.iter().any(|e| {
+            e["event"] == "RRScreenChangeNotify"
+                || (e["event"] == "PropertyNotify" && e["atom"] == "_NET_WORKAREA")
+        });
+        json!({ "events": events, "HudKata's driver hears it": driver })
+    }
+
+    fn ms(t: Instant) -> f64 {
+        t.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Splits the screen in two RandR monitors, as `xrandr --setmonitor` does: the left half takes
+    /// the screen's output, so RandR lists it in place of the output's own monitor, and the right
+    /// half none. What each request answered.
+    fn split(x: &X, halves: [Rect; 2], outputs: &[u32], mm: (u32, u32)) -> Value {
+        use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+        let asked: Vec<Value> = MONITORS
+            .iter()
+            .zip(halves)
+            .enumerate()
+            .map(|(i, (name, h))| {
+                let info = MonitorInfo {
+                    name: atom(x, name),
+                    primary: i == 0,
+                    automatic: false,
+                    x: h.x as i16,
+                    y: h.y as i16,
+                    width: h.w as u16,
+                    height: h.h as u16,
+                    width_in_millimeters: mm.0 / 2,
+                    height_in_millimeters: mm.1,
+                    outputs: if i == 0 { outputs.to_vec() } else { vec![] },
+                };
+                json!({ "monitor": name, "set": done(x.conn.randr_set_monitor(x.root, info)) })
+            })
+            .collect();
+        json!(asked)
+    }
+
+    /// Deletes the RandR monitor `name`, as `xrandr --delmonitor` does.
+    fn delete_monitor(x: &X, name: &str) -> Value {
+        use x11rb::protocol::randr::ConnectionExt as _;
+        json!({ "monitor": name, "deleted": done(x.conn.randr_delete_monitor(x.root, atom(x, name))) })
+    }
+
+    /// The screen made two pixels taller through RandR, then its size again: a screen change
+    /// (RRScreenChangeNotify) with the monitors as they are, for a window manager that reads them
+    /// only then.
+    fn nudge(x: &X) -> Value {
+        use x11rb::protocol::randr::ConnectionExt as _;
+        let (w, h) = root_size(x);
+        let s = &x.conn.setup().roots[x.screen];
+        let mm = (
+            u32::from(s.width_in_millimeters),
+            u32::from(s.height_in_millimeters),
+        );
+        let taller = done(
+            x.conn
+                .randr_set_screen_size(x.root, w as u16, h as u16 + 2, mm.0, mm.1),
+        );
+        let then = root_size(x);
+        let back = done(
+            x.conn
+                .randr_set_screen_size(x.root, w as u16, h as u16, mm.0, mm.1),
+        );
+        json!({ "two pixels taller": taller, "root then": [then.0, then.1], "back": back,
+                "root after": [root_size(x).0, root_size(x).1] })
+    }
+
+    /// `w` sized 600 by 400 and moved into `area`, 100 pixels in from its top left: its frame.
+    fn place_on(x: &X, w: Window, area: Rect) -> Option<Rect> {
+        let _ = x.resize(w, 600, 400);
+        let _ = until(|| {
+            x.frame(w)
+                .filter(|f| (f.w - 600.0).abs() <= 1.0 && (f.h - 400.0).abs() <= 1.0)
+        });
+        moved(x, w, ((area.x + 100.0) as i32, (area.y + 100.0) as i32))
+    }
+
+    fn maximized_states(x: &X) -> [u32; 2] {
+        [
+            atom(x, "_NET_WM_STATE_MAXIMIZED_VERT"),
+            atom(x, "_NET_WM_STATE_MAXIMIZED_HORZ"),
+        ]
+    }
+
+    fn is_maximized(x: &X, w: Window) -> bool {
+        let s = x.states(w);
+        maximized_states(x).iter().all(|a| s.contains(a))
+    }
+
+    /// `w` maximized (as a pager asks) where it is: whether it was, and where its frame settled.
+    fn maximize(x: &X, w: Window) -> (bool, Option<Rect>) {
+        set_states(x, w, true, maximized_states(x));
+        let on = until(|| is_maximized(x, w).then_some(())).is_some();
+        (on, settled(x, w))
+    }
+
+    fn unmaximize(x: &X, w: Window) {
+        set_states(x, w, false, maximized_states(x));
+        let _ = until(|| (!is_maximized(x, w)).then_some(()));
+        let _ = settled(x, w);
+    }
+
+    /// Whether frame `f` lies within `a`, to the pixel.
+    fn within(f: Option<Rect>, a: Rect) -> bool {
+        f.is_some_and(|f| {
+            f.x >= a.x - 1.0
+                && f.y >= a.y - 1.0
+                && f.x + f.w <= a.x + a.w + 1.0
+                && f.y + f.h <= a.y + a.h + 1.0
+        })
+    }
+
+    /// `w` put in each of `areas`, then maximized there, and then in full screen there: where the
+    /// window manager put it each time, and whether that's within the area (it treats the area as
+    /// a display of its own) or fills it.
+    fn on_each(x: &X, w: Window, areas: [Rect; 2]) -> Value {
+        Value::Array(
+            areas
+                .iter()
+                .map(|a| {
+                    let before = place_on(x, w, *a);
+                    let (on, maximized) = maximize(x, w);
+                    unmaximize(x, w);
+                    let _ = x.set_full_screen(w, true);
+                    let full = until(|| x.full_screen(w).then_some(())).is_some();
+                    let filled = settled(x, w);
+                    let _ = x.set_full_screen(w, false);
+                    let _ = until(|| (!x.full_screen(w)).then_some(()));
+                    let _ = settled(x, w);
+                    json!({ "area": rect(Some(*a)), "before": rect(before),
+                            "maximized": { "set": on, "frame": rect(maximized),
+                                           "within the area": within(maximized, *a) },
+                            "full screen": { "set": full, "frame": rect(filled),
+                                             "fills the area": filled == Some(*a) } })
+                })
+                .collect(),
+        )
+    }
+
+    /// #120's proof of concept: two displays faked on the virtual X server, measured, not checked,
+    /// with a KWrite of its own (its settings apart, as [`full_screen`]'s, so the KWrites after it
+    /// open at their own size), under each window manager. As it starts, the displays as the X
+    /// server, the window manager and HudKata's driver have them, and the window maximized and in
+    /// full screen on each half of the screen: `way` is "Xinerama screens" when the virtual
+    /// display is two Xinerama screens (scripts/linux-session.sh's HUDKATA_XINERAMA), where that's
+    /// all. Else, on one screen, "RandR monitors", in these rounds, each with what a client of its
+    /// own heard ([`heard`]):
+    ///
+    /// 1. split in two RandR monitors while it runs ([`split`]), then the window maximized and in
+    ///    full screen on each;
+    /// 2. the right one deleted with the window on it, then the left one, the screen's own monitor
+    ///    back;
+    /// 3. split again, then the screen's size changed and back ([`nudge`]), for a window manager
+    ///    that reads the monitors only on a screen change; the window maximized and in full screen
+    ///    on each; then the right one deleted with the window maximized on it, and the left one.
+    fn two_displays(run: &mut Run, x: &X, dir: &std::path::Path, way: &str) {
+        let name = |what: &str| format!("two displays, {way}: {what} (#120's proof of concept)");
+        let note = dir.join("two-displays.txt");
+        let _ = std::fs::write(&note, "A HudKata test window, on two displays.\n");
+        let config = dir.join("two-displays-config");
+        let _ = std::fs::remove_dir_all(&config);
+        let started = Command::new("kwrite")
+            .arg(&note)
+            .env("XDG_CONFIG_HOME", &config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(app) = started else {
+            return run.measure(&name("a KWrite of its own"), json!("not started"));
+        };
+        let app = Started(app);
+        let w = window_of(x, app.0.id())
+            .filter(|w| until(|| x.frame(*w).filter(|f| f.w > 100.0)).is_some());
+        let Some(w) = w else {
+            return run.measure(&name("a KWrite of its own"), json!("no window"));
+        };
+        let (sw, sh) = root_size(x);
+        let halves = [
+            Rect::new(0.0, 0.0, (sw / 2.0).floor(), sh),
+            Rect::new((sw / 2.0).floor(), 0.0, sw - (sw / 2.0).floor(), sh),
+        ];
+        run.measure(&name("as it starts"), snapshot(x));
+        run.measure(
+            &name("the window maximized, then in full screen, on each half of the screen, as it starts"),
+            on_each(x, w, halves),
+        );
+        if way != "RandR monitors" {
+            return;
+        }
+        let l = match listener() {
+            Ok(l) => l,
+            Err(e) => return run.measure(&name("a client listening"), json!(e)),
+        };
+        let (outs, mm) = first_monitor(x).unwrap_or_default();
+
+        // 1. Split in two.
+        drain(&l);
+        let asked = split(x, halves, &outs, mm);
+        let h = heard(&l);
+        run.measure(
+            &name("1. split in two RandR monitors while a client runs"),
+            json!({ "asked": asked, "heard": h, "after": snapshot(x) }),
+        );
+        run.measure(
+            &name("1. the window maximized, then in full screen, on each monitor"),
+            on_each(x, w, halves),
+        );
+
+        // 2. The right one goes with the window on it, then the left one.
+        let before = place_on(x, w, halves[1]);
+        drain(&l);
+        let asked = delete_monitor(x, MONITORS[1]);
+        let h = heard(&l);
+        let after = settled(x, w);
+        run.measure(
+            &name("2. the right monitor deleted, the window on it"),
+            json!({ "asked": asked, "heard": h, "the window before": rect(before),
+                    "the window after": rect(after), "after": snapshot(x) }),
+        );
+        drain(&l);
+        let asked = delete_monitor(x, MONITORS[0]);
+        let h = heard(&l);
+        run.measure(
+            &name("2. the left monitor deleted too, the screen's own monitor back"),
+            json!({ "asked": asked, "heard": h, "after": snapshot(x) }),
+        );
+
+        // 3. Split again, the screen's size nudged; the right one goes with the window maximized
+        // on it.
+        drain(&l);
+        let asked = split(x, halves, &outs, mm);
+        let h = heard(&l);
+        drain(&l);
+        let nudged = nudge(x);
+        let after_nudge = heard(&l);
+        run.measure(
+            &name("3. split again, then the screen's size changed and back"),
+            json!({ "asked": asked, "heard": h, "nudged": nudged,
+                    "heard after the nudge": after_nudge, "after": snapshot(x) }),
+        );
+        run.measure(
+            &name("3. the window maximized, then in full screen, on each monitor, after the nudge"),
+            on_each(x, w, halves),
+        );
+        let _ = place_on(x, w, halves[1]);
+        let (on, maximized) = maximize(x, w);
+        drain(&l);
+        let asked = delete_monitor(x, MONITORS[1]);
+        let h = heard(&l);
+        let after = settled(x, w);
+        run.measure(
+            &name("3. the right monitor deleted, the window maximized on it"),
+            json!({ "asked": asked, "heard": h, "maximized before": on,
+                    "the window before": rect(maximized), "the window after": rect(after),
+                    "maximized after": is_maximized(x, w), "after": snapshot(x) }),
+        );
+        unmaximize(x, w);
+        drain(&l);
+        let asked = delete_monitor(x, MONITORS[0]);
+        let h = heard(&l);
+        run.measure(
+            &name("3. the left monitor deleted too"),
+            json!({ "asked": asked, "heard": h, "after": snapshot(x) }),
+        );
+        run.measure(&name("as it ends"), monitors(x, true));
+        drop(app);
+    }
+
+    /// #120's proof of concept alone (HUDKATA_X11_PROBE=displays): [`two_displays`], its figures in
+    /// the results folder as `x11-displays.json`. Measured, not checked: it exits with 0 once it
+    /// has run.
+    fn displays_alone(dir: &std::path::Path) -> i32 {
+        let mut run = Run {
+            passed: true,
+            seen: Default::default(),
+            gaps: KnownGaps::for_test(
+                std::path::Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/linux/known-gaps"
+                )),
+                "x11_calls",
+            ),
+        };
+        let Ok(x) = X::connect() else {
+            println!("FAIL an X11 session");
+            return 1;
+        };
+        let wm = std::env::var("HUDKATA_WM").unwrap_or_else(|_| "kwin".into());
+        run.measure("the window manager", json!(wm));
+        let way = if std::env::var("HUDKATA_XINERAMA").is_ok_and(|v| v == "1") {
+            "Xinerama screens"
+        } else {
+            "RandR monitors"
+        };
+        two_displays(&mut run, &x, dir, way);
+        let out = serde_json::to_string_pretty(&Value::Object(run.seen)).unwrap_or_default();
+        let _ = std::fs::write(dir.join("x11-displays.json"), out);
+        0
+    }
+
     pub fn run() -> i32 {
         let dir =
             std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "results".into()));
         std::fs::create_dir_all(&dir).expect("the results folder");
+        if std::env::var("HUDKATA_X11_PROBE").is_ok_and(|p| p == "displays") {
+            return displays_alone(&dir);
+        }
         let mut run = Run {
             passed: true,
             seen: Default::default(),
@@ -1252,6 +1834,7 @@ mod linux {
 
         full_screen(&mut run, &x, &dir, o);
         withdrawing(&mut run, &x, w);
+        two_displays(&mut run, &x, &dir, "RandR monitors");
 
         drop((kwrite, other));
         let code = run.finish();
