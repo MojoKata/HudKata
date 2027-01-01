@@ -335,6 +335,47 @@ fn a_failed_picture_is_tried_again_then_hides_at_once() {
     );
 }
 
+/// R8.1, R5.1: Screen Recording lost later (macOS's reminder declined), its pictures worked before:
+/// with none to be had, the HUD shows and hides at once, every time, in view docked with the focus,
+/// never sliding in by the picture of a trip before.
+#[test]
+fn with_screen_recording_lost_later_a_hud_shows_and_hides_at_once() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let docked = frame(&m, note);
+    // A trip with pictures, while Screen Recording is allowed.
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    let slides = |m: &Manager<Fake>| {
+        m.driver()
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("slide"))
+            .count()
+    };
+    let before = slides(&m);
+    // Lost: every picture asked for is refused from now on, as ScreenCaptureKit refuses them.
+    m.driver_mut().fail_pictures = usize::MAX;
+    for trip in 0..2 {
+        press(&mut m, Key::Char('1'));
+        assert!(
+            !hud(&m, '1').shown && m.driver().out_of_sight(note),
+            "trip {trip}: out, at once"
+        );
+        press(&mut m, Key::Char('1'));
+        assert!(
+            hud(&m, '1').shown && !m.driver().out_of_sight(note),
+            "trip {trip}: in, at once"
+        );
+        assert_eq!(frame(&m, note), docked, "trip {trip}: docked");
+        assert_eq!(m.driver().frontmost, Some(TEXT), "trip {trip}: focused");
+    }
+    assert_eq!(slides(&m), before, "no slide once it is lost");
+    assert!(m.driver().moving.is_empty(), "no picture under way");
+    assert!(m.driver().pictures.is_empty(), "no picture kept");
+}
+
 /// R3.3: sliding out gives the focus back to exactly the window that had it before the slide in.
 #[test]
 fn the_focus_goes_back_to_the_window_that_had_it() {
@@ -556,6 +597,28 @@ fn the_tab_resizes_the_window_docked() {
     );
 }
 
+/// R1.4, R4.9: the log says where a press on a HUD's frame went: its tab, or a strip off it, which
+/// leaves the window as it is.
+#[test]
+fn the_log_says_whether_a_press_on_the_frame_was_on_its_tab() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let before = frame(&m, note);
+    m.driver_mut().logs.clear();
+    m.handle(Event::FramePressed(id('1')));
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabGrab(id('1'), false));
+    assert_eq!(
+        m.driver().logs,
+        [
+            "HUD 1's frame pressed, off its tab",
+            "HUD 1's tab pressed",
+            "HUD 1's tab let go"
+        ]
+    );
+    assert_eq!(frame(&m, note), before);
+}
+
 /// R2.6, R4.1: a bottom HUD grows taller by its tab, though its app holds a window's size to what
 /// fits below it; no more than 90% of its display either way.
 #[test]
@@ -592,6 +655,44 @@ fn let_go_the_tab_leaves_the_drags_size() {
     assert_eq!(frame(&m, note), asked);
     m.handle(Event::TabDrag(id('1'), 90.0, 90.0));
     assert_eq!(frame(&m, note), asked, "let go: no more");
+}
+
+/// R4.9: the report has the last mouse move a HUD's tab was told of, and how many in all: none
+/// before the first.
+#[test]
+fn the_report_has_the_last_move_over_a_tab() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert!(r["tabPointer"].is_null());
+    m.handle(Event::TabPointer(id('1'), 1300.0, 470.0));
+    m.handle(Event::TabPointer(id('1'), 1302.5, 474.5));
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(
+        r["tabPointer"],
+        serde_json::json!({ "id": "1", "at": [1302.5, 474.5], "moves": 2 })
+    );
+}
+
+/// R2.6, R4.9: a click on the tab after a drag leaves the window at its size: the drag is done once
+/// (run 53107590679: each click after it did it again, the window 80 × 30 larger each time).
+#[test]
+fn a_click_on_the_tab_after_a_drag_leaves_the_size() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabDrag(id('1'), 50.0, 30.0));
+    m.handle(Event::TabGrab(id('1'), false));
+    let dragged = frame(&m, note);
+    for _ in 0..2 {
+        m.handle(Event::TabGrab(id('1'), true));
+        m.handle(Event::TabGrab(id('1'), false));
+        m.handle(Event::TabClick(id('1')));
+        assert_eq!(
+            (frame(&m, note).w, frame(&m, note).h),
+            (dragged.w, dragged.h)
+        );
+    }
 }
 
 /// R3.3, R4.7: HUD 2 brought in over HUD 1 takes the focus; HUD 1 goes as the focus left it, and

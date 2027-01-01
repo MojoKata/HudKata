@@ -280,6 +280,12 @@ pub enum Event {
     TabDrag(HudId, f64, f64),
     /// A HUD's frame's tab right-clicked (R4.9).
     TabMenu(HudId),
+    /// A HUD's frame pressed off its tab: on a strip over its window's edge, which does nothing
+    /// (R4.9, A2.11).
+    FramePressed(HudId),
+    /// The mouse moved onto or over a HUD's frame's tab, at (x, y): the tab's view was told, as it
+    /// would be of a press there (R4.9).
+    TabPointer(HudId, f64, f64),
     /// A menu's choice.
     Chose(Choice),
     /// A key while the id picker has the keyboard (R10.6).

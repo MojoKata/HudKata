@@ -39,6 +39,8 @@ pub const TAB_TEXT_BOX: (f64, f64) = (TAB_RADIUS - 12.0, 22.0);
 pub struct StripIvars {
     /// The tab's HUD; none, a strip.
     tab: Cell<Option<HudId>>,
+    /// The HUD whose frame it is, a strip's or the tab's.
+    hud: Cell<Option<HudId>>,
     grabbed: Cell<Option<NSPoint>>,
     dragging: Cell<bool>,
     /// The tab's circle, less where the window lies over it (the view's coordinates).
@@ -82,8 +84,10 @@ define_class!(
         fn mouse_down(&self, _e: &NSEvent) {
             self.ivars().grabbed.set(Some(NSEvent::mouseLocation()));
             self.ivars().dragging.set(false);
-            if let Some(id) = self.ivars().tab.get() {
-                post(Event::TabGrab(id, true));
+            match (self.ivars().tab.get(), self.ivars().hud.get()) {
+                (Some(id), _) => post(Event::TabGrab(id, true)),
+                (None, Some(id)) => post(Event::FramePressed(id)),
+                (None, None) => {}
             }
             self.cursor();
         }
@@ -143,12 +147,14 @@ define_class!(
             *self.ivars().tracking.borrow_mut() = Some(t);
         }
         #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _e: &NSEvent) {
+        fn mouse_entered(&self, e: &NSEvent) {
             self.cursor();
+            self.pointer(e);
         }
         #[unsafe(method(mouseMoved:))]
-        fn mouse_moved(&self, _e: &NSEvent) {
+        fn mouse_moved(&self, e: &NSEvent) {
             self.cursor();
+            self.pointer(e);
         }
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _e: &NSEvent) {
@@ -160,6 +166,23 @@ define_class!(
 );
 
 impl StripView {
+    /// The mouse moved over the tab, at `e`'s place, told to the core (points from the main
+    /// display's top left), for the report: the window server routes the mouse's moves as it does
+    /// its presses, so a move the tab was told of at a point says a press there reaches it.
+    fn pointer(&self, e: &NSEvent) {
+        let Some(id) = self.ivars().tab.get() else {
+            return;
+        };
+        let p = self.window().map_or_else(NSEvent::mouseLocation, |w| {
+            w.convertPointToScreen(e.locationInWindow())
+        });
+        post(Event::TabPointer(
+            id,
+            p.x,
+            displays::main_height(self.mtm()) - p.y,
+        ));
+    }
+
     /// The cursor over it: a hand that grabs on the tab, the arrow over a strip (A2.11).
     fn cursor(&self) {
         let c = match (self.ivars().tab.get(), self.ivars().grabbed.get()) {
@@ -264,6 +287,9 @@ impl Frames {
             .entry(v.id)
             .or_insert_with(|| Self::make(mtm, v.id));
         d.views[3].ivars().tab.set(Some(v.id));
+        for view in &d.views {
+            view.ivars().hud.set(Some(v.id));
+        }
         let f = frame::frame(v.window, v.edge);
         let color = draw::hud_color(v.id);
         let bright = draw::color(color, 1.0);
