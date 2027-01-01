@@ -467,6 +467,14 @@ jobs:
         env:
           HUDKATA_LINUX_LOGS: linux-results/logs
         run: scripts/linux-session.sh cargo test --package hudkata-app --test linux_huds -- "$GITHUB_WORKSPACE/linux-results"
+      # R6.1, R6.2, R6.5: HudKata on two displays side by side, on TigerVNC's Xvnc, whose screens
+      # linux_huds lays out as a VNC viewer does (HUDKATA_XSERVER), on a display of its own
+      - name: HudKata's HUDs on two displays
+        env:
+          HUDKATA_LINUX_LOGS: linux-results/two-displays/logs
+          HUDKATA_XSERVER: xvnc
+          HUDKATA_DISPLAY: 98
+        run: scripts/linux-session.sh cargo test --package hudkata-app --test linux_huds -- "$GITHUB_WORKSPACE/linux-results/two-displays"
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -530,6 +538,12 @@ jobs:
         run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
       - name: HudKata's HUDs, end to end
         run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results
+      # R6.1, R6.2, R6.5: HudKata on two displays side by side, on TigerVNC's Xvnc, whose screens
+      # linux_huds lays out as a VNC viewer does (HUDKATA_XSERVER)
+      - name: HudKata's HUDs on two displays
+        env:
+          HUDKATA_XSERVER: xvnc
+        run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results/two-displays
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -571,8 +585,8 @@ jobs:
           HUDKATA_FUSE: 1
         run: scripts/linux.sh sh packaging/appimage-check.sh "$(ls dist/*.AppImage)"
 
-  # linux-mint's two tests under the other window managers that follow EWMH (R1.1), in KWin's place
-  # in the same Mint 27 container (scripts/linux-session.sh, HUDKATA_WM): Muffin, Cinnamon's, Linux
+  # linux-mint's tests, two displays too, under the other window managers that follow EWMH (R1.1),
+  # in KWin's place in the same Mint 27 container (scripts/linux-session.sh, HUDKATA_WM): Muffin, Cinnamon's, Linux
   # Mint's own desktop; xfwm4, Xfce's; Marco, MATE's; each compositing; and Openbox, which doesn't.
   # What they measured kept as the run's `linux-wm-<name>-results`.
   linux-wm:
@@ -600,6 +614,12 @@ jobs:
         run: scripts/linux.sh cargo test --package hudkata-linux --test x11_calls -- /work/linux-results
       - name: HudKata's HUDs, end to end
         run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results
+      # R6.1, R6.2, R6.5: HudKata on two displays side by side, on TigerVNC's Xvnc, whose screens
+      # linux_huds lays out as a VNC viewer does (HUDKATA_XSERVER)
+      - name: HudKata's HUDs on two displays
+        env:
+          HUDKATA_XSERVER: xvnc
+        run: scripts/linux.sh cargo test --package hudkata-app --test linux_huds -- /work/linux-results/two-displays
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

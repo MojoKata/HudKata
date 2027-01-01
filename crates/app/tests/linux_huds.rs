@@ -4,7 +4,9 @@
 //! for the tests (`HUDKATA_REPORT`). Each check prints `ok` or `FAIL`; what was seen goes to the results
 //! folder given (a full path: `cargo test` runs it from `crates/app`) as `linux-huds.json`. Exits with 1
 //! if a check failed. In a session at a display scale other than 1 (`HUDKATA_SCALE`, R6.6), it checks
-//! only HudKata's own windows at that scale, HudKata alone, and writes `linux-scale.json`.
+//! only HudKata's own windows at that scale, HudKata alone, and writes `linux-scale.json`. On Xvnc
+//! (`HUDKATA_XSERVER=xvnc`), it lays out two displays side by side and checks HudKata on them alone
+//! (R6.1, R6.2, R6.5), and writes `linux-two-displays.json`.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -38,6 +40,7 @@ mod linux {
     const ALT_L: u32 = 0xffe9;
     const SCROLL_LOCK: u32 = 0xff14;
     const DOWN: u32 = 0xff54;
+    const LEFT: u32 = 0xff51;
     const TAB: u32 = 0xff09;
     const SHIFT_L: u32 = 0xffe1;
     const ESCAPE: u32 = 0xff1b;
@@ -730,6 +733,18 @@ mod linux {
         // Xft.dpi by), HudKata's own windows at it, and only those: the run at 1 is the rest.
         if let Some(scale) = desktop_scale() {
             return at_scale(&mut run, &x, &dir, &report, scale);
+        }
+        // R6.1, R6.2, R6.5: on Xvnc (HUDKATA_XSERVER=xvnc), two displays side by side, and only
+        // those checks, with known gaps of their own (`<window manager>-linux_huds_two_displays.txt`).
+        if std::env::var("HUDKATA_XSERVER").is_ok_and(|s| s == "xvnc") {
+            run.gaps = KnownGaps::for_test(
+                std::path::Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/linux/known-gaps"
+                )),
+                "linux_huds_two_displays",
+            );
+            return two_displays(&mut run, &x, &dir, &report);
         }
         let sw = x.size.0 as f64;
         // Parked (R5.2): at the bottom-right corner, wholly past the display under KWin; what
@@ -2486,6 +2501,487 @@ mod linux {
     }
 
     /// Ends `pid` at once, as a crash would (SIGKILL): it brings nothing back.
+    /// A VNC viewer's connection to Xvnc (RFB 3.8, no security, on the loopback), which lays out
+    /// Xvnc's screens as TigerVNC's viewer does when its window spans two monitors (SetDesktopSize,
+    /// RFB's ExtendedDesktopSize): Xvnc makes each screen an output of its own, with a CRTC, as a
+    /// desktop's displays are, and RandR tells every client (#128). Kept open while the test runs.
+    struct Viewer(std::net::TcpStream);
+
+    impl Viewer {
+        /// Connects to the Xvnc of `$DISPLAY`, on port 5900 and the display's number.
+        fn connect() -> Result<Self, String> {
+            use std::io::{Read as _, Write as _};
+            fn e(what: &'static str) -> impl Fn(std::io::Error) -> String {
+                move |err| format!("{what}: {err}")
+            }
+            let display = std::env::var("DISPLAY").unwrap_or_default();
+            let n: u16 = display
+                .trim_start_matches(':')
+                .split('.')
+                .next()
+                .and_then(|d| d.parse().ok())
+                .ok_or_else(|| format!("no display number in {display:?}"))?;
+            let mut s =
+                std::net::TcpStream::connect(("127.0.0.1", 5900 + n)).map_err(e("connecting"))?;
+            s.set_read_timeout(Some(CEILING)).map_err(e("a timeout"))?;
+            let mut version = [0u8; 12];
+            s.read_exact(&mut version).map_err(e("its version"))?;
+            s.write_all(b"RFB 003.008\n").map_err(e("our version"))?;
+            let mut count = [0u8; 1];
+            s.read_exact(&mut count).map_err(e("its security types"))?;
+            let mut types = vec![0u8; usize::from(count[0])];
+            s.read_exact(&mut types).map_err(e("its security types"))?;
+            if !types.contains(&1) {
+                return Err(format!("no security type None among {types:?}"));
+            }
+            s.write_all(&[1]).map_err(e("None"))?;
+            let mut result = [0u8; 4];
+            s.read_exact(&mut result)
+                .map_err(e("the security result"))?;
+            if result != [0; 4] {
+                return Err(format!("the security result: {result:?}"));
+            }
+            // Shared, as other viewers may be.
+            s.write_all(&[1]).map_err(e("ClientInit"))?;
+            let mut init = [0u8; 24];
+            s.read_exact(&mut init).map_err(e("ServerInit"))?;
+            let len = u32::from_be_bytes([init[20], init[21], init[22], init[23]]);
+            let mut name = vec![0u8; len as usize];
+            s.read_exact(&mut name).map_err(e("its name"))?;
+            // Raw, ExtendedDesktopSize (-308) and DesktopSize (-223): a viewer that lays out screens.
+            let mut m = vec![2, 0];
+            m.extend(3u16.to_be_bytes());
+            for enc in [0i32, -308, -223] {
+                m.extend(enc.to_be_bytes());
+            }
+            s.write_all(&m).map_err(e("SetEncodings"))?;
+            Ok(Self(s))
+        }
+
+        /// Asks for a screen of `size` with `screens` on it (SetDesktopSize), each its place in the
+        /// list as its id, so the left one stays the same output. The X side says what Xvnc did.
+        fn lay_out(&mut self, size: (f64, f64), screens: &[Rect]) -> bool {
+            use std::io::Write as _;
+            let mut m = vec![251, 0];
+            m.extend((size.0 as u16).to_be_bytes());
+            m.extend((size.1 as u16).to_be_bytes());
+            m.push(screens.len() as u8);
+            m.push(0);
+            for (i, r) in screens.iter().enumerate() {
+                m.extend((i as u32 + 1).to_be_bytes());
+                for v in [r.x, r.y, r.w, r.h] {
+                    m.extend((v as u16).to_be_bytes());
+                }
+                m.extend(0u32.to_be_bytes());
+            }
+            self.0.write_all(&m).is_ok()
+        }
+    }
+
+    type Rect = hudkata_core::geometry::Rect;
+
+    /// The displays as HudKata's driver reads them (RandR's monitors, the main one first), their
+    /// frames in pixels.
+    fn display_frames(x: &X) -> Vec<Rect> {
+        hudkata_linux::driver::displays(x, hudkata_linux::scale::Scale::ONE)
+            .iter()
+            .map(|d| d.frame)
+            .collect()
+    }
+
+    /// Whether the driver's displays are `want`, frame for frame.
+    fn displays_are(x: &X, want: &[Rect]) -> bool {
+        display_frames(x) == want
+    }
+
+    fn rects(r: &[Rect]) -> Value {
+        json!(r.iter().map(|r| [r.x, r.y, r.w, r.h]).collect::<Vec<_>>())
+    }
+
+    fn kept(r: Option<Rect>) -> Value {
+        r.map_or(Value::Null, |r| json!([r.x, r.y, r.w, r.h]))
+    }
+
+    /// Whether HudKata's HUD window is in the corner at `corner`, the bottom right of the right-most
+    /// display: its report says so, and the X server has the window there.
+    fn hud_window_in(run: &Run, x: &X, corner: (f64, f64)) -> bool {
+        let (w, h) = hudkata_core::places::HUD_WINDOW;
+        let spot = (corner.0 - w, corner.1 - h, w, h);
+        run.until(|r| {
+            let said = r.state()["hudWindow"].as_array().is_some_and(|a| {
+                a.iter().filter_map(Value::as_f64).collect::<Vec<_>>() == [spot.0, spot.1, w, h]
+            });
+            said && hud_window_at(x, spot).is_some()
+        })
+    }
+
+    /// Whether `f` is docked at the top of display `d`: on it, side to side, and at its top.
+    fn at_top_of(f: Option<Rect>, d: Rect) -> bool {
+        f.is_some_and(|f| {
+            f.x >= d.x - 1.0 && f.x + f.w <= d.x + d.w + 1.0 && (f.y - d.y).abs() < 2.0
+        })
+    }
+
+    /// Whether `f` is docked on the left edge of display `d`: against it, on it top to bottom.
+    fn at_left_of(f: Option<Rect>, d: Rect) -> bool {
+        f.is_some_and(|f| {
+            (f.x - d.x).abs() < 2.0 && f.y >= d.y - 1.0 && f.y + f.h <= d.y + d.h + 1.0
+        })
+    }
+
+    /// Whether HUD 1's window is out of sight, as HudKata says it put it there (its report's
+    /// `away`): withdrawn; or parked in the corner at `corner`, past every display but for what the
+    /// HUD window covers there.
+    fn out_of_sight_at(r: &Run, x: &X, w: Window, corner: (f64, f64)) -> bool {
+        let (hw, hh) = hudkata_core::places::HUD_WINDOW;
+        r.hud("1")["shown"] == false
+            && match r.hud("1")["away"].as_str() {
+                Some("Withdrawn") => hudkata_linux::withdraw::is_withdrawn(x, w),
+                _ => frame(x, w).is_some_and(|f| f.x >= corner.0 - hw && f.y >= corner.1 - hh),
+            }
+    }
+
+    /// HUD 1's id, in HUD mode, with `w` focused first if HUD 1 is shown (out of sight, parked or
+    /// withdrawn, it's not a window to focus): whether HUD mode opened.
+    fn press_one(run: &Run, x: &X, w: Window) -> bool {
+        if run.hud("1")["shown"] == true {
+            activate(x, w);
+        }
+        prefix(x);
+        let opened = run.mode(true);
+        tap(x, ONE);
+        opened
+    }
+
+    /// An arrow in HUD mode, with `w` focused: HUD 1 moved to that edge (R10.4).
+    fn arrow(run: &Run, x: &X, w: Window, keysym: u32) -> bool {
+        activate(x, w);
+        prefix(x);
+        let opened = run.mode(true);
+        tap(x, keysym);
+        opened
+    }
+
+    /// The pictures HudKata's overlays show, watched from a connection of its own until `stop`: each
+    /// overlay (an override-redirect, 32-bit window, mapped, a picture a child window in it) seen
+    /// with a picture in it, its frame and its picture's, on the screen. X shows no part of a child
+    /// outside its parent, so the overlay's frame is as far as a picture can show.
+    fn watch_overlays(
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::thread::JoinHandle<Vec<(Rect, Rect)>> {
+        use x11rb::protocol::xproto::{ConnectionExt as _, MapState};
+        std::thread::spawn(move || {
+            let Ok(x) = X::connect() else {
+                return Vec::new();
+            };
+            let mut seen = Vec::new();
+            let end = Instant::now() + Duration::from_secs(30);
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end {
+                let Some(tree) = x.conn.query_tree(x.root).ok().and_then(|c| c.reply().ok()) else {
+                    continue;
+                };
+                for w in tree.children {
+                    let a = x
+                        .conn
+                        .get_window_attributes(w)
+                        .ok()
+                        .and_then(|c| c.reply().ok());
+                    let g = x.conn.get_geometry(w).ok().and_then(|c| c.reply().ok());
+                    let (Some(a), Some(g)) = (a, g) else { continue };
+                    if !a.override_redirect || g.depth != 32 || a.map_state != MapState::VIEWABLE {
+                        continue;
+                    }
+                    let kids = x.conn.query_tree(w).ok().and_then(|c| c.reply().ok());
+                    for c in kids.map(|k| k.children).unwrap_or_default() {
+                        let ca = x
+                            .conn
+                            .get_window_attributes(c)
+                            .ok()
+                            .and_then(|r| r.reply().ok());
+                        let cg = x.conn.get_geometry(c).ok().and_then(|r| r.reply().ok());
+                        if let (Some(ca), Some(cg)) = (ca, cg)
+                            && ca.map_state == MapState::VIEWABLE
+                        {
+                            let o =
+                                Rect::new(g.x.into(), g.y.into(), g.width.into(), g.height.into());
+                            let p = Rect::new(
+                                f64::from(g.x) + f64::from(cg.x),
+                                f64::from(g.y) + f64::from(cg.y),
+                                cg.width.into(),
+                                cg.height.into(),
+                            );
+                            seen.push((o, p));
+                        }
+                    }
+                }
+            }
+            seen
+        })
+    }
+
+    /// R6.1, R6.2, R6.5: HudKata on two displays side by side, 1920 by 1080 each, Xvnc's screens as
+    /// a VNC viewer lays them out (`scripts/linux-session.sh`'s HUDKATA_XSERVER=xvnc), the left the
+    /// main one; with KWrite, as the Mac's `huds` does with a display made in software. HudKata's
+    /// HUD window in the right one's corner; KWrite bound on the right one docks there, and goes out
+    /// and in there; on its left edge, the one it shares with the main display, its slide shows only
+    /// on its own display; that display unplugged (the screen shrunk to the main one, as a desktop
+    /// shrinks it), the HUD window goes to the main one's corner and the shown HUD docks at the top
+    /// of the main one, HudKata moving it itself; plugged back, both go back. Out of sight as its
+    /// display goes, its window stays out of sight, and its id slides it in on the main one; out of
+    /// sight as the display comes back, its id slides it in on it again. What was seen goes to
+    /// `linux-two-displays.json`.
+    fn two_displays(run: &mut Run, x: &X, dir: &Path, report: &Path) -> i32 {
+        let one = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        let two = [one, Rect::new(1920.0, 0.0, 1920.0, 1080.0)];
+        let (main, second) = (two[0], two[1]);
+        let both = (3840.0, 1080.0);
+        let viewer = Viewer::connect();
+        let mut viewer = match viewer {
+            Ok(v) => v,
+            Err(e) => {
+                run.check("a VNC viewer lays out Xvnc's screens", false, json!(e));
+                return finish_two(run, dir);
+            }
+        };
+        let laid = viewer.lay_out(both, &two) && run.until(|_| displays_are(x, &two));
+        run.check(
+            "two displays side by side, the left the main one",
+            laid,
+            json!({ "displays": rects(&display_frames(x)) }),
+        );
+        if !laid {
+            return finish_two(run, dir);
+        }
+        let note = dir.join("two-displays.txt");
+        let _ = std::fs::write(&note, "A HudKata test window, on two displays.\n");
+        let config = dir.join("two-displays-config");
+        let _ = std::fs::remove_dir_all(&config);
+        // Its settings its own, so it opens at its own size, whatever another run of KWrite wrote.
+        let kwrite = KWrite::start(
+            Command::new("kwrite")
+                .arg(&note)
+                .env("XDG_CONFIG_HOME", &config)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+            "KWrite starts",
+        );
+        let w = {
+            let end = Instant::now() + CEILING;
+            let mut found = None;
+            while Instant::now() < end && found.is_none() {
+                found = x
+                    .clients()
+                    .into_iter()
+                    .find(|c| x.pid(*c) == Some(kwrite.id()));
+                sleep(50);
+            }
+            found
+        };
+        run.check("KWrite's window", w.is_some(), json!(null));
+        let Some(w) = w else {
+            return finish_two(run, dir);
+        };
+        let _ = x.move_to(w, second.x as i32 + 200, 150);
+        let on_second = run.until(|_| frame(x, w).is_some_and(|f| second.intersects(f)));
+        run.check(
+            "KWrite's window on the second display",
+            on_second,
+            json!({ "frame": kept(frame(x, w)) }),
+        );
+
+        let mut app = start(dir, report, 0);
+        let corner = (second.x + second.w, second.y + second.h);
+        let started = hud_window_in(run, x, corner);
+        run.check(
+            "HudKata starts with two displays, its HUD window in the second one's corner",
+            started,
+            json!({ "hudWindow": run.state()["hudWindow"], "corner": [corner.0, corner.1] }),
+        );
+
+        // R6.1: bound on the second display, it docks at its top; out and in, there.
+        activate(x, w);
+        prefix(x);
+        let _ = run.mode(true);
+        tap(x, UP);
+        let bound = run.until(|r| r.hud("1")["bound"] == true && r.hud("1")["edge"] == "top");
+        let docked = run.until(|_| at_top_of(frame(x, w), second));
+        // Its display the second one, by the key HudKata knows it by (its RandR output's name).
+        let key = hudkata_linux::driver::displays(x, hudkata_linux::scale::Scale::ONE)
+            .get(1)
+            .map(|d| d.key.clone());
+        let its = key.as_deref().is_some_and(|k| run.hud("1")["display"] == k);
+        run.check(
+            "bound on the second display, it docks at its top",
+            bound && docked && its,
+            json!({ "hud": run.hud("1"), "second display": key, "frame": kept(frame(x, w)) }),
+        );
+        let _ = run.until(|r| r.state()["picking"] == "1");
+        tap(x, RETURN);
+        let _ = run.until(|r| r.state()["picking"].is_null());
+        sleep(600);
+        let pressed = press_one(run, x, w);
+        let out = pressed && run.until(|r| out_of_sight_at(r, x, w, corner));
+        sleep(600);
+        let pressed = press_one(run, x, w);
+        let back = pressed
+            && run.until(|r| r.hud("1")["shown"] == true)
+            && run.until(|_| at_top_of(frame(x, w), second));
+        run.check(
+            "out and in, on the second display",
+            out && back,
+            json!({ "out": out, "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+
+        // R6.2, R4.2.1: on the second display's left edge, the one it shares with the main
+        // display: its slide out and back in shows nothing on the main display.
+        sleep(600);
+        let moved = arrow(run, x, w, LEFT);
+        let left = moved
+            && run.until(|r| r.hud("1")["edge"] == "left" && r.hud("1")["shown"] == true)
+            && run.until(|_| at_left_of(frame(x, w), second));
+        run.check(
+            "moved to the second display's left edge, shared with the main one, it docks there",
+            left,
+            json!({ "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+        if left {
+            sleep(600);
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let watching = watch_overlays(stop.clone());
+            sleep(100);
+            let went = press_one(run, x, w) && run.until(|r| out_of_sight_at(r, x, w, corner));
+            sleep(600);
+            let came = press_one(run, x, w)
+                && run.until(|r| r.hud("1")["shown"] == true)
+                && run.until(|_| at_left_of(frame(x, w), second));
+            sleep(300);
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let seen = watching.join().unwrap_or_default();
+            let beside: Vec<_> = seen
+                .iter()
+                .filter(|(o, _)| !(o.x >= second.x - 0.5 && o.x + o.w <= second.x + second.w + 0.5))
+                .collect();
+            // The picture crossing the shared edge, as it must sliding out of it: shown only on
+            // the second display, past which no part of it shows.
+            let crossed = seen.iter().any(|(_, p)| p.x < second.x);
+            run.check(
+                "its slide out of the shared edge and back in shows only on its own display",
+                went && came && !seen.is_empty() && beside.is_empty() && crossed,
+                json!({ "out": went, "in": came, "pictures": seen.len(), "crossed the edge": crossed,
+                        "overlays beside it": beside.iter().map(|(o, p)| json!({ "overlay": kept(Some(*o)), "picture": kept(Some(*p)) })).collect::<Vec<_>>(),
+                        "overlays": seen.iter().map(|(o, _)| [o.x as i64, o.y as i64, o.w as i64, o.h as i64]).collect::<std::collections::BTreeSet<_>>() }),
+            );
+        }
+        sleep(600);
+        let up = arrow(run, x, w, UP)
+            && run.until(|r| r.hud("1")["edge"] == "top" && r.hud("1")["shown"] == true)
+            && run.until(|_| at_top_of(frame(x, w), second));
+        run.check(
+            "back at the second display's top, for what follows",
+            up,
+            json!({ "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+
+        // R6.5: the second display unplugged, HUD 1 shown on it: the screen shrunk to the main
+        // display. HudKata moves the HUD window and the HUD itself: xfwm4 and Openbox leave a
+        // window from a display gone barely in view (#128).
+        let main_corner = (main.x + main.w, main.y + main.h);
+        let unplugged =
+            viewer.lay_out((main.w, main.h), &[main]) && run.until(|_| displays_are(x, &[main]));
+        let corner_moved = unplugged && hud_window_in(run, x, main_corner);
+        run.check(
+            "the second display unplugged, the HUD window goes to the main one's corner",
+            unplugged && corner_moved,
+            json!({ "displays": rects(&display_frames(x)), "hudWindow": run.state()["hudWindow"] }),
+        );
+        let moved = unplugged
+            && run.until(|r| {
+                r.hud("1")["shown"] == true
+                    && r.hud("1")["edge"] == "top"
+                    && at_top_of(frame(x, w), main)
+            });
+        run.check(
+            "the second display unplugged, its shown HUD docks at the top of the main one",
+            moved,
+            json!({ "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+        let plugged = viewer.lay_out(both, &two) && run.until(|_| displays_are(x, &two));
+        let corner_back = plugged && hud_window_in(run, x, corner);
+        let hud_back =
+            plugged && run.until(|r| r.hud("1")["shown"] == true && at_top_of(frame(x, w), second));
+        run.check(
+            "plugged back, the HUD window and the shown HUD go back to it",
+            corner_back && hud_back,
+            json!({ "displays": rects(&display_frames(x)), "hudWindow": run.state()["hudWindow"],
+                    "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+
+        // R6.5: out of sight as its display goes: it stays out of sight, and its id slides it in
+        // on the main display; out of sight as the display comes back, its id slides it in there.
+        sleep(600);
+        let out = press_one(run, x, w) && run.until(|r| out_of_sight_at(r, x, w, corner));
+        let unplugged = out
+            && viewer.lay_out((main.w, main.h), &[main])
+            && run.until(|_| displays_are(x, &[main]));
+        // Out of sight in the corner it has now, once what the window manager did to it is undone;
+        // then a fixed second, as it checks that the window doesn't come back into view after.
+        let hidden = unplugged && run.until(|r| out_of_sight_at(r, x, w, main_corner)) && {
+            sleep(1000);
+            out_of_sight_at(run, x, w, main_corner)
+        };
+        run.check(
+            "out of sight as its display is unplugged, its window stays out of sight",
+            hidden,
+            json!({ "out": out, "unplugged": unplugged, "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+        let in_main = hidden
+            && press_one(run, x, w)
+            && run.until(|r| r.hud("1")["shown"] == true && at_top_of(frame(x, w), main));
+        run.check(
+            "its display gone, its id slides it in at the top of the main one",
+            in_main,
+            json!({ "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+        sleep(600);
+        let out =
+            in_main && press_one(run, x, w) && run.until(|r| out_of_sight_at(r, x, w, main_corner));
+        let plugged = viewer.lay_out(both, &two) && run.until(|_| displays_are(x, &two));
+        // A fixed second again, as it checks that the window stays out of sight.
+        let hidden = out && plugged && run.until(|r| out_of_sight_at(r, x, w, corner)) && {
+            sleep(1000);
+            out_of_sight_at(run, x, w, corner)
+        };
+        let in_second = hidden
+            && press_one(run, x, w)
+            && run.until(|r| r.hud("1")["shown"] == true && at_top_of(frame(x, w), second));
+        run.check(
+            "out of sight as its display is plugged back, its id slides it in on it again",
+            in_second,
+            json!({ "out": out, "plugged": plugged, "hidden": hidden, "hud": run.hud("1"), "frame": kept(frame(x, w)) }),
+        );
+
+        terminate(app.id());
+        let quit = ends(&mut app);
+        run.check("HudKata quits on SIGTERM", quit, json!(null));
+        let errors = std::fs::read_to_string(dir.join("hudkata-0.err")).unwrap_or_default();
+        run.check(
+            "HudKata never panicked",
+            !errors.contains("panicked"),
+            json!(errors.lines().last()),
+        );
+        drop(kwrite);
+        finish_two(run, dir)
+    }
+
+    /// What [`two_displays`] saw written to `linux-two-displays.json`, whichever way it ends: whether
+    /// the run passed.
+    fn finish_two(run: &mut Run, dir: &Path) -> i32 {
+        let out = serde_json::to_string_pretty(&Value::Object(std::mem::take(&mut run.seen)))
+            .unwrap_or_default();
+        let _ = std::fs::write(dir.join("linux-two-displays.json"), out);
+        run.finish()
+    }
+
     fn kill_hard(pid: u32) {
         let _ = Command::new("kill")
             .args(["-KILL", &pid.to_string()])
