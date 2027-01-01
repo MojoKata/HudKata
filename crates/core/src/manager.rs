@@ -833,6 +833,9 @@ impl<D: Driver> Manager<D> {
             }
             Event::TabDrag(id, dx, dy) => self.resize(id, dx, dy),
             Event::TabMenu(id) => self.hud_menu(id),
+            // Noted, as the tab's press is, so a press meant for the tab that a strip took says so
+            // (#125: a drag on the tab that reached no tab, and nothing to tell where it went).
+            Event::FramePressed(id) => self.note(format!("HUD {id}'s frame pressed, off its tab")),
             Event::Chose(c) => {
                 self.input_elsewhere("a menu's choice");
                 self.chose(c)

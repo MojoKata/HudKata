@@ -556,6 +556,28 @@ fn the_tab_resizes_the_window_docked() {
     );
 }
 
+/// R1.4, R4.9: the log says where a press on a HUD's frame went: its tab, or a strip off it, which
+/// leaves the window as it is.
+#[test]
+fn the_log_says_whether_a_press_on_the_frame_was_on_its_tab() {
+    let (mut m, note, _) = setup();
+    bind(&mut m);
+    let before = frame(&m, note);
+    m.driver_mut().logs.clear();
+    m.handle(Event::FramePressed(id('1')));
+    m.handle(Event::TabGrab(id('1'), true));
+    m.handle(Event::TabGrab(id('1'), false));
+    assert_eq!(
+        m.driver().logs,
+        [
+            "HUD 1's frame pressed, off its tab",
+            "HUD 1's tab pressed",
+            "HUD 1's tab let go"
+        ]
+    );
+    assert_eq!(frame(&m, note), before);
+}
+
 /// R2.6, R4.1: a bottom HUD grows taller by its tab, though its app holds a window's size to what
 /// fits below it; no more than 90% of its display either way.
 #[test]

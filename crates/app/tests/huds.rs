@@ -33,7 +33,7 @@ mod mac {
     use hudkata_core::rings;
     use hudkata_core::slide::Edge;
     use hudkata_macos::synth::{self, code};
-    use hudkata_macos::{ax, keywatch, windows};
+    use hudkata_macos::{ax, cg, keywatch, windows};
     use objc2_core_graphics::CGEventFlags;
     use serde_json::{Value, json};
 
@@ -251,6 +251,27 @@ mod mac {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 
+    /// The window a press at `at` reaches, as the window server has it: the frontmost on the screen
+    /// that holds the point and isn't wholly clear, as HudKata's driver finds it for a press.
+    fn window_at(at: (f64, f64)) -> Option<cg::Listed> {
+        cg::on_screen()
+            .into_iter()
+            .find(|l| l.alpha > 0.0 && l.frame.contains(Rect::new(at.0, at.1, 0.0, 0.0)))
+    }
+
+    /// [`window_at`], for a check's details: its owner, number, level and frame.
+    fn seen_at(at: (f64, f64)) -> Value {
+        window_at(at).map_or(Value::Null, |l| {
+            json!({
+                "owner": l.owner_name,
+                "pid": l.owner,
+                "number": l.number,
+                "layer": l.layer,
+                "frame": format!("{:?}", l.frame),
+            })
+        })
+    }
+
     fn id_key(n: usize) {
         synth::key(code::DIGITS[n - 1], NONE);
     }
@@ -426,6 +447,26 @@ mod mac {
                 self.state()["keys"],
                 keyboard_seen(),
             );
+        }
+
+        /// Waits for HUD `id`'s tab, at `tab`, to be the window a press on its middle reaches, as the
+        /// window server has it (HudKata's, at the tab's place and size), before a press on it;
+        /// whether it came. Its frame shown in HudKata's report is HudKata's word, not the window
+        /// server's. Not met, the `wait` line says which window was there.
+        fn tab_ready(&self, id: &str, tab: Rect) -> bool {
+            let ours = self.app.as_ref().map(|c| c.id() as i32);
+            let on_top = || {
+                window_at(mid(tab))
+                    .is_some_and(|l| Some(l.owner) == ours && cg::near(l.frame, tab, 2.0))
+            };
+            let came = poll(CEILING, on_top);
+            if !came {
+                println!(
+                    "wait HUD {id}'s tab to be the window at its middle: not within {CEILING} s, going on; there is {}",
+                    seen_at(mid(tab)),
+                );
+            }
+            came
         }
 
         /// HUD `n` in or out by its id in HUD mode; whether it came to be `shown`.
@@ -712,11 +753,16 @@ mod mac {
         );
 
         // R2.6, R4.9: the tab resizes it, centered on its edge; its own right edge doesn't.
-        // Its frame there to grab: HUD 1 arrived, its frame drawn.
+        // Its frame there to grab: HUD 1 arrived, its frame drawn, and its tab the window a press
+        // there reaches.
         run.settle();
         waited("HUD 1's frame to show", || run.hud("1")["framed"] == true);
         if let Some(w) = frame(text) {
             let tab = frame::frame(w, Edge::Top).tab;
+            run.tab_ready("1", tab);
+            // What the press will reach, and what HudKata then noted, for a drag that changes
+            // nothing (#125: run 53032089299's press reached no tab, and HudKata noted nothing).
+            let under = seen_at(mid(tab));
             synth::drag(mid(tab), (mid(tab).0 + 40.0, mid(tab).1 + 30.0), 12);
             let grown = |a: Rect| {
                 (a.w - (w.w + 80.0)).abs() < 4.0 && (a.h - (w.h + 30.0)).abs() < 4.0 && a.y < 60.0
@@ -728,7 +774,12 @@ mod mac {
             run.check(
                 "the tab resizes it, both ways along its edge",
                 grew && centered,
-                json!({ "before": format!("{w:?}"), "after": format!("{after:?}") }),
+                json!({
+                    "before": format!("{w:?}"),
+                    "after": format!("{after:?}"),
+                    "pressedOn": under,
+                    "events": run.state()["events"],
+                }),
             );
             let w = after.unwrap_or(w);
             synth::drag(
@@ -762,6 +813,7 @@ mod mac {
         // R4.9: a click on its tab pins it: the focus leaving, it stays; a click again, it slides out.
         if let Some(w) = frame(text) {
             let tab = frame::frame(w, Edge::Top).tab;
+            run.tab_ready("1", tab);
             synth::click(mid(tab));
             let pinned = run.until(|r| r.hud("1")["pinned"] == true);
             activate("Finder");
@@ -773,6 +825,7 @@ mod mac {
                 pinned && stays,
                 run.hud("1"),
             );
+            run.tab_ready("1", tab);
             synth::click(mid(tab));
             let unpinned =
                 run.until(|r| r.hud("1")["pinned"] == false && r.shown("1") == Some(false));
@@ -1017,7 +1070,9 @@ mod mac {
             run.press_id(2, true);
         }
         if let Some(w) = rect(&run.hud("2")["frame"]) {
-            synth::click(mid(frame::frame(w, Edge::Bottom).tab));
+            let tab = frame::frame(w, Edge::Bottom).tab;
+            run.tab_ready("2", tab);
+            synth::click(mid(tab));
         }
         let pinned = run.until(|r| r.hud("2")["pinned"] == true);
         run.check("HUD 2 pinned by its tab", pinned, run.hud("2"));

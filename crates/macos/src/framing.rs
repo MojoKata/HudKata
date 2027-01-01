@@ -39,6 +39,8 @@ pub const TAB_TEXT_BOX: (f64, f64) = (TAB_RADIUS - 12.0, 22.0);
 pub struct StripIvars {
     /// The tab's HUD; none, a strip.
     tab: Cell<Option<HudId>>,
+    /// The HUD whose frame it is, a strip's or the tab's.
+    hud: Cell<Option<HudId>>,
     grabbed: Cell<Option<NSPoint>>,
     dragging: Cell<bool>,
     /// The tab's circle, less where the window lies over it (the view's coordinates).
@@ -82,8 +84,10 @@ define_class!(
         fn mouse_down(&self, _e: &NSEvent) {
             self.ivars().grabbed.set(Some(NSEvent::mouseLocation()));
             self.ivars().dragging.set(false);
-            if let Some(id) = self.ivars().tab.get() {
-                post(Event::TabGrab(id, true));
+            match (self.ivars().tab.get(), self.ivars().hud.get()) {
+                (Some(id), _) => post(Event::TabGrab(id, true)),
+                (None, Some(id)) => post(Event::FramePressed(id)),
+                (None, None) => {}
             }
             self.cursor();
         }
@@ -264,6 +268,9 @@ impl Frames {
             .entry(v.id)
             .or_insert_with(|| Self::make(mtm, v.id));
         d.views[3].ivars().tab.set(Some(v.id));
+        for view in &d.views {
+            view.ivars().hud.set(Some(v.id));
+        }
         let f = frame::frame(v.window, v.edge);
         let color = draw::hud_color(v.id);
         let bright = draw::color(color, 1.0);
