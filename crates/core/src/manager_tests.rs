@@ -657,6 +657,23 @@ fn let_go_the_tab_leaves_the_drags_size() {
     assert_eq!(frame(&m, note), asked, "let go: no more");
 }
 
+/// R4.9: the report has the last mouse move a HUD's tab was told of, and how many in all: none
+/// before the first.
+#[test]
+fn the_report_has_the_last_move_over_a_tab() {
+    let (mut m, _, _) = setup();
+    bind(&mut m);
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert!(r["tabPointer"].is_null());
+    m.handle(Event::TabPointer(id('1'), 1300.0, 470.0));
+    m.handle(Event::TabPointer(id('1'), 1302.5, 474.5));
+    let r: serde_json::Value = serde_json::from_str(&m.report()).unwrap();
+    assert_eq!(
+        r["tabPointer"],
+        serde_json::json!({ "id": "1", "at": [1302.5, 474.5], "moves": 2 })
+    );
+}
+
 /// R2.6, R4.9: a click on the tab after a drag leaves the window at its size: the drag is done once
 /// (run 53107590679: each click after it did it again, the window 80 × 30 larger each time).
 #[test]
