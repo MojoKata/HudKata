@@ -1115,7 +1115,9 @@ mod linux {
             unchanged && stayed && gone && !dir.join("settings.json").exists() && entry.exists(),
             json!({ "unchanged": unchanged, "stayed": stayed, "closed": gone, "settings": dir.join("settings.json").exists(), "entry": entry.exists(), "shows": shows(&dir) }),
         );
-        // R7.2: a change, then Discard, closes it with nothing written.
+        // R7.2: a change, then Discard, closes it with nothing written. The report the closed window
+        // left goes first, so what's waited for is the new window's own, drawn.
+        let _ = std::fs::remove_file(dir.join("settings-report.json"));
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
         let window = settings_windows(&x).first().copied();
         let mut changed = false;
@@ -1136,6 +1138,7 @@ mod linux {
             opened && changed && gone && !dir.join("settings.json").exists(),
             json!({ "opened": opened, "changed": changed, "closed": gone, "settings": dir.join("settings.json").exists(), "shows": shows(&dir) }),
         );
+        let _ = std::fs::remove_file(dir.join("settings-report.json"));
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
         let window = settings_windows(&x).first().copied();
         // R7.2: the HUDs tab: the id picker, HUD 1's piece in its color and chosen, the ids no HUD
