@@ -911,9 +911,9 @@ mod linux {
         json!({ "monitor": name, "deleted": done(x.conn.randr_delete_monitor(x.root, atom(x, name))) })
     }
 
-    /// The screen made two pixels taller through RandR, then its size again: a screen change
-    /// (RRScreenChangeNotify) with the monitors as they are, for a window manager that reads them
-    /// only then.
+    /// The screen's size set again through RandR, the same as it is: a screen change
+    /// (RRScreenChangeNotify, as round 1 found) with the monitors as they are, for a window manager
+    /// that reads them only then. (Two pixels taller is past Xvfb's largest size: BadValue.)
     fn nudge(x: &X) -> Value {
         use x11rb::protocol::randr::ConnectionExt as _;
         let (w, h) = root_size(x);
@@ -922,17 +922,135 @@ mod linux {
             u32::from(s.width_in_millimeters),
             u32::from(s.height_in_millimeters),
         );
-        let taller = done(
-            x.conn
-                .randr_set_screen_size(x.root, w as u16, h as u16 + 2, mm.0, mm.1),
-        );
-        let then = root_size(x);
-        let back = done(
+        let again = done(
             x.conn
                 .randr_set_screen_size(x.root, w as u16, h as u16, mm.0, mm.1),
         );
-        json!({ "two pixels taller": taller, "root then": [then.0, then.1], "back": back,
-                "root after": [root_size(x).0, root_size(x).1] })
+        json!({ "its size again": again, "root after": [root_size(x).0, root_size(x).1] })
+    }
+
+    /// A VNC viewer's connection to Xvnc (RFB 3.8, no security, on the loopback), which lays out
+    /// Xvnc's screens as TigerVNC's viewer does when its window spans two monitors
+    /// (SetDesktopSize, RFB's ExtendedDesktopSize): Xvnc makes each screen an output of its own,
+    /// with a CRTC, as a desktop's displays are.
+    struct Viewer(std::net::TcpStream);
+
+    impl Viewer {
+        /// Connects to the Xvnc of `$DISPLAY`, on port 5900 and the display's number.
+        fn connect() -> Result<Self, String> {
+            use std::io::{Read as _, Write as _};
+            let display = std::env::var("DISPLAY").unwrap_or_default();
+            let n: u16 = display
+                .trim_start_matches(':')
+                .split('.')
+                .next()
+                .and_then(|d| d.parse().ok())
+                .ok_or_else(|| format!("no display number in {display:?}"))?;
+            fn e(what: &'static str) -> impl Fn(std::io::Error) -> String {
+                move |err| format!("{what}: {err}")
+            }
+            let mut s =
+                std::net::TcpStream::connect(("127.0.0.1", 5900 + n)).map_err(e("connecting"))?;
+            s.set_read_timeout(Some(CEILING)).map_err(e("a timeout"))?;
+            let mut version = [0u8; 12];
+            s.read_exact(&mut version).map_err(e("its version"))?;
+            s.write_all(b"RFB 003.008\n").map_err(e("our version"))?;
+            let mut count = [0u8; 1];
+            s.read_exact(&mut count).map_err(e("its security types"))?;
+            let mut types = vec![0u8; usize::from(count[0])];
+            s.read_exact(&mut types).map_err(e("its security types"))?;
+            if !types.contains(&1) {
+                return Err(format!(
+                    "{}: no security type None among {types:?}",
+                    String::from_utf8_lossy(&version).trim()
+                ));
+            }
+            s.write_all(&[1]).map_err(e("None"))?;
+            let mut result = [0u8; 4];
+            s.read_exact(&mut result)
+                .map_err(e("the security result"))?;
+            if result != [0; 4] {
+                return Err(format!("the security result: {result:?}"));
+            }
+            // Shared, as other viewers may be.
+            s.write_all(&[1]).map_err(e("ClientInit"))?;
+            let mut init = [0u8; 24];
+            s.read_exact(&mut init).map_err(e("ServerInit"))?;
+            let len = u32::from_be_bytes([init[20], init[21], init[22], init[23]]);
+            let mut name = vec![0u8; len as usize];
+            s.read_exact(&mut name).map_err(e("its name"))?;
+            // Raw, ExtendedDesktopSize (-308) and DesktopSize (-223): a viewer that lays out screens.
+            let mut m = vec![2, 0];
+            m.extend(3u16.to_be_bytes());
+            for enc in [0i32, -308, -223] {
+                m.extend(enc.to_be_bytes());
+            }
+            s.write_all(&m).map_err(e("SetEncodings"))?;
+            Ok(Self(s))
+        }
+
+        /// Asks for a framebuffer of `size` with `screens` on it (SetDesktopSize), each its place in
+        /// the list as its id: the left one's stays 1. It doesn't wait for the answer: the X side
+        /// shows what Xvnc did.
+        fn lay_out(&mut self, size: (f64, f64), screens: &[Rect]) -> Value {
+            use std::io::Write as _;
+            let mut m = vec![251, 0];
+            m.extend((size.0 as u16).to_be_bytes());
+            m.extend((size.1 as u16).to_be_bytes());
+            m.push(screens.len() as u8);
+            m.push(0);
+            for (i, r) in screens.iter().enumerate() {
+                m.extend((i as u32 + 1).to_be_bytes());
+                for v in [r.x, r.y, r.w, r.h] {
+                    m.extend((v as u16).to_be_bytes());
+                }
+                m.extend(0u32.to_be_bytes());
+            }
+            let sent = self.0.write_all(&m).map_err(|e| e.to_string());
+            json!({ "framebuffer": [size.0, size.1],
+                    "screens": screens.iter().map(|r| rect(Some(*r))).collect::<Vec<_>>(),
+                    "sent": sent })
+        }
+    }
+
+    /// How the probe fakes two displays.
+    enum Faker {
+        /// RandR 1.5 monitors on the one screen (`xrandr --setmonitor`): the screen's outputs, and
+        /// its size in millimeters.
+        Monitors(Vec<u32>, (u32, u32)),
+        /// Xvnc's screens, as a VNC viewer lays them out.
+        Vnc(Viewer),
+    }
+
+    impl Faker {
+        /// Two displays, side by side: `halves`.
+        fn two(&mut self, x: &X, halves: [Rect; 2]) -> Value {
+            match self {
+                Faker::Monitors(outs, mm) => split(x, halves, outs, *mm),
+                Faker::Vnc(v) => {
+                    let whole = (halves[1].x + halves[1].w, halves[0].h);
+                    v.lay_out(whole, &halves)
+                }
+            }
+        }
+
+        /// The right display gone: a monitor deleted, or the screen shrunk to the left one as a
+        /// desktop shrinks it when a display is unplugged.
+        fn right_gone(&mut self, x: &X, halves: [Rect; 2]) -> Value {
+            match self {
+                Faker::Monitors(..) => delete_monitor(x, MONITORS[1]),
+                Faker::Vnc(v) => v.lay_out((halves[0].w, halves[0].h), &[halves[0]]),
+            }
+        }
+
+        /// One display again, the whole screen: the screen's own monitor back, or one screen of
+        /// the screen's first size.
+        fn one(&mut self, x: &X, whole: Rect) -> Value {
+            match self {
+                Faker::Monitors(..) => delete_monitor(x, MONITORS[0]),
+                Faker::Vnc(v) => v.lay_out((whole.w, whole.h), &[whole]),
+            }
+        }
     }
 
     /// `w` sized 600 by 400 and moved into `area`, 100 pixels in from its top left: its frame.
@@ -1011,18 +1129,18 @@ mod linux {
     /// with a KWrite of its own (its settings apart, as [`full_screen`]'s, so the KWrites after it
     /// open at their own size), under each window manager. As it starts, the displays as the X
     /// server, the window manager and HudKata's driver have them, and the window maximized and in
-    /// full screen on each half of the screen: `way` is "Xinerama screens" when the virtual
-    /// display is two Xinerama screens (scripts/linux-session.sh's HUDKATA_XINERAMA), where that's
-    /// all. Else, on one screen, "RandR monitors", in these rounds, each with what a client of its
-    /// own heard ([`heard`]):
+    /// full screen on each half of the screen. Then, faked `way`'s way ([`Faker`]): "RandR
+    /// monitors" on Xvfb's one screen, or "Xvnc screens" where the X server is Xvnc
+    /// (scripts/linux-session.sh's HUDKATA_XSERVER), in these rounds, each with what a client of
+    /// its own heard ([`heard`]):
     ///
-    /// 1. split in two RandR monitors while it runs ([`split`]), then the window maximized and in
-    ///    full screen on each;
-    /// 2. the right one deleted with the window on it, then the left one, the screen's own monitor
-    ///    back;
-    /// 3. split again, then the screen's size changed and back ([`nudge`]), for a window manager
-    ///    that reads the monitors only on a screen change; the window maximized and in full screen
-    ///    on each; then the right one deleted with the window maximized on it, and the left one.
+    /// 1. split in two displays while it runs, then the window maximized and in full screen on
+    ///    each;
+    /// 2. the right one gone with the window on it, then one display again, the whole screen;
+    /// 3. split again (for RandR monitors, then the screen's size set again, [`nudge`], for a
+    ///    window manager that reads the monitors only on a screen change), the window maximized
+    ///    and in full screen on each; then the right one gone with the window maximized on it, and
+    ///    one display again.
     fn two_displays(run: &mut Run, x: &X, dir: &std::path::Path, way: &str) {
         let name = |what: &str| format!("two displays, {way}: {what} (#120's proof of concept)");
         let note = dir.join("two-displays.txt");
@@ -1045,6 +1163,7 @@ mod linux {
             return run.measure(&name("a KWrite of its own"), json!("no window"));
         };
         let (sw, sh) = root_size(x);
+        let whole = Rect::new(0.0, 0.0, sw, sh);
         let halves = [
             Rect::new(0.0, 0.0, (sw / 2.0).floor(), sh),
             Rect::new((sw / 2.0).floor(), 0.0, sw - (sw / 2.0).floor(), sh),
@@ -1054,91 +1173,102 @@ mod linux {
             &name("the window maximized, then in full screen, on each half of the screen, as it starts"),
             on_each(x, w, halves),
         );
-        if way != "RandR monitors" {
-            return;
-        }
         let l = match listener() {
             Ok(l) => l,
             Err(e) => return run.measure(&name("a client listening"), json!(e)),
         };
-        let (outs, mm) = first_monitor(x).unwrap_or_default();
+        let mut faker = if way == "Xvnc screens" {
+            match Viewer::connect() {
+                Ok(v) => Faker::Vnc(v),
+                Err(e) => return run.measure(&name("a VNC viewer's connection"), json!(e)),
+            }
+        } else {
+            let (outs, mm) = first_monitor(x).unwrap_or_default();
+            Faker::Monitors(outs, mm)
+        };
+        let monitors_way = matches!(faker, Faker::Monitors(..));
 
         // 1. Split in two.
         drain(&l);
-        let asked = split(x, halves, &outs, mm);
+        let asked = faker.two(x, halves);
         let h = heard(&l);
         run.measure(
-            &name("1. split in two RandR monitors while a client runs"),
+            &name("1. split in two displays while a client runs"),
             json!({ "asked": asked, "heard": h, "after": snapshot(x) }),
         );
         run.measure(
-            &name("1. the window maximized, then in full screen, on each monitor"),
+            &name("1. the window maximized, then in full screen, on each display"),
             on_each(x, w, halves),
         );
 
-        // 2. The right one goes with the window on it, then the left one.
+        // 2. The right one goes with the window on it, then one display again.
         let before = place_on(x, w, halves[1]);
         drain(&l);
-        let asked = delete_monitor(x, MONITORS[1]);
+        let asked = faker.right_gone(x, halves);
         let h = heard(&l);
         let after = settled(x, w);
         run.measure(
-            &name("2. the right monitor deleted, the window on it"),
+            &name("2. the right display gone, the window on it"),
             json!({ "asked": asked, "heard": h, "the window before": rect(before),
                     "the window after": rect(after), "after": snapshot(x) }),
         );
         drain(&l);
-        let asked = delete_monitor(x, MONITORS[0]);
+        let asked = faker.one(x, whole);
         let h = heard(&l);
         run.measure(
-            &name("2. the left monitor deleted too, the screen's own monitor back"),
+            &name("2. one display again, the whole screen"),
             json!({ "asked": asked, "heard": h, "after": snapshot(x) }),
         );
 
-        // 3. Split again, the screen's size nudged; the right one goes with the window maximized
-        // on it.
+        // 3. Split again (and for monitors, a screen change); the right one goes with the window
+        // maximized on it.
         drain(&l);
-        let asked = split(x, halves, &outs, mm);
+        let asked = faker.two(x, halves);
         let h = heard(&l);
-        drain(&l);
-        let nudged = nudge(x);
-        let after_nudge = heard(&l);
+        let (nudged, after_nudge) = if monitors_way {
+            drain(&l);
+            let n = nudge(x);
+            (n, heard(&l))
+        } else {
+            (Value::Null, Value::Null)
+        };
         run.measure(
-            &name("3. split again, then the screen's size changed and back"),
+            &name("3. split again"),
             json!({ "asked": asked, "heard": h, "nudged": nudged,
                     "heard after the nudge": after_nudge, "after": snapshot(x) }),
         );
         run.measure(
-            &name("3. the window maximized, then in full screen, on each monitor, after the nudge"),
+            &name("3. the window maximized, then in full screen, on each display"),
             on_each(x, w, halves),
         );
         let _ = place_on(x, w, halves[1]);
         let (on, maximized) = maximize(x, w);
         drain(&l);
-        let asked = delete_monitor(x, MONITORS[1]);
+        let asked = faker.right_gone(x, halves);
         let h = heard(&l);
         let after = settled(x, w);
         run.measure(
-            &name("3. the right monitor deleted, the window maximized on it"),
+            &name("3. the right display gone, the window maximized on it"),
             json!({ "asked": asked, "heard": h, "maximized before": on,
                     "the window before": rect(maximized), "the window after": rect(after),
                     "maximized after": is_maximized(x, w), "after": snapshot(x) }),
         );
         unmaximize(x, w);
         drain(&l);
-        let asked = delete_monitor(x, MONITORS[0]);
+        let asked = faker.one(x, whole);
         let h = heard(&l);
         run.measure(
-            &name("3. the left monitor deleted too"),
-            json!({ "asked": asked, "heard": h, "after": snapshot(x) }),
+            &name("3. one display again"),
+            json!({ "asked": asked, "heard": h, "the window after": rect(settled(x, w)),
+                    "after": snapshot(x) }),
         );
         run.measure(&name("as it ends"), monitors(x, true));
         drop(app);
     }
 
     /// #120's proof of concept alone (HUDKATA_X11_PROBE=displays): [`two_displays`], its figures in
-    /// the results folder as `x11-displays.json`. Measured, not checked: it exits with 0 once it
-    /// has run.
+    /// the results folder as `x11-displays.json`, Xvnc's way where HUDKATA_XSERVER is `xvnc`.
+    /// Measured, not checked: it exits with 0 once it has run.
     fn displays_alone(dir: &std::path::Path) -> i32 {
         let mut run = Run {
             passed: true,
@@ -1157,8 +1287,8 @@ mod linux {
         };
         let wm = std::env::var("HUDKATA_WM").unwrap_or_else(|_| "kwin".into());
         run.measure("the window manager", json!(wm));
-        let way = if std::env::var("HUDKATA_XINERAMA").is_ok_and(|v| v == "1") {
-            "Xinerama screens"
+        let way = if std::env::var("HUDKATA_XSERVER").is_ok_and(|v| v == "xvnc") {
+            "Xvnc screens"
         } else {
             "RandR monitors"
         };

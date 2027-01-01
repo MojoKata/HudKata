@@ -9,8 +9,11 @@
 # `Xft.dpi` (96 times it) among the root window's X resources (RESOURCE_MANAGER), and again once
 # it's up if it cleared them, as KWin 6.6 does as it starts, and is passed on to
 # COMMAND. The window manager's log goes to $HUDKATA_LINUX_LOGS (default: ./linux-logs), for when a
-# test fails. HUDKATA_XINERAMA=1 (#120's proof of concept) makes the virtual display two Xinerama
-# screens of 960 x 1080 side by side in its one's place.
+# test fails. HUDKATA_XSERVER=xvnc (#120's proof of concept) makes the virtual display TigerVNC's
+# Xvnc in Xvfb's place, the same size, its VNC port (5900 and the display's number) on the loopback
+# only, with no password, for a test to lay out its screens as a VNC viewer does. The session's X
+# server is its own: one another session left on the display is an error, and it's stopped as the
+# session ends.
 #
 # The packages it needs are scripts/linux-packages.txt: CI's Ubuntu 22.04 runner installs them, and
 # tests/linux/Dockerfile's image has them (scripts/linux.sh runs this in it).
@@ -20,20 +23,31 @@ LOGS=${HUDKATA_LINUX_LOGS:-linux-logs}
 mkdir -p "$LOGS"
 DISPLAY_NUMBER=${HUDKATA_DISPLAY:-99}
 export DISPLAY=":$DISPLAY_NUMBER"
-SCREENS="-screen 0 1920x1080x24"
-if [ "${HUDKATA_XINERAMA:-0}" = 1 ]; then
-    SCREENS="+xinerama -screen 0 960x1080x24 -screen 1 960x1080x24"
-fi
-# shellcheck disable=SC2086 # SCREENS is words
-Xvfb "$DISPLAY" $SCREENS +extension Composite +extension RANDR -nolisten tcp \
-    >"$LOGS/xvfb.log" 2>&1 &
+case ${HUDKATA_XSERVER:-xvfb} in
+xvfb)
+    Xvfb "$DISPLAY" -screen 0 1920x1080x24 +extension Composite +extension RANDR -nolisten tcp \
+        >"$LOGS/xvfb.log" 2>&1 &
+    ;;
+xvnc)
+    XVNC=$(command -v Xtigervnc || command -v Xvnc) ||
+        { echo "linux-session.sh: no Xvnc (tigervnc-standalone-server)" >&2; exit 1; }
+    "$XVNC" "$DISPLAY" -geometry 1920x1080 -depth 24 -SecurityTypes=None -localhost=1 \
+        -rfbport=$((5900 + DISPLAY_NUMBER)) +extension Composite +extension RANDR -nolisten tcp \
+        >"$LOGS/xvfb.log" 2>&1 &
+    ;;
+*) echo "linux-session.sh: HUDKATA_XSERVER is xvfb or xvnc, not $HUDKATA_XSERVER" >&2; exit 2 ;;
+esac
 xvfb=$!
-cleanup() { kill "$xvfb" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
-# Up when it answers (each wait has a deadline: docs/process/testing.md, "The rules").
+cleanup() { kill "$xvfb" 2>/dev/null || true; wait "$xvfb" 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Up when it answers (each wait has a deadline: docs/process/testing.md, "The rules"), and its own:
+# one that has ended (another server holds the display) is an error, not that other server.
 i=0
-until xdpyinfo >/dev/null 2>&1; do
-    i=$((i + 1)); [ $i -le 100 ] || { echo "linux-session.sh: Xvfb didn't start" >&2; cat "$LOGS/xvfb.log" >&2; exit 1; }
+until xdpyinfo >/dev/null 2>&1 && kill -0 "$xvfb" 2>/dev/null; do
+    kill -0 "$xvfb" 2>/dev/null || { echo "linux-session.sh: the X server ended as it started" >&2; cat "$LOGS/xvfb.log" >&2; exit 1; }
+    i=$((i + 1)); [ $i -le 100 ] || { echo "linux-session.sh: the X server didn't start" >&2; cat "$LOGS/xvfb.log" >&2; exit 1; }
     sleep 0.1
 done
 WM=${HUDKATA_WM:-kwin}
@@ -54,8 +68,11 @@ if [ "$SCALE" != 1 ]; then
     export HUDKATA_DPI="$dpi"
 fi
 # The window manager, in a D-Bus session of its own, with the command; up when it names itself the
-# window manager (_NET_SUPPORTING_WM_CHECK, which EWMH has every one of them set).
-exec dbus-run-session -- sh -c '
+# window manager (_NET_SUPPORTING_WM_CHECK, which EWMH has every one of them set). Not exec'd, so the
+# trap stops the X server once it ends (exec'd, no trap ran, and on CI's runner every later session
+# used the first one's Xvfb).
+status=0
+dbus-run-session -- sh -c '
     LOGS=$1 WM=$2; shift 2
     case $WM in
     kwin) KWIN_COMPOSE=O2 kwin_x11 --replace >"$LOGS/kwin.log" 2>&1 & ;;
@@ -81,4 +98,5 @@ exec dbus-run-session -- sh -c '
         fi
     fi
     "$@"
-' linux-session "$LOGS" "$WM" "$@"
+' linux-session "$LOGS" "$WM" "$@" || status=$?
+exit "$status"
