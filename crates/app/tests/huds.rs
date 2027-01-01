@@ -33,7 +33,7 @@ mod mac {
     use hudkata_core::rings;
     use hudkata_core::slide::Edge;
     use hudkata_macos::synth::{self, code};
-    use hudkata_macos::{ax, cg, keywatch, windows};
+    use hudkata_macos::{ax, keywatch, windows};
     use objc2_core_graphics::CGEventFlags;
     use serde_json::{Value, json};
 
@@ -251,51 +251,6 @@ mod mac {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 
-    /// The window the window server lists frontmost at `at`: on the screen, holding the point, not
-    /// wholly clear. Not always the one a press there hits: the Dock's and Notification Center's
-    /// layers over the whole display, and the cursor, are in front of every window, and take no
-    /// clicks (run 53107590679).
-    fn window_at(at: (f64, f64)) -> Option<cg::Listed> {
-        cg::on_screen()
-            .into_iter()
-            .find(|l| l.alpha > 0.0 && l.frame.contains(Rect::new(at.0, at.1, 0.0, 0.0)))
-    }
-
-    /// The window a press at `at` hits, as AppKit answers it: the frontmost window "that would be
-    /// hit by a mouse-down" there (`NSWindow`'s `windowNumberAtPoint:belowWindowWithWindowNumber:`),
-    /// passing over windows that take no clicks; as the window server lists it. None if AppKit names
-    /// none.
-    fn window_hit(at: (f64, f64)) -> Option<cg::Listed> {
-        let mtm = objc2::MainThreadMarker::new()?;
-        // AppKit's screen coordinates grow up from the main display's bottom.
-        let main = hudkata_macos::virtualdisplay::frames().first()?.1;
-        let point = objc2_foundation::NSPoint::new(at.0, main.y + main.h - at.1);
-        let n =
-            objc2_app_kit::NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
-        cg::on_screen()
-            .into_iter()
-            .find(|l| n > 0 && l.number as isize == n)
-    }
-
-    /// A window, for a check's details: its owner, number, level and frame.
-    fn described(l: Option<cg::Listed>) -> Value {
-        l.map_or(Value::Null, |l| {
-            json!({
-                "owner": l.owner_name,
-                "pid": l.owner,
-                "number": l.number,
-                "layer": l.layer,
-                "frame": format!("{:?}", l.frame),
-            })
-        })
-    }
-
-    /// What is at `at`, for a check's details: the window a press there hits ([`window_hit`]), and
-    /// the one the window server lists frontmost ([`window_at`]).
-    fn seen_at(at: (f64, f64)) -> Value {
-        json!({ "hit": described(window_hit(at)), "front": described(window_at(at)) })
-    }
-
     fn id_key(n: usize) {
         synth::key(code::DIGITS[n - 1], NONE);
     }
@@ -473,21 +428,35 @@ mod mac {
             );
         }
 
-        /// Waits for HUD `id`'s tab, at `tab`, to be the window a press on its middle hits
-        /// ([`window_hit`]: HudKata's, at the tab's place and size), before a press on it; whether
-        /// it came. Its frame shown in HudKata's report is HudKata's word, not the system's. Not
-        /// met, the `wait` line says which window a press there hits, and which is listed in front.
+        /// The mouse put on HUD `id`'s tab, at `tab`'s middle, then waited for HudKata's tab to be
+        /// told of a move there (its report's `tabPointer`, one more than before), before a press
+        /// on it; whether it came. The window server routes the mouse's moves as it does its
+        /// presses, past windows that take no clicks (the Dock's and Notification Center's layers
+        /// over the whole display, the cursor), so a press there then reaches the tab; a window
+        /// list doesn't say which window a press reaches, nor does AppKit's
+        /// `windowNumberAtPoint:belowWindowWithWindowNumber:`, which answered none in the test's
+        /// process (runs 53107590679, 53109927187). Its frame shown in HudKata's report is
+        /// HudKata's word, not the system's. Not met, the `wait` line says what the tab was last
+        /// told and where the mouse is.
         fn tab_ready(&self, id: &str, tab: Rect) -> bool {
-            let ours = self.app.as_ref().map(|c| c.id() as i32);
-            let on_top = || {
-                window_hit(mid(tab))
-                    .is_some_and(|l| Some(l.owner) == ours && cg::near(l.frame, tab, 2.0))
-            };
-            let came = poll(CEILING, on_top);
+            let at = mid(tab);
+            let moves = |s: &Value| s["tabPointer"]["moves"].as_u64().unwrap_or(0);
+            let before = moves(&self.state());
+            synth::hover(at);
+            let came = self.until(|r| {
+                let s = r.state();
+                let p = &s["tabPointer"];
+                let there = matches!(
+                    (p["at"][0].as_f64(), p["at"][1].as_f64()),
+                    (Some(x), Some(y)) if (x - at.0).abs() < 1.0 && (y - at.1).abs() < 1.0
+                );
+                moves(&s) > before && p["id"] == id && there
+            });
             if !came {
                 println!(
-                    "wait HUD {id}'s tab to be the window a press at its middle hits: not within {CEILING} s, going on; there is {}",
-                    seen_at(mid(tab)),
+                    "wait HUD {id}'s tab to be told of the mouse at its middle {at:?}: not within {CEILING} s, going on; it was last told {}, the mouse at {:?}",
+                    self.state()["tabPointer"],
+                    synth::mouse_at(),
                 );
             }
             came
@@ -783,10 +752,11 @@ mod mac {
         waited("HUD 1's frame to show", || run.hud("1")["framed"] == true);
         if let Some(w) = frame(text) {
             let tab = frame::frame(w, Edge::Top).tab;
-            run.tab_ready("1", tab);
-            // What the press will reach, and what HudKata then noted, for a drag that changes
-            // nothing (#125: run 53032089299's press reached no tab, and HudKata noted nothing).
-            let under = seen_at(mid(tab));
+            let ready = run.tab_ready("1", tab);
+            // Whether the tab was told of the mouse there, and what HudKata then noted, for a drag
+            // that changes nothing (#125: run 53032089299's press reached no tab, and HudKata noted
+            // nothing).
+            let told = run.state()["tabPointer"].clone();
             synth::drag(mid(tab), (mid(tab).0 + 40.0, mid(tab).1 + 30.0), 12);
             let grown = |a: Rect| {
                 (a.w - (w.w + 80.0)).abs() < 4.0 && (a.h - (w.h + 30.0)).abs() < 4.0 && a.y < 60.0
@@ -801,7 +771,8 @@ mod mac {
                 json!({
                     "before": format!("{w:?}"),
                     "after": format!("{after:?}"),
-                    "pressedOn": under,
+                    "tabReady": ready,
+                    "tabPointer": told,
                     "events": run.state()["events"],
                 }),
             );

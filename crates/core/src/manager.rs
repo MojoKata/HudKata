@@ -324,6 +324,10 @@ pub struct Manager<D: Driver> {
     /// Which of HudKata's own panels holds the keyboard, as the platform last said; none, none.
     keyboard: Option<KeyHolder>,
     hovered: Option<HudId>,
+    /// The last time the mouse moved over a HUD's tab, as its tab's view was told: which HUD's,
+    /// where, and how many such moves in all, for the report.
+    tab_pointer: Option<(HudId, f64, f64)>,
+    tab_pointer_moves: u64,
     remembered: Option<(Pid, WindowRef)>,
     picking: Option<HudId>,
     picker_gen: u64,
@@ -388,6 +392,8 @@ impl<D: Driver> Manager<D> {
             mode_waits: false,
             keyboard: None,
             hovered: None,
+            tab_pointer: None,
+            tab_pointer_moves: 0,
             remembered: None,
             picking: None,
             picker_gen: 0,
@@ -569,6 +575,13 @@ impl<D: Driver> Manager<D> {
             // HudKata started (R5.2): true, HUDs' windows are withdrawn; none, not known.
             "parkedInView": self.driver.parked_in_view(),
             "hovered": self.hovered.map(|h| h.to_string()),
+            // The last mouse move a HUD's tab was told of: a press there reaches that tab, as
+            // the system routes the mouse's presses as it does its moves.
+            "tabPointer": self.tab_pointer.map(|(id, x, y)| serde_json::json!({
+                "id": id.to_string(),
+                "at": [x, y],
+                "moves": self.tab_pointer_moves,
+            })),
             "hint": self.hovered.and_then(|h| self.index(h)).map(|i| self.hud_line(&self.huds[i])),
             "picking": self.picking.map(|p| p.to_string()),
             "pickerAt": self.picking.and(self.picker_at).map(|(x, y)| vec![x, y]),
@@ -839,6 +852,10 @@ impl<D: Driver> Manager<D> {
             // Noted, as the tab's press is, so a press meant for the tab that a strip took says so
             // (#125: a drag on the tab that reached no tab, and nothing to tell where it went).
             Event::FramePressed(id) => self.note(format!("HUD {id}'s frame pressed, off its tab")),
+            Event::TabPointer(id, x, y) => {
+                self.tab_pointer = Some((id, x, y));
+                self.tab_pointer_moves += 1;
+            }
             Event::Chose(c) => {
                 self.input_elsewhere("a menu's choice");
                 self.chose(c)
