@@ -30,6 +30,7 @@ mod mac {
 
     use hudkata_core::frame;
     use hudkata_core::geometry::Rect;
+    use hudkata_core::prefix;
     use hudkata_core::rings;
     use hudkata_core::slide::Edge;
     use hudkata_macos::synth::{self, code};
@@ -48,6 +49,8 @@ mod mac {
         app: Option<Child>,
         passed: bool,
         seen: Vec<Value>,
+        /// Whether the test's own tap of the modifiers runs (`keywatch`).
+        tapped: bool,
     }
 
     fn pid_of(name: &str) -> Option<i32> {
@@ -251,6 +254,38 @@ mod mac {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 
+    /// The modifier changes in `lines` ("cmd at 406181 ms", as the test's tap and HudKata's report's
+    /// `keys` have them) from `sent` on: which were held, and when (ms since the system started).
+    fn changes<S: AsRef<str>>(lines: &[S], sent: u64) -> Vec<(String, u64)> {
+        lines
+            .iter()
+            .filter_map(|l| {
+                let (held, at) = l.as_ref().rsplit_once(" at ")?;
+                let at: u64 = at.trim_end_matches(" ms").parse().ok()?;
+                (at >= sent).then(|| (held.to_string(), at))
+            })
+            .collect()
+    }
+
+    /// Whether the first four of `changes` are the prefix's taps: Cmd down and up twice, each tap
+    /// held no longer than [`prefix::TAP`], the second begun within [`prefix::BETWEEN`] of the
+    /// first's release. None until there are four.
+    fn passed_as_prefix(changes: &[(String, u64)]) -> Option<bool> {
+        let within = |from: u64, to: u64, limit: Duration| {
+            Duration::from_millis(to.saturating_sub(from)) <= limit
+        };
+        Some(match changes.get(..4)? {
+            [(a, d1), (b, u1), (c, d2), (e, u2)]
+                if a == "cmd" && b == "none" && c == "cmd" && e == "none" =>
+            {
+                within(*d1, *u1, prefix::TAP)
+                    && within(*u1, *d2, prefix::BETWEEN)
+                    && within(*d2, *u2, prefix::TAP)
+            }
+            _ => false,
+        })
+    }
+
     fn id_key(n: usize) {
         synth::key(code::DIGITS[n - 1], NONE);
     }
@@ -403,15 +438,54 @@ mod mac {
         }
 
         /// The prefix, then HUD mode open with its HUD window holding the keyboard, waited for,
-        /// before a key HUD mode reads; whether both came.
+        /// before a key HUD mode reads; whether both came. A prefix the system passed on at a pace
+        /// that isn't a prefix's, by the test's own tap ([`passed_as_prefix`]), is sent again, up
+        /// to the ceiling, once HudKata has been given all four changes and opened nothing: it
+        /// never reached HudKata as a prefix. In the Intel VM, Dec 31, the system held the first
+        /// tap's release back 335 ms, then passed the rest on 2 ms apart (run 52905051751; run
+        /// 52908901933 the same, twice, one 255 ms), and HudKata, given the same times, rightly
+        /// opened nothing. A prefix passed on as one, HUD mode not opening, is HudKata's to answer
+        /// for: it is not sent again.
         fn mode(&self) -> bool {
-            let sent = keywatch::uptime_ms();
-            synth::prefix();
-            let came = self.keyed("hudWindow", |r| r.state()["modeOpen"] == true);
-            if !came {
-                self.probe_prefix(sent);
+            let end = Instant::now() + Duration::from_secs_f64(CEILING);
+            loop {
+                let sent = keywatch::uptime_ms();
+                synth::prefix();
+                let opened = || {
+                    let s = self.state();
+                    s["keyboard"] == "hudWindow" && s["modeOpen"] == true
+                };
+                let tap = || passed_as_prefix(&changes(&keywatch::since(sent), sent));
+                // HudKata given all four, as its report's `keys` has them: it has judged them.
+                let judged = || {
+                    let keys: Vec<String> = self.state()["keys"]
+                        .as_array()
+                        .map(|k| {
+                            k.iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    // A few ms' slack: HudKata's times are the events' own, rounded down.
+                    changes(&keys, sent.saturating_sub(20)).len() >= 4
+                };
+                let broken = self.tapped
+                    && poll(CEILING, || opened() || (tap().is_some() && judged()))
+                    && tap() == Some(false)
+                    && !opened();
+                if broken && Instant::now() < end {
+                    println!(
+                        "probe: the system passed the prefix sent at {sent} ms on as {:?}, not a prefix's taps; sent again",
+                        keywatch::since(sent),
+                    );
+                    continue;
+                }
+                let came = self.keyed("hudWindow", |r| r.state()["modeOpen"] == true);
+                if !came {
+                    self.probe_prefix(sent);
+                }
+                return came;
             }
-            came
         }
 
         /// What became of a prefix sent at `sent` (ms since the system started) that opened no HUD
@@ -426,6 +500,40 @@ mod mac {
                 self.state()["keys"],
                 keyboard_seen(),
             );
+        }
+
+        /// The mouse put on HUD `id`'s tab, at `tab`'s middle, then waited for HudKata's tab to be
+        /// told of a move there (its report's `tabPointer`, one more than before), before a press
+        /// on it; whether it came. The window server routes the mouse's moves as it does its
+        /// presses, past windows that take no clicks (the Dock's and Notification Center's layers
+        /// over the whole display, the cursor), so a press there then reaches the tab; a window
+        /// list doesn't say which window a press reaches, nor does AppKit's
+        /// `windowNumberAtPoint:belowWindowWithWindowNumber:`, which answered none in the test's
+        /// process (runs 53107590679, 53109927187). Its frame shown in HudKata's report is
+        /// HudKata's word, not the system's. Not met, the `wait` line says what the tab was last
+        /// told and where the mouse is.
+        fn tab_ready(&self, id: &str, tab: Rect) -> bool {
+            let at = mid(tab);
+            let moves = |s: &Value| s["tabPointer"]["moves"].as_u64().unwrap_or(0);
+            let before = moves(&self.state());
+            synth::hover(at);
+            let came = self.until(|r| {
+                let s = r.state();
+                let p = &s["tabPointer"];
+                let there = matches!(
+                    (p["at"][0].as_f64(), p["at"][1].as_f64()),
+                    (Some(x), Some(y)) if (x - at.0).abs() < 1.0 && (y - at.1).abs() < 1.0
+                );
+                moves(&s) > before && p["id"] == id && there
+            });
+            if !came {
+                println!(
+                    "wait HUD {id}'s tab to be told of the mouse at its middle {at:?}: not within {CEILING} s, going on; it was last told {}, the mouse at {:?}",
+                    self.state()["tabPointer"],
+                    synth::mouse_at(),
+                );
+            }
+            came
         }
 
         /// HUD `n` in or out by its id in HUD mode; whether it came to be `shown`.
@@ -495,15 +603,16 @@ mod mac {
         let dir = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "results".into()));
         std::fs::create_dir_all(&dir).expect("the results folder");
         let dir = std::fs::canonicalize(&dir).expect("the results folder");
+        // The test's own tap of the modifiers, for a prefix HudKata doesn't see (`mode`).
+        let tapped = keywatch::start();
         let mut run = Run {
             report: dir.join("report.json"),
             dir: dir.clone(),
             app: None,
             passed: true,
             seen: Vec::new(),
+            tapped: tapped.is_some(),
         };
-        // The test's own tap of the modifiers, for a prefix HudKata doesn't see (`mode`).
-        let tapped = keywatch::start();
         println!(
             "the test's tap of the modifiers: {}",
             tapped.unwrap_or("none given")
@@ -712,11 +821,17 @@ mod mac {
         );
 
         // R2.6, R4.9: the tab resizes it, centered on its edge; its own right edge doesn't.
-        // Its frame there to grab: HUD 1 arrived, its frame drawn.
+        // Its frame there to grab: HUD 1 arrived, its frame drawn, and its tab the window a press
+        // there reaches.
         run.settle();
         waited("HUD 1's frame to show", || run.hud("1")["framed"] == true);
         if let Some(w) = frame(text) {
             let tab = frame::frame(w, Edge::Top).tab;
+            let ready = run.tab_ready("1", tab);
+            // Whether the tab was told of the mouse there, and what HudKata then noted, for a drag
+            // that changes nothing (#125: run 53032089299's press reached no tab, and HudKata noted
+            // nothing).
+            let told = run.state()["tabPointer"].clone();
             synth::drag(mid(tab), (mid(tab).0 + 40.0, mid(tab).1 + 30.0), 12);
             let grown = |a: Rect| {
                 (a.w - (w.w + 80.0)).abs() < 4.0 && (a.h - (w.h + 30.0)).abs() < 4.0 && a.y < 60.0
@@ -728,7 +843,13 @@ mod mac {
             run.check(
                 "the tab resizes it, both ways along its edge",
                 grew && centered,
-                json!({ "before": format!("{w:?}"), "after": format!("{after:?}") }),
+                json!({
+                    "before": format!("{w:?}"),
+                    "after": format!("{after:?}"),
+                    "tabReady": ready,
+                    "tabPointer": told,
+                    "events": run.state()["events"],
+                }),
             );
             let w = after.unwrap_or(w);
             synth::drag(
@@ -762,17 +883,23 @@ mod mac {
         // R4.9: a click on its tab pins it: the focus leaving, it stays; a click again, it slides out.
         if let Some(w) = frame(text) {
             let tab = frame::frame(w, Edge::Top).tab;
+            run.tab_ready("1", tab);
             synth::click(mid(tab));
             let pinned = run.until(|r| r.hud("1")["pinned"] == true);
             activate("Finder");
             // A "nothing happens" check: it watches 1.5 s, the focus gone, for HUD 1 sliding out.
             watch(1500);
             let stays = run.shown("1") == Some(true);
+            // A2.11: a click isn't a drag, the window's size untouched (run 53107590679: the drag
+            // before it, done again at its release, grew it 80 × 30, and the next click missed the
+            // tab).
+            let kept = frame(text).is_some_and(|f| near(f, w));
             run.check(
-                "a click on its tab pins it; it stays as the focus leaves",
-                pinned && stays,
-                run.hud("1"),
+                "a click on its tab pins it, at its size; it stays as the focus leaves",
+                pinned && stays && kept,
+                json!({ "hud": run.hud("1"), "before": format!("{w:?}"), "window": format!("{:?}", frame(text)) }),
             );
+            run.tab_ready("1", tab);
             synth::click(mid(tab));
             let unpinned =
                 run.until(|r| r.hud("1")["pinned"] == false && r.shown("1") == Some(false));
@@ -1017,7 +1144,9 @@ mod mac {
             run.press_id(2, true);
         }
         if let Some(w) = rect(&run.hud("2")["frame"]) {
-            synth::click(mid(frame::frame(w, Edge::Bottom).tab));
+            let tab = frame::frame(w, Edge::Bottom).tab;
+            run.tab_ready("2", tab);
+            synth::click(mid(tab));
         }
         let pinned = run.until(|r| r.hud("2")["pinned"] == true);
         run.check("HUD 2 pinned by its tab", pinned, run.hud("2"));
