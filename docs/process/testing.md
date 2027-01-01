@@ -105,10 +105,12 @@ in its area. Example tests stay for the cases a requirement names.
 ## Requirements
 
 A test that shows a requirement says so in its doc comment's first line, before a colon:
-`/// R4.6: reversing goes back from where it is.` (several: `/// R4.2, R4.4: ...`).
+`/// R4.6: reversing goes back from where it is.` (several: `/// R4.2, R4.4: ...`). The line may
+also name the architecture the test relies on, by its ids in `docs/architecture/`:
+`/// R5.2, A4.1: ...`. Those count for no requirement, and a line of them alone names none.
 `tests/requirements-built.txt` lists the items whose code is built, and a change that builds one,
 whole or in part, adds it. `scripts/requirements.py` lists each built item no test names, and each
-id a test names that no requirement has; `ci` prints it, and it fails nothing.
+requirement id a test names that no requirement has; `ci` prints it, and it fails nothing.
 
 ## Mutation testing
 
