@@ -97,6 +97,8 @@ pub struct Fake {
     next_picture: u64,
     /// The overlay's pictures that show, by their layers (R4.10).
     pub overlays: BTreeMap<LayerRef, PictureRef>,
+    /// The display each picture was shown in the overlay of, by its key, in turn (R6.2).
+    pub overlay_displays: Vec<String>,
     /// A window over every display, or a display captured: nothing of HudKata's shows (R6.4).
     pub covered: bool,
     /// Whether the user can be taken to a HUD's Space, away from an app in full screen (R6.4).
@@ -739,7 +741,7 @@ impl Driver for Fake {
     fn overlay_show(
         &mut self,
         layer: LayerRef,
-        _display: &Display,
+        display: &Display,
         p: PictureRef,
         _window_in: Rect,
         at: Rect,
@@ -751,6 +753,7 @@ impl Driver for Fake {
             "overlay {} at {at:?} {start:?} shadow {shadow}",
             p.0
         ));
+        self.overlay_displays.push(display.key.clone());
         self.overlays.insert(layer, p);
     }
     fn overlay_shadow(&mut self, layer: LayerRef, on: bool) {

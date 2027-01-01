@@ -995,6 +995,62 @@ fn each_hud_keeps_its_own_display() {
     assert_eq!(frame(&m, note).x, 1780.0, "back");
 }
 
+/// R6.2, R4.2.1: a HUD on the edge its display shares with another slides in its own display's
+/// overlay, out and in: the driver draws each display's overlay on it alone (on Linux, X shows no
+/// part of a picture past its overlay's window, the display's frame), and the path past that edge
+/// runs onto the display beside it, so that overlay is what keeps the slide off it.
+#[test]
+fn a_slide_at_a_shared_edge_is_drawn_in_its_own_displays_overlay() {
+    let (mut m, note, _) = setup();
+    let right = Display {
+        key: "right".into(),
+        name: "Studio".into(),
+        frame: Rect::new(1440.0, 0.0, 1280.0, 800.0),
+        usable: Rect::new(1440.0, 25.0, 1280.0, 775.0),
+        scale: 2.0,
+    };
+    m.driver_mut().displays.push(right.clone());
+    m.driver_mut().win_mut(note).w.frame = Rect::new(1500.0, 100.0, 600.0, 400.0);
+    bind(&mut m);
+    wait(&mut m, 700);
+    press(&mut m, Key::Left);
+    wait(&mut m, 700);
+    let h = hud(&m, '1');
+    assert!(h.shown && h.edge == Edge::Left && h.display == "right");
+    let shown = frame(&m, note);
+    assert_eq!(
+        shown.x, 1440.0,
+        "on the left edge, the one the displays share"
+    );
+    m.driver_mut().overlay_displays.clear();
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    press(&mut m, Key::Char('1'));
+    wait(&mut m, 700);
+    assert!(hud(&m, '1').shown);
+    assert_eq!(
+        m.driver().overlay_displays,
+        ["right", "right"],
+        "out and in, each in the right display's overlay"
+    );
+    let calls = &m.driver().calls;
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("slide Out") && c.ends_with("beyond Some(Left)"))
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("overlay") && c.contains("Beyond(Left)"))
+    );
+    // Past its display's left edge, the picture is wholly on the main display: only the right
+    // display's overlay keeps it from showing there.
+    let beyond = Edge::Left.beyond(shown, right.usable);
+    assert!(beyond.x + beyond.w <= right.frame.x);
+    assert!(m.driver().displays[0].frame.intersects(beyond));
+}
+
 /// A second display, right of the main one, with HUD 1 bound on it and parked in its corner:
 /// the display, and the HUD's window.
 fn parked_on_a_second_display(m: &mut Manager<Fake>, note: WindowRef) -> Display {
