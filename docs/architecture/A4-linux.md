@@ -122,7 +122,13 @@ slide.
     did once the Settings window had come and gone (CI, Dec 31). As a safety net the core puts the
     window at its frame should it be elsewhere, once mapped and again once it has the focus and is
     in view, before the picture goes, as Muffin moved one a moment after (the driver logs where a
-    window mapped back landed when that isn't where it was asked to). Its frame, which its window manager destroys as it lets it go, is no longer watched
+    window mapped back landed when that isn't where it was asked to). Muffin also moved one after
+    both looks, while the core was still busy, when a watched window's moves were dropped as
+    HudKata's own (CI, Dec 31). So the driver keeps each window's frame as HudKata last left it
+    (after its own move or resize, and as it's mapped back), marks a watched window that moves
+    while the core is busy, or is mapped back, and once the core is done reports moved each marked
+    one that isn't as HudKata left it: the core puts it back on its edge (R2.6), as for any move
+    the system makes. No move is lost, and HudKata's own aren't taken for another's. Its frame, which its window manager destroys as it lets it go, is no longer watched
     (nor redirected, under Openbox), and the client is watched for its closing; the core is told it
     is where a parked window would be, past every display; no window manager lists it, so it isn't
     asked to leave the taskbar. A window moved back from past the display (KWin, xfwm4) keeps its

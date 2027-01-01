@@ -5693,6 +5693,44 @@ fn a_window_moved_once_mapped_back_is_put_at_its_frame_again() {
     assert_eq!(moved, 2, "{:?}", m.events);
 }
 
+/// R2.6, R5.3: a window the window manager moves after it's mapped back and the slide in is done
+/// (Muffin, as the Linux driver reports it once HudKata isn't busy) is put back on its edge: after
+/// a fade in, and after a fade out turned back.
+#[test]
+fn a_window_moved_after_its_slide_in_is_redocked() {
+    let (mut m, note, _) = keeping();
+    m.driver_mut().parked_in_view = Some(true);
+    m.set_fade(Duration::from_millis(1000));
+    m.handle(Event::ReduceMotion(true));
+    bind(&mut m);
+    let docked = frame(&m, note);
+    let moved_after = |m: &mut Manager<Fake>| {
+        m.driver_mut().win_mut(note).w.frame.y = 197.0;
+        m.handle(Event::Moved(note));
+        m.handle(Event::Resized(note));
+        wait(m, 700);
+        assert_eq!(frame(m, note), docked, "{:?}", m.events);
+    };
+    press(&mut m, Key::Char('1'));
+    press(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    moved_after(&mut m);
+    // Turned back as it fades out, withdrawn already.
+    prefix(&mut m);
+    key_only(&mut m, Key::Char('1'));
+    m.driver_mut().now += ms(200);
+    prefix(&mut m);
+    key(&mut m, Key::Char('1'));
+    assert!(hud(&m, '1').shown);
+    moved_after(&mut m);
+    let redocked = m
+        .events
+        .iter()
+        .filter(|e| e.starts_with("HUD 1: redocked at"))
+        .count();
+    assert_eq!(redocked, 2, "{:?}", m.events);
+}
+
 /// R5.2: a withdrawn window its app maps again, that can't be withdrawn again, is noted so.
 #[test]
 fn a_window_mapped_again_that_cant_be_withdrawn_again_is_noted() {

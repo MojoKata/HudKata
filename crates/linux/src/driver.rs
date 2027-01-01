@@ -1,7 +1,9 @@
 //! The core's driver on Linux, X11 (A4.1): the [`Driver`] trait over the pieces of this crate, and
 //! the events X tells HudKata, translated for the core ([`LinuxDriver::translate`]). Events and timers
 //! wait in a queue of their own ([`post`], [`due`]): what's posted while the core handles one waits its
-//! turn, but a watched window's moves and resizes, HudKata's own doing then, are dropped, as on the Mac.
+//! turn, but a watched window's moves and resizes, HudKata's own doing then, aren't posted as they
+//! come: once the core is done, one whose frame isn't as HudKata left it is reported moved
+//! ([`LinuxDriver::after_busy`]), so a move the window manager made meanwhile is never lost.
 //! Each HUD's picture moves in an overlay of its own, a frame at a time as the event loop runs
 //! ([`LinuxDriver::step_slides`]), so several move at once and nothing waits on one (R4.10).
 //!
@@ -293,6 +295,12 @@ pub struct LinuxDriver {
     /// The X time of the latest event that carries one, the user's input among them: a window
     /// mapped back takes it as its user time (A4.1).
     latest_time: u32,
+    /// Each window's frame as HudKata last left it (pixels): after its own move or resize, and as
+    /// it's mapped back. A move of a watched window that differs from it isn't HudKata's.
+    known: HashMap<XWindow, Rect>,
+    /// The watched windows that moved while the core was busy, or were mapped back then (whose new
+    /// frame's first moves may come before it's watched): looked at once it isn't.
+    moved_while_busy: std::collections::HashSet<WindowRef>,
     /// Whether the window manager keeps a parked window in view (R5.2), found with a window of
     /// HudKata's own as it started ([`crate::withdraw::parked_in_view`]), and the window manager's
     /// check window it was found under, to find it again when that changes.
@@ -396,6 +404,8 @@ impl LinuxDriver {
             withdrawn: HashMap::new(),
             mapping_back: None,
             latest_time: 0,
+            known: HashMap::new(),
+            moved_while_busy: Default::default(),
             parked_in_view: None,
             wm_check: None,
             pictures: HashMap::new(),
@@ -1060,7 +1070,10 @@ impl LinuxDriver {
                 let Some(w) = self.watched.get(&c.window).copied() else {
                     return vec![];
                 };
+                // While the core is busy, likely HudKata's own doing: looked at once it isn't
+                // ([`Self::after_busy`]), never lost.
                 if BUSY.with(|b| b.get()) {
+                    self.moved_while_busy.insert(w);
                     return vec![];
                 }
                 vec![Event::Moved(w), Event::Resized(w)]
@@ -1326,6 +1339,37 @@ impl LinuxDriver {
             .iter()
             .find(|(_, p)| p.window == w)
             .map(|(id, _)| *id)
+    }
+
+    /// The core no longer busy ([`set_busy`]): each watched window that moved meanwhile, or was
+    /// mapped back, and whose frame isn't now as HudKata last left it, reported moved, as the system
+    /// moved it (R2.6, R5.2): the core puts it back. So no move is lost, though the core was busy
+    /// when it came (Muffin moves a window it has mapped back a moment after), and HudKata's own
+    /// aren't taken for another's.
+    pub fn after_busy(&mut self) {
+        for w in std::mem::take(&mut self.moved_while_busy) {
+            let Some(c) = self.client(w) else { continue };
+            let Some(now) = self.x.frame(c) else { continue };
+            let known = self.known.get(&c).copied();
+            if known.is_some_and(|k| crate::withdraw::near(k, now)) {
+                continue;
+            }
+            println!(
+                "HudKata: {c} moved while HudKata was busy, to {:?}, from {:?}: reported",
+                [now.x, now.y, now.w, now.h],
+                known.map(|k| [k.x, k.y, k.w, k.h])
+            );
+            self.known.insert(c, now);
+            post(Event::Moved(w));
+            post(Event::Resized(w));
+        }
+    }
+
+    /// The frame `c` has now, as HudKata leaves it ([`Self::known`]).
+    fn left_at(&mut self, c: XWindow) {
+        if let Some(f) = self.x.frame(c) {
+            self.known.insert(c, f);
+        }
     }
 
     /// Whether client `c`, not in the window manager's list, is withdrawn (A4.1): by this HudKata,
@@ -1766,6 +1810,10 @@ impl Driver for LinuxDriver {
                 self.watch(w);
             }
         }
+        // As HudKata leaves it, and looked at again once the core isn't busy: a window manager may
+        // place it its own way a moment after (Muffin), before its new frame is watched, or after.
+        self.left_at(c);
+        self.moved_while_busy.insert(w);
         withdraw::managed(&self.x, c)
     }
     fn app_name(&self, app: Pid) -> Option<String> {
@@ -1933,6 +1981,7 @@ impl Driver for LinuxDriver {
             let (x, y) = (self.scale.pixels(x).round(), self.scale.pixels(y).round());
             let _ = self.x.move_to(c, x as i32, y as i32);
             self.applied(c, |f| (f.x - x).abs() <= 1.0 && (f.y - y).abs() <= 1.0);
+            self.left_at(c);
         }
     }
     fn set_size(&mut self, w: WindowRef, width: f64, height: f64) {
@@ -1945,6 +1994,7 @@ impl Driver for LinuxDriver {
             self.applied(c, |f| {
                 (f.w - width).abs() <= 1.0 && (f.h - height).abs() <= 1.0
             });
+            self.left_at(c);
         }
     }
     fn set_minimized(&mut self, w: WindowRef, minimized: bool) {
