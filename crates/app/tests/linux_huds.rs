@@ -252,9 +252,50 @@ mod linux {
         false
     }
 
+    /// Where to click the Settings window `w`'s control `name` ([`control_at`]), once a click there
+    /// lands on `w` ([`landing`]).
+    fn control(
+        x: &X,
+        w: Window,
+        dir: &Path,
+        name: &str,
+        from_left: Option<f64>,
+    ) -> Option<(f64, f64)> {
+        landing(x, w, || control_at(x, w, dir, name, from_left))
+    }
+
+    /// Waits until a click at the spot `at` gives, worked out from where the Settings window `w` is
+    /// then, lands on `w`: `w` shown, and its frame the top-level window under the spot. The spot, or
+    /// none at the ceiling. A window listed in `_NET_CLIENT_LIST` isn't yet where it will be: Muffin
+    /// lists it as it manages it, and places and maps it only as it first shows it, later; and the
+    /// window's report, which lists its controls' places, comes before either, as eframe draws its
+    /// first frame before it maps the window. A spot worked out in between lands where the window
+    /// isn't, and the click is lost.
+    fn landing(x: &X, w: Window, mut at: impl FnMut() -> Option<(f64, f64)>) -> Option<(f64, f64)> {
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let end = Instant::now() + CEILING;
+        while Instant::now() < end {
+            if x.viewable(w)
+                && let (Some(spot), Some(top)) = (at(), x.top_level(w))
+            {
+                let under = x
+                    .conn
+                    .translate_coordinates(x.root, x.root, spot.0 as i16, spot.1 as i16)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .map(|r| r.child);
+                if under == Some(top) {
+                    return Some(spot);
+                }
+            }
+            sleep(100);
+        }
+        None
+    }
+
     /// Where the Settings window `w`'s control `name` is on the screen, as it reports it: its middle,
     /// moved by `dx` pixels from its left edge's middle if given.
-    fn control(
+    fn control_at(
         x: &X,
         w: Window,
         dir: &Path,
@@ -299,8 +340,14 @@ mod linux {
         Some([p.pixels[k + 2], p.pixels[k + 1], p.pixels[k]])
     }
 
-    /// The Settings window's button `n` from the right (0, Save; 1, Discard): where to click it.
+    /// The Settings window's button `n` from the right (0, Save; 1, Discard): where to click it, once
+    /// a click there lands on `w` ([`landing`]).
     fn settings_button(x: &X, w: Window, n: f64) -> Option<(f64, f64)> {
+        landing(x, w, || button_at(x, w, n))
+    }
+
+    /// Where the Settings window's button `n` from the right is on the screen.
+    fn button_at(x: &X, w: Window, n: f64) -> Option<(f64, f64)> {
         let (wx, wy, ww, wh) = client_rect(x, w)?;
         let (bw, bh, margin, gap) = (84.0, 28.0, 12.0, 8.0);
         Some((
@@ -1121,9 +1168,13 @@ mod linux {
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
         let window = settings_windows(&x).first().copied();
         let mut changed = false;
+        // Where the click on Reduce motion went, and the window's own area then: none, if no spot
+        // landed on the window by the ceiling.
+        let mut clicked = None;
         if let Some(s) = window {
             let _ = shows_until(&dir, |v| v["places"]["reduceMotion"].is_array());
             if let Some(at) = control(&x, s, &dir, "reduceMotion", Some(8.0)) {
+                clicked = Some((at, client_rect(&x, s)));
                 click(&x, at);
             }
             changed = shows_until(&dir, |v| v["unsaved"] == true);
@@ -1136,7 +1187,7 @@ mod linux {
         run.check(
             "a change made, Discard closes it, nothing written",
             opened && changed && gone && !dir.join("settings.json").exists(),
-            json!({ "opened": opened, "changed": changed, "closed": gone, "settings": dir.join("settings.json").exists(), "shows": shows(&dir) }),
+            json!({ "opened": opened, "clicked": clicked, "changed": changed, "closed": gone, "settings": dir.join("settings.json").exists(), "shows": shows(&dir) }),
         );
         let _ = std::fs::remove_file(dir.join("settings-report.json"));
         let opened = center.is_some_and(|at| choose_settings(&x, at)) && settings_count(&x, 1);
