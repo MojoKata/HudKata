@@ -13,7 +13,8 @@
 # 1080, room for two displays of 1920 x 1080 side by side, one screen until a test lays them out as a
 # VNC viewer does (crates/app/tests/linux_huds.rs; #128): each screen an output of RandR's, with a
 # CRTC, as a desktop's displays are. Its VNC port, 5900 and the display's number, is on the loopback
-# only, with no password.
+# only, with no password. The session's X server is its own: one that can't start (another X server
+# holds the display) is an error, never that other server, and it's stopped as the session ends.
 #
 # The packages it needs are scripts/linux-packages.txt: CI's Ubuntu 22.04 runner installs them, and
 # tests/linux/Dockerfile's image has them (scripts/linux.sh runs this in it).
@@ -23,26 +24,36 @@ LOGS=${HUDKATA_LINUX_LOGS:-linux-logs}
 mkdir -p "$LOGS"
 DISPLAY_NUMBER=${HUDKATA_DISPLAY:-99}
 export DISPLAY=":$DISPLAY_NUMBER"
+# It says itself when it takes connections (-displayfd: it writes its display's number to fd 3).
+READY="$LOGS/xvfb.ready"
+rm -f "$READY"
 case ${HUDKATA_XSERVER:-xvfb} in
 xvfb)
-    Xvfb "$DISPLAY" -screen 0 1920x1080x24 +extension Composite +extension RANDR -nolisten tcp \
-        >"$LOGS/xvfb.log" 2>&1 &
+    Xvfb "$DISPLAY" -displayfd 3 -screen 0 1920x1080x24 +extension Composite +extension RANDR \
+        -nolisten tcp 3>"$READY" >"$LOGS/xvfb.log" 2>&1 &
     ;;
 xvnc)
     XVNC=$(command -v Xtigervnc || command -v Xvnc) ||
         { echo "linux-session.sh: no Xvnc (tigervnc-standalone-server)" >&2; exit 1; }
-    "$XVNC" "$DISPLAY" -geometry 3840x1080 -depth 24 -SecurityTypes=None -localhost=1 \
+    "$XVNC" "$DISPLAY" -displayfd 3 -geometry 3840x1080 -depth 24 -SecurityTypes=None -localhost=1 \
         -rfbport=$((5900 + DISPLAY_NUMBER)) +extension Composite +extension RANDR -nolisten tcp \
-        >"$LOGS/xvfb.log" 2>&1 &
+        3>"$READY" >"$LOGS/xvfb.log" 2>&1 &
     ;;
 *) echo "linux-session.sh: HUDKATA_XSERVER is xvfb or xvnc, not $HUDKATA_XSERVER" >&2; exit 2 ;;
 esac
 xvfb=$!
-cleanup() { kill "$xvfb" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
-# Up when it answers (each wait has a deadline: docs/process/testing.md, "The rules").
+# Whether it runs: there, and not ended waiting to be reaped (a zombie still answers kill -0).
+running() { [ -r "/proc/$xvfb/stat" ] && ! grep -q '^[0-9]* ([^)]*) [ZX]' "/proc/$xvfb/stat"; }
+cleanup() { kill "$xvfb" 2>/dev/null || true; wait "$xvfb" 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Up when it says so (each wait has a deadline: docs/process/testing.md, "The rules"). Only this
+# X server writes that file, so a server left on the display by another session is never taken for it;
+# this one then ends as it starts, on the display's lock, and that's the error.
 i=0
-until xdpyinfo >/dev/null 2>&1; do
+until [ -s "$READY" ]; do
+    running || { echo "linux-session.sh: the X server ended as it started" >&2; cat "$LOGS/xvfb.log" >&2; exit 1; }
     i=$((i + 1)); [ $i -le 100 ] || { echo "linux-session.sh: the X server didn't start" >&2; cat "$LOGS/xvfb.log" >&2; exit 1; }
     sleep 0.1
 done
@@ -64,8 +75,11 @@ if [ "$SCALE" != 1 ]; then
     export HUDKATA_DPI="$dpi"
 fi
 # The window manager, in a D-Bus session of its own, with the command; up when it names itself the
-# window manager (_NET_SUPPORTING_WM_CHECK, which EWMH has every one of them set).
-exec dbus-run-session -- sh -c '
+# window manager (_NET_SUPPORTING_WM_CHECK, which EWMH has every one of them set). Run as a child, not
+# exec'd, so the trap stops Xvfb once it ends: exec'd, no trap ran, and on CI's runner, where no
+# container ends with the session, every later session ran on the first one's Xvfb.
+status=0
+dbus-run-session -- sh -c '
     LOGS=$1 WM=$2; shift 2
     case $WM in
     kwin) KWIN_COMPOSE=O2 kwin_x11 --replace >"$LOGS/kwin.log" 2>&1 & ;;
@@ -91,4 +105,5 @@ exec dbus-run-session -- sh -c '
         fi
     fi
     "$@"
-' linux-session "$LOGS" "$WM" "$@"
+' linux-session "$LOGS" "$WM" "$@" || status=$?
+exit "$status"

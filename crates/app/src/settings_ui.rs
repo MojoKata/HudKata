@@ -38,6 +38,7 @@ use hudkata_core::store::{self, SavedHud};
 
 use crate::login::{self, Login};
 use crate::paths;
+use crate::permissions::Permission;
 
 const NAVY: Color32 = Color32::from_rgb(0x19, 0x21, 0x37);
 const DEEP: Color32 = Color32::from_rgb(0x10, 0x15, 0x26);
@@ -198,34 +199,32 @@ fn secure_input() -> bool {
     false
 }
 
-/// A permission HudKata uses (R8.1): its name, whether it has it, and its place in System Settings.
-struct Permission {
-    name: &'static str,
+/// A permission HudKata uses (R8.1), whose name and place in System Settings are its own, and
+/// whether it has it.
+struct PermissionState {
+    which: Permission,
     granted: bool,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pane: &'static str,
 }
 
 /// The permissions HudKata uses on this platform, read now: on macOS, Accessibility and Screen
 /// Recording (R8.1); elsewhere none.
 #[cfg(target_os = "macos")]
-fn permissions() -> Vec<Permission> {
-    vec![
-        Permission {
-            name: "Accessibility",
-            granted: hudkata_macos::ax::trusted(),
-            pane: "Privacy_Accessibility",
-        },
-        Permission {
-            name: "Screen Recording",
-            granted: objc2_core_graphics::CGPreflightScreenCaptureAccess(),
-            pane: "Privacy_ScreenCapture",
-        },
-    ]
+fn permissions() -> Vec<PermissionState> {
+    let granted = crate::permissions::Granted {
+        accessibility: hudkata_macos::ax::trusted(),
+        screen_recording: objc2_core_graphics::CGPreflightScreenCaptureAccess(),
+    };
+    Permission::ALL
+        .into_iter()
+        .map(|which| PermissionState {
+            which,
+            granted: granted.has(which),
+        })
+        .collect()
 }
 
 #[cfg(not(target_os = "macos"))]
-fn permissions() -> Vec<Permission> {
+fn permissions() -> Vec<PermissionState> {
     Vec::new()
 }
 
@@ -598,7 +597,7 @@ struct Window {
     hovered: Option<HudId>,
     opened: Instant,
     secure_input: bool,
-    permissions: Vec<Permission>,
+    permissions: Vec<PermissionState>,
     permissions_read: Instant,
     report: Option<std::path::PathBuf>,
     reported: String,
@@ -827,16 +826,19 @@ impl Window {
             .spacing([16.0, 8.0])
             .show(ui, |ui| {
                 for p in &self.permissions {
-                    ui.label(p.name);
+                    ui.label(p.which.name());
                     let (dot, said) = if p.granted {
                         (Color32::from_rgb(64, 190, 100), "Allowed")
                     } else {
                         (Color32::from_rgb(220, 80, 70), "Not allowed")
                     };
                     ui.label(RichText::new(format!("● {said}")).color(dot));
-                    if ui.button(format!("Open {} settings", p.name)).clicked() {
+                    if ui
+                        .button(format!("Open {} settings", p.which.name()))
+                        .clicked()
+                    {
                         #[cfg(target_os = "macos")]
-                        crate::mac::open_privacy(p.pane);
+                        crate::mac::open_privacy(p.which);
                     }
                     ui.end_row();
                 }
@@ -1163,8 +1165,9 @@ impl Window {
         });
     }
 
-    /// What it shows, for the end-to-end tests, written when it changes: in pixels.
-    fn write_report(&mut self, ppp: f32) {
+    /// What it shows, for the end-to-end tests, written when it changes: in pixels. `discard_on`:
+    /// whether this pass drew Discard on, which a press in the next pass is judged by.
+    fn write_report(&mut self, ppp: f32, discard_on: bool) {
         let Some(path) = &self.report else { return };
         let ids = |v: &[HudId]| {
             v.iter()
@@ -1187,7 +1190,7 @@ impl Window {
             .collect::<Vec<_>>()
             .join(",");
         let text = format!(
-            "{{\"tab\":\"{}\",\"chosen\":{},\"changed\":[{}],\"unsaved\":{},\"places\":{{{places}}}}}",
+            "{{\"tab\":\"{}\",\"chosen\":{},\"changed\":[{}],\"unsaved\":{},\"discardOn\":{discard_on},\"places\":{{{places}}}}}",
             match self.tab {
                 Tab::Settings => "settings",
                 Tab::Huds => "huds",
@@ -1209,6 +1212,14 @@ impl Window {
 
 impl eframe::App for Window {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(root);
+    }
+}
+
+impl Window {
+    /// One pass of the window: its controls drawn, what was done with them taken, its report
+    /// written.
+    fn draw(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
         let mut style = egui::Visuals::dark();
         style.panel_fill = NAVY;
@@ -1223,14 +1234,15 @@ impl eframe::App for Window {
         let frame = egui::Frame::new()
             .fill(NAVY)
             .inner_margin(egui::Margin::same(MARGIN as i8));
+        // With nothing changed, Save is Close, writing nothing, and Discard is off. The buttons are
+        // laid out before the controls above them, so they show the state as the pass began.
+        let unsaved = self.unsaved();
         egui::Panel::bottom("buttons")
             .frame(frame)
             .show_separator_line(false)
             .show(root, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    // With nothing changed, Save is Close, writing nothing, and Discard is off.
-                    let unsaved = self.unsaved();
                     let save = egui::Button::new(
                         RichText::new(if unsaved { "Save" } else { "Close" }).strong(),
                     )
@@ -1277,7 +1289,14 @@ impl eframe::App for Window {
                 Tab::Huds => self.huds_tab(ui),
             }
         });
-        self.write_report(ctx.pixels_per_point());
+        // A change made by a control this pass: the buttons, drawn before it, are drawn again at
+        // once, in a pass of their own before anything shows. egui judges a press by the pass
+        // before it, so a press on Discard right after the first change otherwise found it off,
+        // and was lost.
+        if self.unsaved() != unsaved {
+            ctx.request_discard("Save and Discard follow the change made");
+        }
+        self.write_report(ctx.pixels_per_point(), unsaved);
     }
 }
 
@@ -1672,6 +1691,90 @@ mod tests {
         assert!((pulse(0.6) - 1.0).abs() < 1e-9);
         assert!(pulse(1.2).abs() < 1e-9);
         assert!((pulse(0.3) - 0.5).abs() < 1e-9);
+    }
+
+    /// The Settings window as it opens with nothing to read: the default settings, no HUDs.
+    fn window() -> Window {
+        Window {
+            settings: Settings::default(),
+            kept: Settings::default(),
+            rows: Vec::new(),
+            displays: Vec::new(),
+            login: Login::Off,
+            login_wanted: false,
+            said: String::new(),
+            tab: Tab::Settings,
+            chosen: None,
+            hovered: None,
+            opened: Instant::now(),
+            secure_input: false,
+            permissions: Vec::new(),
+            permissions_read: Instant::now(),
+            report: None,
+            reported: String::new(),
+            places: Vec::new(),
+            choosing: None,
+        }
+    }
+
+    /// One frame of `w` in `ctx`, given `events`: whether it asked to close the window.
+    fn frame(ctx: &egui::Context, w: &mut Window, events: Vec<egui::Event>) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(820.0, 540.0))),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| w.draw(ui));
+        let closes = out
+            .viewport_output
+            .values()
+            .any(|v| v.commands.contains(&egui::ViewportCommand::Close));
+        out.drop_without_applying_deltas();
+        closes
+    }
+
+    fn place(w: &Window, name: &str) -> Rect {
+        w.places
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("no {name} drawn"))
+    }
+
+    fn button(at: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+
+    /// R7.2: a change made, Discard closes the window even when pressed in the very next frame: egui
+    /// judges a press by the pass before it, which drew the buttons before the change, with Discard
+    /// off, unless the window drew them again. The press comes with the pointer's move to it, as
+    /// when the window's frames are slow and the events wait together.
+    #[test]
+    fn discard_pressed_in_the_frame_after_a_change_closes_the_window() {
+        let ctx = egui::Context::default();
+        let mut w = window();
+        let _ = frame(&ctx, &mut w, vec![]);
+        let reduce = place(&w, "reduceMotion").left_center() + vec2(8.0, 0.0);
+        let _ = frame(&ctx, &mut w, vec![egui::Event::PointerMoved(reduce)]);
+        let _ = frame(&ctx, &mut w, vec![button(reduce, true)]);
+        let _ = frame(&ctx, &mut w, vec![button(reduce, false)]);
+        assert!(w.unsaved(), "Reduce motion turned on");
+        let discard = place(&w, "discard").center();
+        let pressed = frame(
+            &ctx,
+            &mut w,
+            vec![egui::Event::PointerMoved(discard), button(discard, true)],
+        );
+        let released = frame(&ctx, &mut w, vec![button(discard, false)]);
+        assert!(
+            !pressed && released,
+            "Discard, pressed and let go, closes it"
+        );
     }
 
     /// Each piece's outline is closed round its own middle, which hits it.
