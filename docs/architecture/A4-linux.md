@@ -128,7 +128,10 @@ slide.
     looked at every 20 ms and, where it has stopped elsewhere, asked there again by its frame's
     corner, as a pager asks, at most four times, until it has stayed there six looks alike, 3 s at
     most, each ask logged; only within mapping back, before its HUD counts as shown, so it never
-    fights a user. As a further safety net the core puts the
+    fights a user. Put back to the same place after two asks running, it's given up at once: that
+    is the window manager's own constraint, not a placement to undo (Muffin kept a window in a
+    work area a panel had shrunk, and one maximized at the display's size, run 53071559700). The
+    driver reads X's events between looks, so nothing else waits on it but the core. As a further safety net the core puts the
     window at its frame should it be elsewhere, once mapped and again once it has the focus and is
     in view, before the picture goes, as Muffin moved one a moment after (the driver logs where a
     window mapped back landed when that isn't where it was asked to). Muffin also moved one after

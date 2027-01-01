@@ -456,9 +456,11 @@ pub enum Step {
 }
 
 /// One look at a window held at `frame`, at `now`, the same `alike` looks in a row before this one,
-/// asked back `asks` times so far: held once there [`HOLD_STILL`] looks alike; asked back once
-/// elsewhere and stopped (three looks alike), [`HOLD_ASKS`] times at most.
-pub fn hold_step(frame: Rect, now: Rect, alike: u32, asks: usize) -> Step {
+/// asked back from `asked_from` so far: held once there [`HOLD_STILL`] looks alike; asked back once
+/// elsewhere and stopped (three looks alike), [`HOLD_ASKS`] times at most; given up at once where
+/// the window manager has put it back to the same place after the last two asks, a constraint of
+/// its own (a work area a panel shrank, a window maximized), not a placement to undo.
+pub fn hold_step(frame: Rect, now: Rect, alike: u32, asked_from: &[Rect]) -> Step {
     if near(now, frame) {
         return if alike + 1 >= HOLD_STILL {
             Step::Held
@@ -466,9 +468,13 @@ pub fn hold_step(frame: Rect, now: Rect, alike: u32, asks: usize) -> Step {
             Step::Wait
         };
     }
+    let kept_there = asked_from.len() >= 2
+        && asked_from[asked_from.len() - 2..]
+            .iter()
+            .all(|r| near(*r, now));
     if alike < 2 {
         Step::Wait
-    } else if asks as u32 >= HOLD_ASKS {
+    } else if kept_there || asked_from.len() as u32 >= HOLD_ASKS {
         Step::GiveUp
     } else {
         Step::Ask
@@ -512,7 +518,7 @@ impl Holding {
         let Some(f) = now else {
             return Hold::Going(None);
         };
-        match hold_step(self.frame, f, self.alike, self.asked_from.len()) {
+        match hold_step(self.frame, f, self.alike, &self.asked_from) {
             Step::Held => return Hold::Held,
             Step::Wait => return Hold::Going(None),
             Step::GiveUp => return Hold::GaveUp,
@@ -1019,21 +1025,46 @@ mod tests {
     fn a_window_mapped_back_is_held_at_its_frame() {
         let shown = Rect::new(384.0, 0.0, 1152.0, 685.0);
         let centered = Rect::new(384.0, 197.0, 1152.0, 685.0);
-        assert_eq!(hold_step(shown, shown, 0, 0), Step::Wait);
-        assert_eq!(hold_step(shown, shown, 4, 0), Step::Wait);
-        assert_eq!(hold_step(shown, shown, 5, 0), Step::Held);
+        let other = Rect::new(148.0, 395.0, 1152.0, 685.0);
+        assert_eq!(hold_step(shown, shown, 0, &[]), Step::Wait);
+        assert_eq!(hold_step(shown, shown, 4, &[]), Step::Wait);
+        assert_eq!(hold_step(shown, shown, 5, &[]), Step::Held);
         assert_eq!(
-            hold_step(shown, Rect::new(384.5, 0.5, 1152.0, 685.0), 5, 3),
+            hold_step(
+                shown,
+                Rect::new(384.5, 0.5, 1152.0, 685.0),
+                5,
+                &[centered, other]
+            ),
             Step::Held,
             "to the pixel"
         );
-        assert_eq!(hold_step(shown, centered, 0, 0), Step::Wait, "moving");
-        assert_eq!(hold_step(shown, centered, 1, 0), Step::Wait);
-        assert_eq!(hold_step(shown, centered, 2, 0), Step::Ask);
-        assert_eq!(hold_step(shown, centered, 2, 3), Step::Ask);
-        assert_eq!(hold_step(shown, centered, 2, 4), Step::GiveUp);
+        assert_eq!(hold_step(shown, centered, 0, &[]), Step::Wait, "moving");
+        assert_eq!(hold_step(shown, centered, 1, &[]), Step::Wait);
+        assert_eq!(hold_step(shown, centered, 2, &[]), Step::Ask);
+        assert_eq!(
+            hold_step(shown, centered, 2, &[centered]),
+            Step::Ask,
+            "once more"
+        );
+        // Put back to the same place after the last two asks: the window manager's own constraint
+        // (run 53071559700: a work area a panel shrank, a window maximized).
+        assert_eq!(
+            hold_step(shown, centered, 2, &[centered, centered]),
+            Step::GiveUp
+        );
+        assert_eq!(
+            hold_step(shown, centered, 2, &[other, centered]),
+            Step::Ask,
+            "moved elsewhere each time"
+        );
+        assert_eq!(
+            hold_step(shown, centered, 2, &[other, centered, other, centered]),
+            Step::GiveUp,
+            "asked as often as it may be"
+        );
         let smaller = Rect::new(384.0, 0.0, 576.0, 342.0);
-        assert_eq!(hold_step(shown, smaller, 2, 0), Step::Ask, "its size too");
+        assert_eq!(hold_step(shown, smaller, 2, &[]), Step::Ask, "its size too");
     }
 
     /// R2.7: the mark reads back as written, the app's hints or none; anything else isn't a
