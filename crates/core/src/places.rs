@@ -24,6 +24,24 @@ pub struct Display {
 /// corner (87 points tall at the bottom, 40 wide at the side) and its shadow.
 pub const HUD_WINDOW: (f64, f64) = (64.0, 108.0);
 
+/// A display's frame and usable area as the platform's screen list gives them, put at `server`, its
+/// frame as the window server has it, in whose coordinates other apps' windows are placed and read
+/// (R6.1, R10.1): the list can lag it. In the Intel VM (Dec 31, run 53047422200) the window server
+/// had a display at y = -1 while AppKit's list still had it at 0 some 30 s later, and the HUD window
+/// went a point below its corner. The usable area keeps its insets from the frame.
+pub fn at_server_frame(frame: Rect, usable: Rect, server: Rect) -> (Rect, Rect) {
+    let (left, top) = (usable.x - frame.x, usable.y - frame.y);
+    let right = (frame.x + frame.w) - (usable.x + usable.w);
+    let bottom = (frame.y + frame.h) - (usable.y + usable.h);
+    let usable = Rect::new(
+        server.x + left,
+        server.y + top,
+        (server.w - left - right).max(0.0),
+        (server.h - top - bottom).max(0.0),
+    );
+    (server, usable)
+}
+
 fn overlap(a: Rect, b: Rect) -> f64 {
     let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
     let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
@@ -214,6 +232,41 @@ mod tests {
         d.usable.w -= left + right;
         d.usable.h -= bottom;
         d
+    }
+
+    /// R6.1, R10.1: a display is where the window server has it, though the screen list lags it by
+    /// a point (run 53047422200), its usable area moved with it, its insets kept; and the HUD window
+    /// then sits in the corner the window server has.
+    #[test]
+    fn a_display_is_where_the_window_server_has_it() {
+        let listed = Rect::new(1920.0, 0.0, 1600.0, 1000.0);
+        let usable = Rect::new(1920.0, 25.0, 1600.0, 975.0);
+        let server = Rect::new(1920.0, -1.0, 1600.0, 1000.0);
+        assert_eq!(
+            at_server_frame(listed, usable, server),
+            (server, Rect::new(1920.0, 24.0, 1600.0, 975.0))
+        );
+        assert_eq!(
+            at_server_frame(listed, usable, listed),
+            (listed, usable),
+            "as listed, unchanged"
+        );
+        // Larger than listed, as a mode change not yet listed: the Dock's and the menu bar's room kept.
+        let docked = Rect::new(1920.0, 25.0, 1600.0, 905.0);
+        let larger = Rect::new(1920.0, 0.0, 1920.0, 1200.0);
+        assert_eq!(
+            at_server_frame(listed, docked, larger).1,
+            Rect::new(1920.0, 25.0, 1920.0, 1105.0)
+        );
+        let main = display("main", Rect::new(0.0, 0.0, 1920.0, 1080.0));
+        let (frame, usable) = at_server_frame(listed, usable, server);
+        let second = Display {
+            frame,
+            usable,
+            ..display("second", listed)
+        };
+        let (spot, _) = hud_window_spot(&[main, second], None);
+        assert_eq!((spot.x + spot.w, spot.y + spot.h), (3520.0, 999.0));
     }
 
     /// R10.1: the corner's display keeps room for a Dock along its bottom, left or right, of at least
